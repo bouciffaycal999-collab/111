@@ -138,6 +138,7 @@ import com.example.ui.components.ClearableOutlinedTextField
 import com.example.ui.components.DispoDepotRecipientsDialog
 import com.example.ui.components.NonImeAlphanumericKeypad
 import com.example.ui.components.NonImeNumericKeypad
+import com.example.ui.components.buildColorizedDesignation
 import com.example.ui.components.NumericDisplayField
 import com.example.ui.components.ProductPhotoLightboxDialog
 import com.example.ui.components.SuppressSystemSoftKeyboard
@@ -301,13 +302,6 @@ fun StockScreen(
             buildCatalogIndex(products)
         }
     }
-    val dimensions = effectiveIndex.tileDimensions
-    val accessoryOptions = POS_ACCESSORY_FILTER_OPTIONS
-    val usines = effectiveIndex.usines
-    val finitions = effectiveIndex.finitions
-    val colorOptions = remember {
-        listOf("Toutes") + POS_COLOR_OPTIONS.map { it.label }
-    }
     val colorHexMap = remember {
         POS_COLOR_OPTIONS.associate { it.label to it.hex }
     }
@@ -315,6 +309,22 @@ fun StockScreen(
     val queryTokens = remember(searchQuery) {
         normalizeSearchText(searchQuery).split(' ').filter { it.isNotBlank() }
     }
+
+    val facets = remember(effectiveIndex, queryTokens, dimFilter, accessoryFilter, usineFilter, finitionFilter, colorFilter) {
+        effectiveIndex.computeAvailableFacets(
+            queryTokens = queryTokens,
+            selectedDimension = dimFilter,
+            selectedUsine = usineFilter,
+            selectedFinition = finitionFilter,
+            selectedColor = colorFilter,
+            selectedAccessory = accessoryFilter
+        )
+    }
+    val dimensions = facets.dimensions
+    val accessoryOptions = facets.accessories
+    val usines = facets.usines
+    val finitions = facets.finitions
+    val colorOptions = facets.colors
 
     val filtered = remember(effectiveIndex, queryTokens, dimFilter, accessoryFilter, usineFilter, finitionFilter, colorFilter) {
         effectiveIndex.filter(
@@ -793,8 +803,8 @@ fun StockScreen(
     if (showNewFiche || ficheProduct != null) {
         ProductFicheDialog(
             initial = ficheProduct,
-            existingUsines = usines.drop(1),
-            existingFinitions = finitions.drop(1),
+            existingUsines = effectiveIndex.usines.drop(1),
+            existingFinitions = effectiveIndex.finitions.drop(1),
             canViewPrixAchat = canViewPrixAchat,
             onDelete = if (ficheProduct != null && canModifyStock && onDeleteProduct != null) {
                 {
@@ -1293,8 +1303,11 @@ private fun StockGridProductCard(
                 }
             }
 
+            val colorizedDesignation = remember(designation, isJeton) {
+                buildColorizedDesignation(designation, baseColor = if (isJeton) BannerGold else Slate100, highlightEnabled = !isJeton)
+            }
             Text(
-                text = designation,
+                text = colorizedDesignation,
                 style = MaterialTheme.typography.titleSmall,
                 color = Slate100,
                 fontWeight = FontWeight.Black,

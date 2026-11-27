@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +85,7 @@ fun PosCompactBottomFilterDrawer(
     dimensions: List<String>,
     selectedDimension: String,
     onSelectDimension: (String) -> Unit,
+    accessoryOptions: List<String> = POS_ACCESSORY_FILTER_OPTIONS,
     selectedAccessory: String,
     onSelectAccessory: (String) -> Unit,
     usines: List<String>,
@@ -266,7 +268,7 @@ fun PosCompactBottomFilterDrawer(
                     }
 
                     PosCompactFilterCategory.ACCESSORY -> {
-                        POS_ACCESSORY_FILTER_OPTIONS.forEach { opt ->
+                        accessoryOptions.forEach { opt ->
                             val isSelected = normalizeSearchText(opt) == normalizeSearchText(selectedAccessory)
                             CompactOptionChip(
                                 label = opt,
@@ -333,11 +335,15 @@ fun PosCompactBottomFilterDrawer(
                         colorOptions.forEach { opt ->
                             val isSelected = normalizeSearchText(opt) == normalizeSearchText(selectedColor)
                             val swatchHex = colorHexMap[opt]
+                            val visualSpec = remember(opt) {
+                                if (opt == "Toutes") null else resolveColorSpecForToken(opt.substringBefore(' '))
+                            }
                             CompactOptionChip(
                                 label = opt,
                                 selected = isSelected,
-                                selectedColor = Emerald500,
-                                selectedFg = OnDark,
+                                selectedColor = visualSpec?.accentBorderColor ?: Emerald500,
+                                selectedFg = if (visualSpec?.key in setOf("blanc", "jaune", "beige", "dore", "creme", "mouchete", "gris")) OnGold else OnDark,
+                                accentTint = if (visualSpec?.key == "noir") Slate100 else visualSpec?.textColor,
                                 colorHex = swatchHex,
                                 onClick = {
                                     val next = if (opt != "Toutes" && isSelected) "Toutes" else opt
@@ -423,10 +429,10 @@ private fun CompactOptionChip(
 ) {
     Surface(
         shape = RoundedCornerShape(9.dp),
-        color = if (selected) selectedColor else Navy900,
+        color = if (selected) selectedColor else Color(0xFF131E33),
         border = BorderStroke(
-            width = if (selected) 1.4.dp else 1.dp,
-            color = if (selected) selectedColor else Slate700
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) selectedColor else Color(0xFF283754)
         ),
         modifier = Modifier
             .heightIn(min = 34.dp)
@@ -446,9 +452,10 @@ private fun CompactOptionChip(
                 if (parsedColor != null) {
                     Box(
                         modifier = Modifier
-                            .size(11.dp)
+                            .size(12.dp)
                             .clip(CircleShape)
                             .background(parsedColor)
+                            .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
                     )
                 }
             }

@@ -3,6 +3,7 @@ package com.example
 import com.example.data.model.AccessoryCategory
 import com.example.data.model.Invoice
 import com.example.data.model.InvoiceClient
+import com.example.data.model.POS_COLOR_OPTIONS
 import com.example.data.model.POS_FINITION_OPTIONS
 import com.example.data.model.STANDARD_USER_COLISAGES
 import com.example.data.model.TileProduct
@@ -10,6 +11,7 @@ import com.example.data.model.buildCatalogIndex
 import com.example.data.model.formatFinitionLabel
 import com.example.data.model.isSoldByBag
 import com.example.data.model.matchesAccessoryFilter
+import com.example.data.model.matchesColorFilter
 import com.example.data.model.matchesFinitionFilter
 import com.example.data.model.resolveColisagePresetsForDimension
 import com.example.data.model.splitFinitions
@@ -18,6 +20,7 @@ import com.example.ui.components.PACK_COURDON_PRESETS
 import com.example.ui.components.buildFaiencePackCartItems
 import com.example.ui.components.previewCartMetersConversion
 import com.example.ui.components.resolveAccessoryDefaultPrice
+import com.example.ui.components.resolveColorSpecForToken
 import com.example.data.model.CartItem
 import com.example.data.model.CourdonLengthMode
 import com.example.data.model.FaienceInputMode
@@ -627,5 +630,87 @@ class CeraluxPolishUpgradeUnitTest {
         // Zero or invalid input safely returns 0
         assertEquals(0 to 0.0, previewCartMetersConversion(0.0, 1.44))
         assertEquals(0 to 0.0, previewCartMetersConversion(-5.0, 1.44))
+    }
+
+    @Test
+    fun `fake factories NEST, DIVERS, and LES PLEINTHES are excluded from factory chips`() {
+        val catalog = listOf(
+            TileProduct(id = "p1", name = "60/60 NEST GRIS", usine = "NEST", dimension = "60/60", m2Carton = 1.44, pcs = 4, prix = 1100.0, prixAchat = 800.0, stock = 10),
+            TileProduct(id = "p2", name = "PLINTHE 8/60 BEIGE", usine = "LES PLEINTHES", dimension = "8/60", m2Carton = 1.0, pcs = 1, prix = 150.0, prixAchat = 100.0, stock = 10),
+            TileProduct(id = "p3", name = "PLINTHE DIVERS NOIR", usine = "PLINTHE DIVERS", dimension = "8/60", m2Carton = 1.0, pcs = 1, prix = 150.0, prixAchat = 100.0, stock = 10),
+            TileProduct(id = "p4", name = "GALAXY NOIR", usine = "DIVERS", dimension = "120/60", m2Carton = 1.44, pcs = 2, prix = 2000.0, prixAchat = 1500.0, stock = 10),
+            TileProduct(id = "p5", name = "ARBERO BEIGE", usine = "BATI", dimension = "60/60", m2Carton = 1.44, pcs = 4, prix = 1200.0, prixAchat = 900.0, stock = 10)
+        )
+        val idx = buildCatalogIndex(catalog)
+        assertEquals(listOf("Toutes", "BATI"), idx.usines)
+    }
+
+    @Test
+    fun `intelligent cascading facets hide factories without 120_60 and show them automatically when added`() {
+        val baseCatalog = listOf(
+            TileProduct(id = "b1", name = "60/60 BORDJ BEIGE", usine = "BORDJ", dimension = "60/60", m2Carton = 1.44, pcs = 4, prix = 1150.0, prixAchat = 850.0, stock = 20, colorName = "Beige"),
+            TileProduct(id = "c1", name = "120/60 BATI BLEU", usine = "BATI", dimension = "120/60", m2Carton = 1.44, pcs = 2, prix = 2100.0, prixAchat = 1600.0, stock = 20, colorName = "Bleu"),
+            TileProduct(id = "c2", name = "120/60 NOVA NOIR", usine = "NOVA", dimension = "120/60", m2Carton = 1.44, pcs = 2, prix = 2200.0, prixAchat = 1700.0, stock = 20, colorName = "Noir")
+        )
+        val idx1 = buildCatalogIndex(baseCatalog)
+        val facets120 = idx1.computeAvailableFacets(
+            queryTokens = emptyList(),
+            selectedDimension = "120/60",
+            selectedUsine = "Toutes",
+            selectedFinition = "Toutes",
+            selectedColor = "Toutes",
+            selectedAccessory = "Tous"
+        )
+        assertTrue("BATI has 120/60", "BATI" in facets120.usines)
+        assertTrue("NOVA has 120/60", "NOVA" in facets120.usines)
+        assertFalse("BORDJ has no 120/60 so it must be hidden", "BORDJ" in facets120.usines)
+        assertTrue("Bleu color exists in 120/60", "Bleu" in facets120.colors)
+        assertFalse("Beige color does not exist in 120/60", "Beige" in facets120.colors)
+
+        // The day a 120/60 model from BORDJ is added, BORDJ appears automatically!
+        val updatedCatalog = baseCatalog + TileProduct(
+            id = "b_120", name = "120/60 BORDJ DORE", usine = "BORDJ", dimension = "120/60",
+            m2Carton = 1.44, pcs = 2, prix = 2150.0, prixAchat = 1650.0, stock = 15, colorName = "Doré"
+        )
+        val idx2 = buildCatalogIndex(updatedCatalog)
+        val facets120After = idx2.computeAvailableFacets(
+            queryTokens = emptyList(),
+            selectedDimension = "120/60",
+            selectedUsine = "Toutes",
+            selectedFinition = "Toutes",
+            selectedColor = "Toutes",
+            selectedAccessory = "Tous"
+        )
+        assertTrue("BORDJ appears automatically once it has a 120/60 tile", "BORDJ" in facets120After.usines)
+        assertTrue("Doré color appears automatically", "Doré" in facets120After.colors)
+    }
+
+    @Test
+    fun `requested colors Blanc, Dore, Rouge, Jaune, Mouchete exist in options, filter, and visual highlighter`() {
+        val labels = POS_COLOR_OPTIONS.map { it.label }
+        listOf("Blanc", "Doré", "Rouge", "Jaune", "Moucheté").forEach { expected ->
+            assertTrue("Missing color option: $expected", expected in labels)
+        }
+
+        val pBlanc = TileProduct(id = "c_bl", name = "60/60 MARBRE BLANC", usine = "BATI", dimension = "60/60", m2Carton = 1.44, pcs = 4, prix = 1200.0, prixAchat = 900.0, stock = 10)
+        val pDore = TileProduct(id = "c_do", name = "120/60 LUXE DORE", usine = "BATI", dimension = "120/60", m2Carton = 1.44, pcs = 2, prix = 2200.0, prixAchat = 1700.0, stock = 10)
+        val pRouge = TileProduct(id = "c_ro", name = "30/60 BRIQUE ROUGE", usine = "FCM", dimension = "30/60", m2Carton = 1.08, pcs = 6, prix = 800.0, prixAchat = 600.0, stock = 10)
+        val pJaune = TileProduct(id = "c_ja", name = "30/60 SOLEIL JAUNE", usine = "FCM", dimension = "30/60", m2Carton = 1.08, pcs = 6, prix = 800.0, prixAchat = 600.0, stock = 10)
+        val pMouchete = TileProduct(id = "c_mo", name = "60/60 GRANIT MOUCHETE", usine = "NOVA", dimension = "60/60", m2Carton = 1.44, pcs = 4, prix = 1300.0, prixAchat = 950.0, stock = 10)
+
+        assertTrue(matchesColorFilter(pBlanc, "Blanc"))
+        assertTrue(matchesColorFilter(pDore, "Doré"))
+        assertTrue(matchesColorFilter(pRouge, "Rouge"))
+        assertTrue(matchesColorFilter(pJaune, "Jaune"))
+        assertTrue(matchesColorFilter(pMouchete, "Moucheté"))
+
+        assertEquals("beige", resolveColorSpecForToken("BEIGE")?.key)
+        assertEquals("bleu", resolveColorSpecForToken("BLEU")?.key)
+        assertEquals("noir", resolveColorSpecForToken("NOIR")?.key)
+        assertEquals("blanc", resolveColorSpecForToken("BLANC")?.key)
+        assertEquals("dore", resolveColorSpecForToken("DORÉ")?.key)
+        assertEquals("rouge", resolveColorSpecForToken("ROUGE")?.key)
+        assertEquals("jaune", resolveColorSpecForToken("JAUNE")?.key)
+        assertEquals("mouchete", resolveColorSpecForToken("MOUCHTE")?.key)
     }
 }

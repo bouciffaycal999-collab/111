@@ -7,6 +7,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,16 +16,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -128,10 +129,14 @@ private data class AccessoryCardOption(
 private val PLINTHE_DIM_OPTIONS = listOf("8/60", "8/45", "9/45", "10/60", "7/60", "8/33")
 private val PLINTHE_COLOR_OPTIONS = listOf(
     "Beige" to "#E2D4C0",
-    "Gris" to "#94A3B8",
     "Blanc" to "#F8FAFC",
-    "Noir" to "#1E293B",
+    "Noir" to "#111827",
+    "Gris" to "#94A3B8",
     "Bleu" to "#3B82F6",
+    "Doré" to "#F5C542",
+    "Rouge" to "#EF4444",
+    "Jaune" to "#FDE047",
+    "Moucheté" to "#C4B39D",
     "Vert" to "#22C55E",
     "Marron" to "#A16207"
 )
@@ -150,10 +155,14 @@ private val MOTIF_TYPE_PRESETS = listOf(
 private val MOTIF_DIM_OPTIONS = listOf("30/60", "25/60", "25/70", "25/75", "45/90")
 private val MOTIF_COLOR_OPTIONS = listOf(
     "Beige" to "#E2D4C0",
-    "Gris" to "#94A3B8",
     "Blanc" to "#F8FAFC",
-    "Noir" to "#1E293B",
+    "Noir" to "#111827",
+    "Gris" to "#94A3B8",
     "Bleu" to "#3B82F6",
+    "Doré" to "#F5C542",
+    "Rouge" to "#EF4444",
+    "Jaune" to "#FDE047",
+    "Moucheté" to "#C4B39D",
     "Vert" to "#22C55E",
     "Rose" to "#F472B6",
     "Mauve" to "#A855F7"
@@ -492,7 +501,7 @@ fun GuidedAccessoryLibreWizardDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = true
         )
     ) {
         BackHandler {
@@ -502,14 +511,15 @@ fun GuidedAccessoryLibreWizardDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
             Surface(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .widthIn(max = 620.dp)
+                    .fillMaxHeight(0.92f)
+                    .imePadding()
                     .testTag("guided_acc_wizard"),
                 shape = RoundedCornerShape(22.dp),
                 color = Slate950,
@@ -518,7 +528,7 @@ fun GuidedAccessoryLibreWizardDialog(
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val isCompactH = maxHeight < 640.dp
-                    val colorColumns = if (maxWidth >= 520.dp) 4 else 4
+                    val colorColumns = if (maxWidth >= 520.dp) 4 else 3
 
                     Column(modifier = Modifier.fillMaxSize()) {
                         // 1. PINNED HEADER + 6 CATEGORY TABS
@@ -1373,6 +1383,7 @@ private fun AccessoryColorGrid(
                                     .size(16.dp)
                                     .clip(CircleShape)
                                     .background(dotColor)
+                                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(

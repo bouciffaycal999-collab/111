@@ -3249,7 +3249,7 @@
   {
     "id": "p_120_60_djemila_galaxy_noir",
     "name": "120/60 DJEMILA GALAXY NOIR",
-    "usine": "DIVERS",
+    "usine": "DJEMILLA",
     "dimension": "120×60",
     "m2_carton": 1.44,
     "pcs": 2,
@@ -5561,7 +5561,7 @@
   {
     "id": "p_plinta_8_33_mono_couche",
     "name": "PLINTA 8/33 MONO COUCHE",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×33",
     "m2_carton": 1,
     "pcs": 15,
@@ -5848,7 +5848,7 @@
   {
     "id": "p_plinta_8_60_allure",
     "name": "PLINTA 8/60 ALLURE",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -5865,7 +5865,7 @@
   {
     "id": "p_plinta_8_60_arbero_beige",
     "name": "PLINTA 8/60 ARBERO BEIGE",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -5882,7 +5882,7 @@
   {
     "id": "p_plinta_8_60_arbero_bleu",
     "name": "PLINTA 8/60 ARBERO BLEU",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -5899,7 +5899,7 @@
   {
     "id": "p_plinta_8_60_colorado",
     "name": "PLINTA 8/60 COLORADO",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -5916,7 +5916,7 @@
   {
     "id": "p_plinta_8_60_gold",
     "name": "PLINTA 8/60 GOLD",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -5933,7 +5933,7 @@
   {
     "id": "p_plinta_8_60_imperial_beige",
     "name": "PLINTA 8/60 IMPERIAL BEIGE",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -5950,7 +5950,7 @@
   {
     "id": "p_plinta_8_60_king_brillant",
     "name": "PLINTA 8/60 KING BRILLANT",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -5967,7 +5967,7 @@
   {
     "id": "p_plinta_8_60_king_mat",
     "name": "PLINTA 8/60 KING MAT",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -5984,7 +5984,7 @@
   {
     "id": "p_plinta_8_60_luna_beige",
     "name": "PLINTA 8/60 LUNA BEIGE",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -6001,7 +6001,7 @@
   {
     "id": "p_plinta_8_60_noir_mouchti",
     "name": "PLINTA 8/60 NOIR MOUCHTI",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -6018,7 +6018,7 @@
   {
     "id": "p_plinta_8_60_simple_beige",
     "name": "PLINTA 8/60 SIMPLE BEIGE",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -6035,7 +6035,7 @@
   {
     "id": "p_plinta_8_60_simple_gris",
     "name": "PLINTA 8/60 SIMPLE GRIS",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -6052,7 +6052,7 @@
   {
     "id": "p_plinta_8_60_simple_noir",
     "name": "PLINTA 8/60 SIMPLE NOIR",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -6069,7 +6069,7 @@
   {
     "id": "p_plinta_8_60_tigre",
     "name": "PLINTA 8/60 TIGRE",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -6086,7 +6086,7 @@
   {
     "id": "p_plinta_8_60_beige_fonce_mat",
     "name": "PLINTA 8/60 BEIGE FONCE MAT",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "8×60",
     "m2_carton": 1,
     "pcs": 15,
@@ -6103,7 +6103,7 @@
   {
     "id": "p_plinta_9_45_mordjane_gris",
     "name": "PLINTA 9/45 MORDJANE GRIS",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "9×45",
     "m2_carton": 1,
     "pcs": 15,
@@ -6120,7 +6120,7 @@
   {
     "id": "p_plinta_9_45_mordjane_marron",
     "name": "PLINTA 9/45 MORDJANE MARRON",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "9×45",
     "m2_carton": 1,
     "pcs": 15,
@@ -6137,7 +6137,7 @@
   {
     "id": "p_plinta_9_45_parki_gris",
     "name": "PLINTA 9/45 PARKI GRIS",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "9×45",
     "m2_carton": 1,
     "pcs": 15,
@@ -6154,7 +6154,7 @@
   {
     "id": "p_plinta_9_45_parki_marron",
     "name": "PLINTA 9/45 PARKI MARRON",
-    "usine": "LES PLEINTHES",
+    "usine": "",
     "dimension": "9×45",
     "m2_carton": 1,
     "pcs": 15,

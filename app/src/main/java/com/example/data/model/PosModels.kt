@@ -1159,7 +1159,7 @@ object PosSeeds {
         TileProduct(
             id = "p_user_60_60_nest_gris",
             name = "NEST GRIS",
-            usine = "NEST",
+            usine = "",
             dimension = "60/60",
             m2Carton = 1.44,
             pcs = 4,
@@ -1173,7 +1173,7 @@ object PosSeeds {
         TileProduct(
             id = "p_user_60_60_nest_cc",
             name = "NEST CC",
-            usine = "NEST",
+            usine = "",
             dimension = "60/60",
             m2Carton = 1.44,
             pcs = 4,
@@ -1934,13 +1934,29 @@ fun isJetonProduct(product: TileProduct): Boolean {
         ))
 }
 
+private val EXCLUDED_NON_FACTORY_KEYS = setOf(
+    "nest",
+    "divers",
+    "les pleinthes",
+    "les plinthes",
+    "plinthe divers",
+    "plinthes divers",
+    "les plinthes divers",
+    "les pleinthes divers",
+    "pleinthes",
+    "plinthes",
+    "sans usine",
+    "aucune"
+)
+
 /**
  * Normalizes Algerian tile factory aliases so duplicate seed jetons (e.g. "FCM MALEH" vs "FCM",
- * "MCM" vs "NCM", "TECHNO" vs "TECNO CERAM", "VIVA PORCELAINE" vs "PORCELAINE") map to one canonical factory key.
+ * "MCM" vs "NCM", "TECHNO" vs "TECNO CERAM", "VIVA PORCELAINE" vs "PORCELAINE") map to one canonical factory key,
+ * and filters out non-factory placeholder labels ("NEST", "LES PLEINTHES", "DIVERS", etc.).
  */
 fun canonicalFactoryAlias(rawFactory: String): String {
     val norm = normalizeSearchText(rawFactory)
-    if (norm.isBlank()) return ""
+    if (norm.isBlank() || norm in EXCLUDED_NON_FACTORY_KEYS) return ""
     return when (norm) {
         "fcm", "fcm maleh", "fc maleh", "f c maleh", "fcm el maleh", "fc el maleh", "f c m" -> "fcm"
         "mcm", "ncm", "ncm mcm", "mcm ncm" -> "ncm"
@@ -1959,7 +1975,9 @@ fun canonicalFactoryAlias(rawFactory: String): String {
 fun canonicalFactoryDisplayLabel(rawFactory: String): String {
     val trimmed = rawFactory.trim()
     if (trimmed.isBlank()) return ""
-    return when (canonicalFactoryAlias(trimmed)) {
+    val alias = canonicalFactoryAlias(trimmed)
+    if (alias.isBlank()) return ""
+    return when (alias) {
         "fcm" -> "FCM"
         "ncm" -> "NCM"
         "tecno" -> "TECNO CERAM"
@@ -2590,10 +2608,147 @@ data class CatalogIndex(
         return if (jetonMatches.isEmpty()) regularMatches else jetonMatches + regularMatches
     }
 
+    /**
+     * Intelligent cascading / faceted filter calculation:
+     * Given the current active filters (e.g. Format = "120/60"), each filter tab ONLY displays
+     * values that actually exist in the matching catalog subset (so selecting "120/60" hides
+     * factories like "BORDJ" if they have no 120/60 products, and automatically displays them
+     * the day a 120/60 product from that factory is added).
+     */
+    fun computeAvailableFacets(
+        queryTokens: List<String>,
+        selectedDimension: String,
+        selectedUsine: String,
+        selectedFinition: String,
+        selectedColor: String,
+        selectedAccessory: String = "Tous"
+    ): CatalogFilterFacets {
+        val checkDim = selectedDimension != "Toutes"
+        val checkUsine = selectedUsine != "Toutes"
+        val checkFinition = selectedFinition != "Toutes" && selectedFinition.isNotBlank()
+        val checkColor = selectedColor != "Toutes" && selectedColor.isNotBlank()
+        val checkAccessory = selectedAccessory != "Tous" && selectedAccessory != "Toutes" && selectedAccessory.isNotBlank()
+
+        val normDim = if (checkDim) normalizeDimensionKey(selectedDimension) else ""
+        val dimRegex = if (checkDim) compileDimensionMatchRegex(normDim) else null
+        val normUsine = if (checkUsine) canonicalFactoryAlias(selectedUsine) else ""
+
+        // Entries matching all filters EXCEPT dimension -> drives available Format chips
+        val forDim = ArrayList<IndexedTileProduct>(entries.size.coerceAtMost(64))
+        // Entries matching all filters EXCEPT accessory -> drives available Accessory chips
+        val forAcc = ArrayList<IndexedTileProduct>(entries.size.coerceAtMost(64))
+        // Entries matching all filters EXCEPT usine -> drives available Usine chips
+        val forUsine = ArrayList<IndexedTileProduct>(entries.size.coerceAtMost(64))
+        // Entries matching ALL active filters (including already-selected finitions) -> drives combinable Finition chips
+        val forFin = ArrayList<IndexedTileProduct>(entries.size.coerceAtMost(64))
+        // Entries matching all filters EXCEPT color -> drives available Color chips
+        val forColor = ArrayList<IndexedTileProduct>(entries.size.coerceAtMost(64))
+
+        for (entry in entries) {
+            if (queryTokens.isNotEmpty() && !queryTokens.all { entry.searchBlob.contains(it) }) continue
+            val okDim = !checkDim || matchesDimensionFilter(entry, normDim, dimRegex)
+            val okUsine = !checkUsine || entry.normUsine == normUsine
+            val okFin = !checkFinition || matchesFinitionFilter(entry.product, selectedFinition)
+            val okColor = !checkColor || matchesColorFilter(entry.product, selectedColor)
+            val okAcc = !checkAccessory || matchesAccessoryFilter(entry.product, selectedAccessory)
+
+            if (okUsine && okFin && okColor && okAcc) forDim.add(entry)
+            if (okDim && okUsine && okFin && okColor) forAcc.add(entry)
+            if (okDim && okFin && okColor && okAcc) forUsine.add(entry)
+            if (okDim && okUsine && okFin && okColor && okAcc) forFin.add(entry)
+            if (okDim && okUsine && okFin && okAcc) forColor.add(entry)
+        }
+
+        // 1. Dimensions: keep only tile dimensions with >= 1 matching entry (preserve standard showroom order)
+        val availDims = buildList {
+            add("Toutes")
+            tileDimensions.drop(1).forEach { dimOpt ->
+                val optNorm = normalizeDimensionKey(dimOpt)
+                val optRegex = compileDimensionMatchRegex(optNorm)
+                val isCurrent = checkDim && optNorm == normDim
+                if (isCurrent || forDim.any { matchesDimensionFilter(it, optNorm, optRegex) }) {
+                    add(dimOpt)
+                }
+            }
+            if (checkDim && none { normalizeDimensionKey(it) == normDim }) {
+                add(selectedDimension)
+            }
+        }
+
+        // 2. Accessories: keep only options with >= 1 matching entry
+        val availAcc = buildList {
+            add("Tous")
+            POS_ACCESSORY_FILTER_OPTIONS.drop(1).forEach { accOpt ->
+                val isCurrent = checkAccessory && normalizeSearchText(accOpt) == normalizeSearchText(selectedAccessory)
+                if (isCurrent || forAcc.any { matchesAccessoryFilter(it.product, accOpt) }) {
+                    add(accOpt)
+                }
+            }
+        }
+
+        // 3. Usines: keep ONLY factories present in the filtered subset (automatically adapts when new products are added)
+        val usineLabels = LinkedHashMap<String, String>()
+        for (entry in forUsine) {
+            val alias = entry.normUsine
+            val label = canonicalFactoryDisplayLabel(entry.product.usine)
+            if (alias.isNotBlank() && label.isNotBlank()) {
+                usineLabels.putIfAbsent(alias, label)
+            }
+        }
+        if (checkUsine && normUsine.isNotBlank() && normUsine !in usineLabels) {
+            val curLabel = canonicalFactoryDisplayLabel(selectedUsine).ifBlank { selectedUsine }
+            usineLabels[normUsine] = curLabel
+        }
+        val availUsines = listOf("Toutes") + usineLabels.entries.sortedBy { it.key }.map { it.value }
+
+        // 4. Finitions: keep already-selected finitions + any finition that co-occurs in matching subset
+        val activeFinNorms = splitFinitions(selectedFinition)
+            .filter { it.isNotBlank() && !it.equals("Toutes", ignoreCase = true) }
+            .map { normalizeSearchText(it) }
+            .toSet()
+        val availFins = buildList {
+            add("Toutes")
+            finitions.drop(1).forEach { finOpt ->
+                val finNorm = normalizeSearchText(finOpt)
+                val isSelected = finNorm in activeFinNorms
+                if (isSelected || forFin.any { matchesSingleFinitionFilter(it.product, finOpt) }) {
+                    add(finOpt)
+                }
+            }
+        }
+
+        // 5. Colors: keep only colors present in matching subset (+ active color if selected)
+        val availColors = buildList {
+            add("Toutes")
+            POS_COLOR_OPTIONS.forEach { opt ->
+                val isCurrent = checkColor && normalizeSearchText(opt.label) == normalizeSearchText(selectedColor)
+                if (isCurrent || forColor.any { matchesColorFilter(it.product, opt.label) }) {
+                    add(opt.label)
+                }
+            }
+        }
+
+        return CatalogFilterFacets(
+            dimensions = availDims,
+            accessories = availAcc,
+            usines = availUsines,
+            finitions = availFins,
+            colors = availColors
+        )
+    }
+
     companion object {
         val EMPTY = CatalogIndex()
     }
 }
+
+data class CatalogFilterFacets(
+    val dimensions: List<String> = listOf("Toutes"),
+    val accessories: List<String> = listOf("Tous"),
+    val usines: List<String> = listOf("Toutes"),
+    val finitions: List<String> = listOf("Toutes"),
+    val colors: List<String> = listOf("Toutes")
+)
 
 fun buildCatalogIndex(products: List<TileProduct>): CatalogIndex {
     if (products.isEmpty()) return CatalogIndex.EMPTY
@@ -2918,12 +3073,17 @@ val POS_COLOR_OPTIONS = listOf(
     ColorFilterOption("Gris Clair", "#CBD5E1"),
     ColorFilterOption("Gris Foncé", "#475569"),
     ColorFilterOption("Blanc", "#FFFFFF"),
+    ColorFilterOption("Blanc Marbré", "#F1F5F9"),
     ColorFilterOption("Noir", "#1E293B"),
-    ColorFilterOption("Rose", "#F472B6"),
     ColorFilterOption("Bleu", "#3B82F6"),
-    ColorFilterOption("Mauve", "#A855F7"),
+    ColorFilterOption("Doré", "#F5C542"),
+    ColorFilterOption("Rouge", "#EF4444"),
+    ColorFilterOption("Jaune", "#FDE047"),
+    ColorFilterOption("Moucheté", "#C4B39D"),
     ColorFilterOption("Vert", "#22C55E"),
-    ColorFilterOption("Blanc Marbré", "#F1F5F9")
+    ColorFilterOption("Marron", "#A16207"),
+    ColorFilterOption("Rose", "#F472B6"),
+    ColorFilterOption("Mauve", "#A855F7")
 )
 
 fun compileDimensionMatchRegex(normDim: String): Regex? {
@@ -3024,9 +3184,15 @@ fun matchesColorFilter(product: TileProduct, selectedColor: String): Boolean {
             ("marbre" in words || "statuario" in words || "calacatta" in words || "carrara" in words)
         "noir" -> normColorName.startsWith("noir") || "noir" in words || "noire" in words || "black" in words
         "rose" -> normColorName.startsWith("rose") || "rose" in words || "pink" in words
-        "bleu" -> normColorName.startsWith("bleu") || "bleu" in words || "bleue" in words || "blue" in words
+        "bleu" -> normColorName.startsWith("bleu") || "bleu" in words || "bleue" in words || "blue" in words || "azur" in words || "marine" in words
         "mauve" -> normColorName.startsWith("mauve") || "mauve" in words || "move" in words || "violet" in words
         "vert" -> normColorName.startsWith("vert") || "vert" in words || "verte" in words || "green" in words
+        "dore" -> normColorName.startsWith("dore") || "dore" in words || "doree" in words || "gold" in words || "or" in words
+        "rouge" -> normColorName.startsWith("rouge") || "rouge" in words || "red" in words || "bordeaux" in words || "terracotta" in words
+        "jaune" -> normColorName.startsWith("jaune") || "jaune" in words || "yellow" in words || "ocre" in words
+        "mouchete" -> normColorName.startsWith("mouchete") || normColorName.startsWith("moucht") ||
+            "mouchete" in words || "mouchetee" in words || "mouchte" in words || "mouchti" in words || "granite" in words || "terrazzo" in words
+        "marron" -> normColorName.startsWith("marron") || "marron" in words || "brown" in words || "bois" in words || "chocolat" in words || "chene" in words || "wenge" in words
         else -> normSel.split(' ').all { it in words }
     }
 }

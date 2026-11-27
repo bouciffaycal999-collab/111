@@ -6,12 +6,14 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -176,7 +178,9 @@ import com.example.ui.components.SuppressSystemSoftKeyboard
 import com.example.ui.components.applyAlphanumericKeypadInput
 import com.example.ui.components.applyKeypadInput
 import com.example.ui.components.applyKeypadQuickDelta
+import com.example.ui.components.buildColorizedDesignation
 import com.example.ui.components.parseCeramicColor
+import com.example.ui.components.resolvePrimaryTileVisualColor
 import com.example.ui.theme.Amber300
 import com.example.ui.theme.Amber400
 import com.example.ui.theme.Amber500
@@ -326,12 +330,6 @@ fun PosScreen(
             buildCatalogIndex(products)
         }
     }
-    val dimensions = effectiveIndex.tileDimensions
-    val usines = effectiveIndex.usines
-    val finitions = effectiveIndex.finitions
-    val colorOptions = remember {
-        listOf("Toutes") + POS_COLOR_OPTIONS.map { it.label }
-    }
     val colorHexMap = remember {
         POS_COLOR_OPTIONS.associate { it.label to it.hex }
     }
@@ -344,6 +342,24 @@ fun PosScreen(
     val selectedFinitionCombined = remember(selectedFinitions) {
         if (selectedFinitions.isEmpty()) "Toutes" else selectedFinitions.joinToString(" + ")
     }
+
+    val facets = remember(
+        effectiveIndex, queryTokens, selectedDimension, selectedUsine, selectedFinitionCombined, selectedColor, selectedAccessory
+    ) {
+        effectiveIndex.computeAvailableFacets(
+            queryTokens = queryTokens,
+            selectedDimension = selectedDimension,
+            selectedUsine = selectedUsine,
+            selectedFinition = selectedFinitionCombined,
+            selectedColor = selectedColor,
+            selectedAccessory = selectedAccessory
+        )
+    }
+    val dimensions = facets.dimensions
+    val accessoryOptions = facets.accessories
+    val usines = facets.usines
+    val finitions = facets.finitions
+    val colorOptions = facets.colors
 
     val filteredProducts = remember(
         effectiveIndex, queryTokens, selectedDimension, selectedUsine, selectedFinitionCombined, selectedColor, selectedAccessory
@@ -376,10 +392,14 @@ fun PosScreen(
     val totalLinesCount = cart.size + freeLines.size
     val searchFocusRequester = remember { FocusRequester() }
 
+    val showroomCanvasBg = Color(0xFF070C17)
+    val showroomPanelBg = Color(0xFF0E1728)
+    val showroomBorder = Color(0xFF1E2D47)
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Slate950)
+            .background(showroomCanvasBg)
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when {
@@ -432,10 +452,10 @@ fun PosScreen(
                     .fillMaxHeight()
                     .imePadding()
             ) {
-                // Ultra-slim Top Showroom Header Bar (gives maximum vertical height to product cards)
+                // Ultra-slim Top Showroom Header Bar (elevated obsidian-indigo with subtle gold hairline)
                 Surface(
-                    color = Slate900,
-                    border = BorderStroke(1.dp, Slate800)
+                    color = showroomPanelBg,
+                    border = BorderStroke(1.dp, showroomBorder)
                 ) {
                     Column(
                         modifier = Modifier
@@ -778,9 +798,9 @@ fun PosScreen(
 
                 // Bottom Thumb-Zone Control Dock: Compact 2-Row Tabbed Filters + Search Bar + ARTICLE LIBRE & ACCESSOIRE
                 Surface(
-                    color = Slate900,
-                    border = BorderStroke(1.dp, Slate800),
-                    tonalElevation = 4.dp,
+                    color = showroomPanelBg,
+                    border = BorderStroke(1.dp, Amber500.copy(alpha = 0.28f)),
+                    tonalElevation = 6.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("pos_bottom_controls_dock")
@@ -803,6 +823,7 @@ fun PosScreen(
                                 selectedDimension = next
                                 if (next != "Toutes" && selectedAccessory.contains('/')) selectedAccessory = "Tous"
                             },
+                            accessoryOptions = accessoryOptions,
                             selectedAccessory = selectedAccessory,
                             onSelectAccessory = { next ->
                                 selectedAccessory = next
@@ -1129,9 +1150,9 @@ fun PosScreen(
                             .clickable { showCartSheet = true }
                             .testTag("pos_floating_cart_bar"),
                         shape = RoundedCornerShape(16.dp),
-                        color = if (hasItems) Navy950 else Navy900,
-                        border = BorderStroke(1.5.dp, if (hasItems) Amber500 else Slate700),
-                        tonalElevation = 4.dp
+                        color = if (hasItems) Color(0xFF0A2029) else showroomPanelBg,
+                        border = BorderStroke(1.6.dp, if (hasItems) Emerald400 else showroomBorder),
+                        tonalElevation = 6.dp
                     ) {
                         Row(
                             modifier = Modifier
@@ -1569,8 +1590,29 @@ private fun ProductTileCard(
         isJetonProduct(product)
     }
     val finishBadge = remember(product.finition) { formatFinitionLabel(product.finition) }
+    val visualColor = remember(product.id, product.name, product.colorName, designation) {
+        resolvePrimaryTileVisualColor(product, designation)
+    }
+    val colorizedDesignation = remember(designation, isJeton) {
+        buildColorizedDesignation(
+            designation = designation,
+            baseColor = if (isJeton) BannerGold else Color(0xFFF8FAFC),
+            highlightEnabled = !isJeton
+        )
+    }
     val hoverSource = remember { MutableInteractionSource() }
     val isHovered by hoverSource.collectIsHoveredAsState()
+
+    val cardBg = when {
+        isJeton -> Yellow950
+        isHovered -> Color(0xFF1A2842)
+        else -> Color(0xFF111B2E)
+    }
+    val cardBorder = when {
+        isJeton || isHovered -> BannerGold
+        visualColor != null -> visualColor.accentBorderColor.copy(alpha = 0.58f)
+        else -> Color(0xFF22334F)
+    }
 
     Surface(
         onClick = onOpenCalculator,
@@ -1578,226 +1620,268 @@ private fun ProductTileCard(
             .fillMaxWidth()
             .hoverable(hoverSource)
             .testTag("product_card_${product.id}"),
-        shape = RoundedCornerShape(14.dp),
-        color = when {
-            isJeton -> Yellow950
-            isHovered -> Slate850
-            else -> Slate900
-        },
+        shape = RoundedCornerShape(15.dp),
+        color = cardBg,
         border = BorderStroke(
-            width = if (isJeton || isHovered) 2.dp else 1.2.dp,
-            color = if (isJeton || isHovered) BannerGold else Slate800
+            width = if (isJeton || isHovered) 2.dp else 1.25.dp,
+            color = cardBorder
         ),
-        shadowElevation = if (isJeton || isHovered) 6.dp else 2.dp
+        shadowElevation = if (isJeton || isHovered) 6.dp else 3.dp
     ) {
-        Column(
-            modifier = Modifier.padding(if (isNarrow) 9.dp else 11.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            // Visual color-coding accent rail so sellers spot Beige / Bleu / Noir / Blanc / Doré at a glance
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .fillMaxHeight()
+                    .background(
+                        when {
+                            isJeton -> BannerGold
+                            visualColor != null -> visualColor.swatchColor
+                            else -> Color(0xFF2B3D5E)
+                        }
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(if (isNarrow) 8.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CompactPhotoIconButton(
-                        product = product,
-                        designation = designation,
-                        onClick = onPreviewImage
-                    )
-                    val dimTheme = remember(product.dimension) { dimensionBadgeTheme(product.dimension) }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = dimTheme.containerColor,
-                        border = BorderStroke(1.dp, dimTheme.borderColor)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Text(
-                            text = product.dimension,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = dimTheme.textColor,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        CompactPhotoIconButton(
+                            product = product,
+                            designation = designation,
+                            onClick = onPreviewImage
                         )
-                    }
-                    if (isJeton) {
+                        val dimTheme = remember(product.dimension) { dimensionBadgeTheme(product.dimension) }
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = BannerGold,
-                            border = BorderStroke(1.dp, Yellow300),
-                            modifier = Modifier.testTag("jeton_badge_${product.id}")
+                            color = dimTheme.containerColor,
+                            border = BorderStroke(1.dp, dimTheme.borderColor)
                         ) {
                             Text(
-                                text = "★ JETON",
+                                text = product.dimension,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = OnGold,
+                                color = dimTheme.textColor,
                                 fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    } else if (finishBadge.isNotBlank() && !designation.contains(finishBadge, ignoreCase = true)) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Purple950,
-                            border = BorderStroke(1.dp, Purple500.copy(alpha = 0.55f))
-                        ) {
-                            Text(
-                                text = finishBadge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Purple300,
-                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
+                        }
+                        if (isJeton) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = BannerGold,
+                                border = BorderStroke(1.dp, Yellow300),
+                                modifier = Modifier.testTag("jeton_badge_${product.id}")
+                            ) {
+                                Text(
+                                    text = "★ JETON",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OnGold,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else if (visualColor != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = visualColor.pillBackground,
+                                border = BorderStroke(1.dp, visualColor.accentBorderColor.copy(alpha = 0.75f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(visualColor.swatchColor)
+                                            .border(0.8.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                                    )
+                                    Text(
+                                        text = visualColor.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = visualColor.textColor,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else if (finishBadge.isNotBlank() && !designation.contains(finishBadge, ignoreCase = true)) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Purple950,
+                                border = BorderStroke(1.dp, Purple500.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = finishBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Purple300,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // Prominent Product Name (clearly scannable in showroom)
-            Text(
-                text = designation,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = if (isNarrow) 13.5.sp else 15.sp,
-                    lineHeight = if (isNarrow) 17.sp else 19.sp
-                ),
-                color = if (isJeton) BannerGold else Color.White,
-                fontWeight = FontWeight.Black,
-                minLines = 2,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            // Prominent Price + m²/carton highlight strip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val primaryPrice = when {
-                    isBag && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/sac"
-                    isBag -> "${formatDa(product.prix)}/sac"
-                    is8x45 -> "${formatDa(product.prix)}/ctn"
-                    product.isSoldByPiece && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/pc"
-                    else -> "${formatDa(product.prix)}/m²"
-                }
+                // Prominent Product Name with vivid color-word highlighting (e.g. BEIGE in beige, BLEU in blue, NOIR in black)
                 Text(
-                    text = primaryPrice,
-                    style = PosNumericTextStyle.copy(fontSize = if (isNarrow) 13.5.sp else 15.sp),
-                    color = Emerald300,
-                    maxLines = 1
+                    text = colorizedDesignation,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = if (isNarrow) 13.5.sp else 15.sp,
+                        lineHeight = if (isNarrow) 17.5.sp else 19.5.sp
+                    ),
+                    color = if (isJeton) BannerGold else Color.White,
+                    fontWeight = FontWeight.Black,
+                    minLines = 2,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
                 )
-                when {
-                    isBag -> {
-                        Surface(
-                            shape = RoundedCornerShape(7.dp),
-                            color = Amber950,
-                            border = BorderStroke(1.3.dp, Amber500)
-                        ) {
-                            Text(
-                                text = "1 sac",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                                color = Amber300,
-                                fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                    is8x45 -> {
-                        Surface(
-                            shape = RoundedCornerShape(7.dp),
-                            color = Amber950,
-                            border = BorderStroke(1.3.dp, Amber500)
-                        ) {
-                            Text(
-                                text = "Carton",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                                color = Amber300,
-                                fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                    product.isSoldByPiece -> {
-                        Surface(
-                            shape = RoundedCornerShape(7.dp),
-                            color = Yellow950,
-                            border = BorderStroke(1.3.dp, Yellow500)
-                        ) {
-                            Text(
-                                text = "1 pc",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                                color = Yellow300,
-                                fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                    else -> {
-                        Surface(
-                            shape = RoundedCornerShape(7.dp),
-                            color = Cyan950,
-                            border = BorderStroke(1.5.dp, BannerCyan),
-                            modifier = Modifier.testTag("product_m2_badge_${product.id}")
-                        ) {
-                            Text(
-                                text = "${formatM2(product.m2Carton)} m²/crt",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
-                                color = Color.White,
-                                fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Button(
-                    onClick = onOpenCalculator,
-                    modifier = Modifier
-                        .weight(1.3f)
-                        .height(40.dp)
-                        .testTag("btn_calc_${product.id}"),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Amber500,
-                        contentColor = OnGold
-                    ),
-                    contentPadding = PaddingValues(horizontal = 6.dp)
+                // Prominent Price + m²/carton highlight strip
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Calc", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black, maxLines = 1)
+                    val primaryPrice = when {
+                        isBag && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/sac"
+                        isBag -> "${formatDa(product.prix)}/sac"
+                        is8x45 -> "${formatDa(product.prix)}/ctn"
+                        product.isSoldByPiece && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/pc"
+                        else -> "${formatDa(product.prix)}/m²"
+                    }
+                    Text(
+                        text = primaryPrice,
+                        style = PosNumericTextStyle.copy(fontSize = if (isNarrow) 13.5.sp else 15.sp),
+                        color = Emerald300,
+                        maxLines = 1
+                    )
+                    when {
+                        isBag -> {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = Amber950,
+                                border = BorderStroke(1.3.dp, Amber500)
+                            ) {
+                                Text(
+                                    text = "1 sac",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                    color = Amber300,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        is8x45 -> {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = Amber950,
+                                border = BorderStroke(1.3.dp, Amber500)
+                            ) {
+                                Text(
+                                    text = "Carton",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                    color = Amber300,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        product.isSoldByPiece -> {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = Yellow950,
+                                border = BorderStroke(1.3.dp, Yellow500)
+                            ) {
+                                Text(
+                                    text = "1 pc",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                    color = Yellow300,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        else -> {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = Cyan950,
+                                border = BorderStroke(1.4.dp, BannerCyan),
+                                modifier = Modifier.testTag("product_m2_badge_${product.id}")
+                            ) {
+                                Text(
+                                    text = "${formatM2(product.m2Carton)} m²/crt",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                 }
-                OutlinedButton(
-                    onClick = onCheckDepotDispo,
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .height(40.dp)
-                        .testTag("btn_dispo_${product.id}"),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = Cyan950.copy(alpha = 0.55f),
-                        contentColor = Cyan300
-                    ),
-                    border = BorderStroke(1.dp, Cyan500.copy(alpha = 0.7f)),
-                    contentPadding = PaddingValues(horizontal = 4.dp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Default.Warehouse, contentDescription = "Dispo Dépôt", tint = Cyan400, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("Dispo", color = Cyan300, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                    Button(
+                        onClick = onOpenCalculator,
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(40.dp)
+                            .testTag("btn_calc_${product.id}"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Amber500,
+                            contentColor = OnGold
+                        ),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Calc", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onCheckDepotDispo,
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .height(40.dp)
+                            .testTag("btn_dispo_${product.id}"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Cyan950.copy(alpha = 0.65f),
+                            contentColor = Cyan300
+                        ),
+                        border = BorderStroke(1.dp, Cyan500.copy(alpha = 0.75f)),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Warehouse, contentDescription = "Dispo Dépôt", tint = Cyan400, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("Dispo", color = Cyan300, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                    }
                 }
             }
         }
@@ -1822,8 +1906,29 @@ private fun ProductTileListRow(
         isJetonProduct(product)
     }
     val finishBadge = remember(product.finition) { formatFinitionLabel(product.finition) }
+    val visualColor = remember(product.id, product.name, product.colorName, designation) {
+        resolvePrimaryTileVisualColor(product, designation)
+    }
+    val colorizedDesignation = remember(designation, isJeton) {
+        buildColorizedDesignation(
+            designation = designation,
+            baseColor = if (isJeton) BannerGold else Color(0xFFF8FAFC),
+            highlightEnabled = !isJeton
+        )
+    }
     val hoverSource = remember { MutableInteractionSource() }
     val isHovered by hoverSource.collectIsHoveredAsState()
+
+    val rowBg = when {
+        isJeton -> Yellow950
+        isHovered -> Color(0xFF1A2842)
+        else -> Color(0xFF111B2E)
+    }
+    val rowBorder = when {
+        isJeton || isHovered -> BannerGold
+        visualColor != null -> visualColor.accentBorderColor.copy(alpha = 0.55f)
+        else -> Color(0xFF22334F)
+    }
 
     Surface(
         onClick = onOpenCalculator,
@@ -1831,259 +1936,274 @@ private fun ProductTileListRow(
             .fillMaxWidth()
             .hoverable(hoverSource)
             .testTag("product_card_${product.id}"),
-        shape = RoundedCornerShape(12.dp),
-        color = when {
-            isJeton -> Yellow950
-            isHovered -> Slate850
-            else -> Slate900
-        },
+        shape = RoundedCornerShape(13.dp),
+        color = rowBg,
         border = BorderStroke(
             width = if (isJeton || isHovered) 2.dp else 1.2.dp,
-            color = if (isJeton || isHovered) BannerGold else Slate800
+            color = rowBorder
         ),
-        shadowElevation = if (isJeton || isHovered) 5.dp else 1.dp
+        shadowElevation = if (isJeton || isHovered) 5.dp else 2.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (isNarrow) 9.dp else 11.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .height(IntrinsicSize.Min),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Compact color/camera icon — tap ONLY when you want to view the product photo
-            CompactPhotoIconButton(
-                product = product,
-                designation = designation,
-                onClick = onPreviewImage
-            )
-
-            // Full article specification & prominent metadata strip
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    if (isJeton) {
-                        Surface(
-                            shape = RoundedCornerShape(5.dp),
-                            color = BannerGold,
-                            modifier = Modifier.testTag("jeton_badge_${product.id}")
-                        ) {
-                            Text(
-                                text = "★ JETON",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OnGold,
-                                fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .fillMaxHeight()
+                    .background(
+                        when {
+                            isJeton -> BannerGold
+                            visualColor != null -> visualColor.swatchColor
+                            else -> Color(0xFF2B3D5E)
                         }
-                    }
-                    Text(
-                        text = designation,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = if (isNarrow) 13.5.sp else 14.5.sp,
-                            lineHeight = 17.sp
-                        ),
-                        color = if (isJeton) BannerGold else Color.White,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
                     )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val dimTheme = remember(product.dimension) { dimensionBadgeTheme(product.dimension) }
-                    Surface(
-                        shape = RoundedCornerShape(5.dp),
-                        color = dimTheme.containerColor,
-                        border = BorderStroke(0.9.dp, dimTheme.borderColor)
-                    ) {
-                        Text(
-                            text = product.dimension,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = dimTheme.textColor,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
-
-                    val primaryPrice = when {
-                        isBag && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/sac"
-                        isBag -> "${formatDa(product.prix)}/sac"
-                        is8x45 -> "${formatDa(product.prix)}/ctn"
-                        product.isSoldByPiece && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/pc"
-                        else -> "${formatDa(product.prix)}/m²"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(5.dp),
-                        color = Emerald950,
-                        border = BorderStroke(0.9.dp, Emerald500.copy(alpha = 0.65f))
-                    ) {
-                        Text(
-                            text = primaryPrice,
-                            style = PosNumericTextStyle.copy(fontSize = 12.sp),
-                            color = Emerald300,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-
-                    when {
-                        isBag -> {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = Amber950,
-                                border = BorderStroke(1.dp, Amber500)
-                            ) {
-                                Text(
-                                    text = "Sac",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Amber300,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        is8x45 -> {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = Amber950,
-                                border = BorderStroke(1.dp, Amber500)
-                            ) {
-                                Text(
-                                    text = "Carton",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Amber300,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        product.isSoldByPiece -> {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = Yellow950,
-                                border = BorderStroke(1.dp, Yellow500)
-                            ) {
-                                Text(
-                                    text = "Pièce",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Yellow300,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        else -> {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Cyan950,
-                                border = BorderStroke(1.3.dp, BannerCyan),
-                                modifier = Modifier.testTag("product_m2_badge_${product.id}")
-                            ) {
-                                Text(
-                                    text = "${formatM2(product.m2Carton)} m²/crt",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (isJeton) {
-                        Surface(
-                            shape = RoundedCornerShape(5.dp),
-                            color = Amber950,
-                            border = BorderStroke(0.9.dp, Amber500)
-                        ) {
-                            Text(
-                                text = "VIERGE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Amber300,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
-                            )
-                        }
-                    } else if (finishBadge.isNotBlank() && !designation.contains(finishBadge, ignoreCase = true)) {
-                        Surface(
-                            shape = RoundedCornerShape(5.dp),
-                            color = Purple950,
-                            border = BorderStroke(0.9.dp, Purple500.copy(alpha = 0.5f))
-                        ) {
-                            Text(
-                                text = finishBadge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Purple300,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Compact right-hand actions (Calculer + Dispo)
+            )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = if (isNarrow) 8.dp else 10.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = onCheckDepotDispo,
-                    modifier = Modifier
-                        .height(34.dp)
-                        .testTag("btn_dispo_${product.id}"),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = Cyan950.copy(alpha = 0.55f),
-                        contentColor = Cyan300
-                    ),
-                    border = BorderStroke(1.dp, Cyan500.copy(alpha = 0.7f)),
-                    contentPadding = PaddingValues(horizontal = 6.dp)
+                // Compact color/camera icon — tap ONLY when you want to view the product photo
+                CompactPhotoIconButton(
+                    product = product,
+                    designation = designation,
+                    onClick = onPreviewImage
+                )
+
+                // Full article specification & prominent metadata strip
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Default.Warehouse, contentDescription = "Dispo Dépôt", tint = Cyan400, modifier = Modifier.size(14.dp))
-                    if (!isNarrow) {
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("Dispo", color = Cyan300, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (isJeton) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = BannerGold,
+                                modifier = Modifier.testTag("jeton_badge_${product.id}")
+                            ) {
+                                Text(
+                                    text = "★ JETON",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OnGold,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = colorizedDesignation,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = if (isNarrow) 13.5.sp else 14.5.sp,
+                                lineHeight = 17.5.sp
+                            ),
+                            color = if (isJeton) BannerGold else Color.White,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val dimTheme = remember(product.dimension) { dimensionBadgeTheme(product.dimension) }
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = dimTheme.containerColor,
+                            border = BorderStroke(0.9.dp, dimTheme.borderColor)
+                        ) {
+                            Text(
+                                text = product.dimension,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = dimTheme.textColor,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        val primaryPrice = when {
+                            isBag && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/sac"
+                            isBag -> "${formatDa(product.prix)}/sac"
+                            is8x45 -> "${formatDa(product.prix)}/ctn"
+                            product.isSoldByPiece && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/pc"
+                            else -> "${formatDa(product.prix)}/m²"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = Emerald950,
+                            border = BorderStroke(0.9.dp, Emerald500.copy(alpha = 0.65f))
+                        ) {
+                            Text(
+                                text = primaryPrice,
+                                style = PosNumericTextStyle.copy(fontSize = 12.sp),
+                                color = Emerald300,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        when {
+                            isBag -> {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = Amber950,
+                                    border = BorderStroke(1.dp, Amber500)
+                                ) {
+                                    Text(
+                                        text = "Sac",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Amber300,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            is8x45 -> {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = Amber950,
+                                    border = BorderStroke(1.dp, Amber500)
+                                ) {
+                                    Text(
+                                        text = "Carton",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Amber300,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            product.isSoldByPiece -> {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = Yellow950,
+                                    border = BorderStroke(1.dp, Yellow500)
+                                ) {
+                                    Text(
+                                        text = "Pièce",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Yellow300,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            else -> {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Cyan950,
+                                    border = BorderStroke(1.3.dp, BannerCyan),
+                                    modifier = Modifier.testTag("product_m2_badge_${product.id}")
+                                ) {
+                                    Text(
+                                        text = "${formatM2(product.m2Carton)} m²/crt",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isJeton) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = Amber950,
+                                border = BorderStroke(0.9.dp, Amber500)
+                            ) {
+                                Text(
+                                    text = "VIERGE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Amber300,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                )
+                            }
+                        } else if (finishBadge.isNotBlank() && !designation.contains(finishBadge, ignoreCase = true)) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = Purple950,
+                                border = BorderStroke(0.9.dp, Purple500.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = finishBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Purple300,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                )
+                            }
+                        }
                     }
                 }
-                Button(
-                    onClick = onOpenCalculator,
-                    modifier = Modifier
-                        .height(34.dp)
-                        .testTag("btn_calc_${product.id}"),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
-                    contentPadding = PaddingValues(horizontal = if (isNarrow) 8.dp else 10.dp)
+
+                // Compact right-hand actions (Calculer + Dispo)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Calculate, contentDescription = "Calculer", modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text("+", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black)
+                    OutlinedButton(
+                        onClick = onCheckDepotDispo,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("btn_dispo_${product.id}"),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Cyan950.copy(alpha = 0.65f),
+                            contentColor = Cyan300
+                        ),
+                        border = BorderStroke(1.dp, Cyan500.copy(alpha = 0.75f)),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Warehouse, contentDescription = "Dispo Dépôt", tint = Cyan400, modifier = Modifier.size(14.dp))
+                        if (!isNarrow) {
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Dispo", color = Cyan300, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                    Button(
+                        onClick = onOpenCalculator,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("btn_calc_${product.id}"),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                        contentPadding = PaddingValues(horizontal = if (isNarrow) 8.dp else 10.dp)
+                    ) {
+                        Icon(Icons.Default.Calculate, contentDescription = "Calculer", modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text("+", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black)
+                    }
                 }
             }
         }
@@ -4387,15 +4507,14 @@ private fun CheckoutModalDialog(
                     testTag = "checkout_paye_field"
                 )
 
-                val missingReturnReason = retourVal > 0.01 && notes.trim().length < 3
                 ClearableOutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
                     label = {
                         Text(
-                            text = if (retourVal > 0.01) "Motif du retour OBLIGATOIRE (ex: 2 ctn 60/60)" else "Notes / Livraison (optionnel)",
-                            color = if (missingReturnReason) Rose400 else Slate400,
-                            fontWeight = if (retourVal > 0.01) FontWeight.Black else FontWeight.Normal
+                            text = if (retourVal > 0.01) "Notes / Motif retour (optionnel)" else "Notes / Livraison (optionnel)",
+                            color = Slate400,
+                            fontWeight = FontWeight.Normal
                         )
                     },
                     onDismissKeypad = { showKeypad = false },
@@ -4411,15 +4530,6 @@ private fun CheckoutModalDialog(
                         }
                         .testTag("checkout_notes_input")
                 )
-                if (missingReturnReason) {
-                    Text(
-                        text = "⚠ Saisissez un motif (min. 3 caractères) pour justifier la déduction retour de ${formatDa(retourVal)}.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Rose400,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.testTag("checkout_return_reason_warning")
-                    )
-                }
 
                 AnimatedVisibility(visible = showAlphaKeypad && activeAlphaTarget != null, enter = expandVertically(), exit = shrinkVertically()) {
                     val curAlpha = when (activeAlphaTarget) {
@@ -4552,7 +4662,6 @@ private fun CheckoutModalDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                val missingReturnReason = retourVal > 0.01 && notes.trim().length < 3
                 val buildClient = {
                     InvoiceClient(
                         id = selectedCustomerId,
@@ -4591,7 +4700,7 @@ private fun CheckoutModalDialog(
                                 )
                             }
                         },
-                        enabled = !missingReturnReason,
+                        enabled = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
@@ -4601,7 +4710,6 @@ private fun CheckoutModalDialog(
                     ) {
                         Text(
                             text = when {
-                                missingReturnReason -> "Motif du retour requis"
                                 editingInvoice?.isDevis == true -> "Mettre à jour le Devis"
                                 editingInvoice != null -> "Enregistrer Modifications"
                                 else -> "Confirmer & Facturer • ${formatDa(totalNet)}"
