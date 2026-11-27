@@ -60,12 +60,20 @@ jobs:
         env:
           GRADLE_OPTS: "-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true"
         run: |
-          set -o pipefail
+          set +e
           gradle assembleDebug --no-daemon --console=plain 2>&1 | awk '
             /Exception in thread "AWT-EventQueue-0"/ { skip=1; next }
             skip && /^[[:space:]]+at / { next }
             { skip=0; print }
-          '
+          ' | tee build_debug.log
+          BUILD_STATUS=${PIPESTATUS[0]}
+          if [ "$BUILD_STATUS" -ne 0 ]; then
+            echo "## Build Debug APK Failed" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            grep -E '^e: |FAILURE:|What went wrong:' build_debug.log | head -n 30 >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit "$BUILD_STATUS"
+          fi
 
       - name: Prepare and verify Casaceram.apk
         run: |
