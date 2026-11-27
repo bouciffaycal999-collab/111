@@ -53,7 +53,7 @@ fun KaderPosTheme(
 ) {
     MaterialTheme(
         colorScheme = KaderPosDarkColorScheme,
-        typography = Typography,
+        typography = CasaceramTypography,
         shapes = KaderPosShapes,
         content = content
     )
