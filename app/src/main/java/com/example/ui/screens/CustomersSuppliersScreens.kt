@@ -1,0 +1,1073 @@
+// Casaceram POS
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.Customer
+import com.example.data.model.Invoice
+import com.example.data.model.PosSeeds
+import com.example.data.model.StoreInfo
+import com.example.data.model.Supplier
+import com.example.data.model.SupplierArrivalLine
+import com.example.data.model.SupplierMovement
+import com.example.data.model.TileProduct
+import com.example.data.model.VersementReceipt
+import com.example.data.model.formatDa
+import com.example.data.model.toDzWhatsAppDigits
+import com.example.ui.components.ClearableOutlinedTextField
+import com.example.ui.components.NonImeNumericKeypad
+import com.example.ui.components.NumericDisplayField
+import com.example.ui.components.applyKeypadInput
+import com.example.ui.components.applyKeypadQuickDelta
+import com.example.ui.components.openWhatsApp
+import com.example.ui.theme.Amber300
+import com.example.ui.theme.Amber500
+import com.example.ui.theme.Amber950
+import com.example.ui.theme.BannerGold
+import com.example.ui.theme.Cyan400
+import com.example.ui.theme.Cyan500
+import com.example.ui.theme.Emerald300
+import com.example.ui.theme.Emerald400
+import com.example.ui.theme.Emerald500
+import com.example.ui.theme.Emerald950
+import com.example.ui.theme.Navy950
+import com.example.ui.theme.OnDark
+import com.example.ui.theme.OnGold
+import com.example.ui.theme.Purple300
+import com.example.ui.theme.Purple950
+import com.example.ui.theme.Rose400
+import com.example.ui.theme.Rose500
+import com.example.ui.theme.Rose950
+import com.example.ui.theme.Slate100
+import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate700
+import com.example.ui.theme.Slate800
+import com.example.ui.theme.Slate850
+import com.example.ui.theme.Slate900
+import com.example.ui.theme.Slate950
+import java.util.UUID
+
+@Composable
+fun CustomersScreen(
+    customers: List<Customer>,
+    onSaveCustomer: (Customer) -> Unit,
+    onPayDebt: (String, Double) -> Unit,
+    invoices: List<Invoice> = emptyList(),
+    lastVersementReceipt: VersementReceipt? = null,
+    storeInfo: StoreInfo = PosSeeds.DEFAULT_STORE_INFO,
+    onDismissVersementReceipt: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    var search by remember { mutableStateOf("") }
+    var repayTarget by remember { mutableStateOf<Customer?>(null) }
+    var showAddDialog by remember { mutableStateOf(false) }
+
+    val filtered = remember(customers, search) {
+        val q = search.trim().lowercase()
+        customers.filter { q.isEmpty() || it.nom.lowercase().contains(q) || it.tel.contains(q) }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(Slate950)) {
+        Surface(color = Navy950) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("Clients & Crédits", style = MaterialTheme.typography.titleLarge, color = OnDark, fontWeight = FontWeight.Black)
+                        Text("Total Crédits: ${formatDa(customers.sumOf { it.dette })}", style = MaterialTheme.typography.bodySmall, color = BannerGold, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { showAddDialog = true },
+                        modifier = Modifier.height(48.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Client", fontWeight = FontWeight.Black)
+                    }
+                }
+                ClearableOutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("Rechercher client ou téléphone...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Cyan400) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(filtered, key = { it.id }) { c ->
+                Surface(shape = RoundedCornerShape(16.dp), color = Slate900, border = BorderStroke(1.5.dp, Slate800)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(c.nom, style = MaterialTheme.typography.titleMedium, color = Slate100, fontWeight = FontWeight.Black)
+                                    val tierLabel = c.tier.ifBlank { "Particulier" }
+                                    val isPro = !tierLabel.equals("Particulier", ignoreCase = true)
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (isPro) Amber950 else Slate850,
+                                        border = BorderStroke(1.dp, if (isPro) Amber500 else Slate700)
+                                    ) {
+                                        Text(
+                                            text = tierLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isPro) Amber300 else Slate400,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text("${c.tel} • ${c.adresse}", style = MaterialTheme.typography.bodySmall, color = Slate400)
+                                Text("Achats cumulés: ${formatDa(c.totalAchats)}", style = MaterialTheme.typography.labelMedium, color = Cyan400, fontWeight = FontWeight.Bold)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (c.dette > 0) Rose950 else Emerald950,
+                                border = BorderStroke(1.dp, if (c.dette > 0) Rose500 else Emerald500)
+                            ) {
+                                Text(
+                                    text = if (c.dette > 0) "Crédit: ${formatDa(c.dette)}" else "À jour",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (c.dette > 0) Rose400 else Emerald300,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (c.dette > 0) {
+                                Button(
+                                    onClick = { repayTarget = c },
+                                    modifier = Modifier.weight(1.3f).height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                                ) {
+                                    Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Versement", fontWeight = FontWeight.Black)
+                                }
+                                if (c.tel.isNotBlank()) {
+                                    val unpaidRefs = remember(invoices, c.id) {
+                                        invoices.filter { it.isRealSale && it.client.id == c.id && it.resteAPayer > 0.01 }
+                                            .sortedBy { it.date }
+                                            .map { "${it.reference} (${formatDa(it.resteAPayer)})" }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val reminderMsg = buildCreditReminderWhatsAppMessage(c, unpaidRefs, storeInfo)
+                                            openWhatsApp(context, toDzWhatsAppDigits(c.tel), reminderMsg)
+                                        },
+                                        modifier = Modifier.weight(1f).height(48.dp).testTag("customer_credit_reminder_btn_${c.id}"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.5.dp, Amber500)
+                                    ) {
+                                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Amber300, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Rappel WA", color = Amber300, fontWeight = FontWeight.Black)
+                                    }
+                                }
+                            } else if (c.tel.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = { openWhatsApp(context, toDzWhatsAppDigits(c.tel), "Bonjour ${c.nom}, message de ${storeInfo.nom.ifBlank { "CASACERAM" }}.") },
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.5.dp, Emerald500)
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = null, tint = Emerald400, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("WhatsApp", color = Emerald400, fontWeight = FontWeight.Black)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    repayTarget?.let { cust ->
+        NonImeAmountDialog(
+            title = "Remboursement — ${cust.nom}",
+            initialAmount = cust.dette,
+            accentColor = Emerald500,
+            onDismiss = { repayTarget = null },
+            onConfirm = { amt ->
+                onPayDebt(cust.id, amt)
+                repayTarget = null
+            }
+        )
+    }
+
+    lastVersementReceipt?.let { receipt ->
+        BackHandler { onDismissVersementReceipt() }
+        Dialog(
+            onDismissRequest = onDismissVersementReceipt,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 500.dp)
+                    .padding(16.dp)
+                    .testTag("versement_receipt_dialog"),
+                shape = RoundedCornerShape(22.dp),
+                color = Slate900,
+                border = BorderStroke(1.5.dp, Emerald500)
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("REÇU DE VERSEMENT", style = MaterialTheme.typography.titleMedium, color = BannerGold, fontWeight = FontWeight.Black)
+                                Text("N° ${receipt.id} • ${receipt.date.take(10)}", style = MaterialTheme.typography.labelSmall, color = Cyan400, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = onDismissVersementReceipt,
+                                modifier = Modifier.height(40.dp).testTag("versement_close_btn"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark),
+                                contentPadding = PaddingValues(horizontal = 10.dp)
+                            ) { Text("FERMER", fontWeight = FontWeight.Black) }
+                        }
+                    }
+
+                    Surface(shape = RoundedCornerShape(14.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Client : ${receipt.customerName}", style = MaterialTheme.typography.titleSmall, color = Slate100, fontWeight = FontWeight.Black)
+                            if (receipt.customerTel.isNotBlank()) {
+                                Text("Tél : ${receipt.customerTel}", style = MaterialTheme.typography.bodySmall, color = Slate400)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Ancien solde :", style = MaterialTheme.typography.bodySmall, color = Slate400)
+                                Text(formatDa(receipt.ancienSolde), style = MaterialTheme.typography.bodyMedium, color = Slate100, fontWeight = FontWeight.Bold)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Montant versé :", style = MaterialTheme.typography.bodyMedium, color = Emerald300, fontWeight = FontWeight.Black)
+                                Text(formatDa(receipt.montant), style = MaterialTheme.typography.titleMedium, color = Emerald400, fontWeight = FontWeight.Black)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Nouveau solde :", style = MaterialTheme.typography.bodyMedium, color = BannerGold, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (receipt.nouveauSolde <= 0.01) "0 DA (Soldé ✓)" else formatDa(receipt.nouveauSolde),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (receipt.nouveauSolde <= 0.01) Emerald300 else Rose400,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                            if (receipt.settledInvoiceRefs.isNotEmpty()) {
+                                Text(
+                                    text = "Factures réglées (FIFO) : ${receipt.settledInvoiceRefs.joinToString(", ")}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Cyan400,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    val waMessage = remember(receipt, storeInfo) {
+                        buildString {
+                            append("*${storeInfo.nom.ifBlank { "CASACERAM" }} — REÇU DE VERSEMENT*\n")
+                            append("Réf : ${receipt.id} (${receipt.date.take(10)})\n")
+                            append("Client : ${receipt.customerName}\n")
+                            append("Ancien solde : ${formatDa(receipt.ancienSolde)}\n")
+                            append("Versement reçu : *${formatDa(receipt.montant)}*\n")
+                            append("Nouveau solde : *${if (receipt.nouveauSolde <= 0.01) "0 DA (Soldé)" else formatDa(receipt.nouveauSolde)}*")
+                            if (receipt.settledInvoiceRefs.isNotEmpty()) {
+                                append("\nFactures réglées : ${receipt.settledInvoiceRefs.joinToString(", ")}")
+                            }
+                            append("\nMerci pour votre confiance — ${storeInfo.tel.ifBlank { "0676754124" }}")
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            val targetPhone = receipt.customerTel.ifBlank { storeInfo.tel.ifBlank { "0676754124" } }
+                            openWhatsApp(context, toDzWhatsAppDigits(targetPhone), waMessage)
+                        },
+                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("versement_whatsapp_btn"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Envoyer Reçu par WhatsApp", fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        BackHandler { showAddDialog = false }
+        var nom by remember { mutableStateOf("") }
+        var tel by remember { mutableStateOf("") }
+        var adr by remember { mutableStateOf("") }
+        var tier by remember { mutableStateOf("Particulier") }
+        Dialog(onDismissRequest = { showAddDialog = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 500.dp).padding(14.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = Slate900,
+                border = BorderStroke(1.5.dp, Slate700)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Nouveau Client", style = MaterialTheme.typography.titleLarge, color = BannerGold, fontWeight = FontWeight.Black)
+                            Button(
+                                onClick = { showAddDialog = false },
+                                modifier = Modifier.height(42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
+                            ) { Text("FERMER", fontWeight = FontWeight.Black) }
+                        }
+                    }
+                    ClearableOutlinedTextField(value = nom, onValueChange = { nom = it }, label = { Text("Nom complet") }, modifier = Modifier.fillMaxWidth())
+                    ClearableOutlinedTextField(value = tel, onValueChange = { tel = it }, label = { Text("Téléphone") }, modifier = Modifier.fillMaxWidth())
+                    ClearableOutlinedTextField(value = adr, onValueChange = { adr = it }, label = { Text("Adresse") }, modifier = Modifier.fillMaxWidth())
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Tarif client :", style = MaterialTheme.typography.labelMedium, color = Slate400, fontWeight = FontWeight.Bold)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("Particulier", "Maçon", "Revendeur").forEach { t ->
+                                val active = tier == t
+                                Surface(
+                                    onClick = { tier = t },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (active) Amber950 else Slate850,
+                                    border = BorderStroke(1.dp, if (active) Amber500 else Slate700),
+                                    modifier = Modifier.weight(1f).testTag("client_tier_chip_$t")
+                                ) {
+                                    Text(
+                                        text = t,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (active) Amber300 else Slate400,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            if (nom.isNotBlank()) {
+                                onSaveCustomer(Customer("c_${UUID.randomUUID().toString().take(6)}", nom.trim(), tel.trim(), adr.trim(), 0.0, 0.0, tier))
+                                showAddDialog = false
+                            }
+                        },
+                        enabled = nom.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                    ) { Text("Créer Client", fontWeight = FontWeight.Black) }
+                }
+            }
+        }
+    }
+}
+
+fun buildCreditReminderWhatsAppMessage(
+    customer: Customer,
+    unpaidInvoiceRefs: List<String>,
+    storeInfo: StoreInfo
+): String = buildString {
+    appendLine("Salam *${customer.nom}*,")
+    appendLine("Rappel amical de *${storeInfo.nom.ifBlank { "CASACERAM" }}* concernant votre solde crédit actuel : *${formatDa(customer.dette)}*.")
+    if (unpaidInvoiceRefs.isNotEmpty()) {
+        appendLine("Factures concernées : ${unpaidInvoiceRefs.joinToString(", ")}")
+    }
+    append("Merci de nous contacter au ${storeInfo.tel.ifBlank { "0676754124" }} pour le règlement. Baraka Allahou fikoum.")
+}
+
+@Composable
+fun SuppliersScreen(
+    suppliers: List<Supplier>,
+    movements: List<SupplierMovement>,
+    onSaveSupplier: (Supplier) -> Unit,
+    onRecordVersement: (String, Double, String, String?) -> Unit,
+    onRecordInvoice: (String, Double, String, String?) -> Unit,
+    onRecordInvoiceWithPaid: ((String, Double, String, String?, Double) -> Unit)? = null,
+    products: List<TileProduct> = emptyList(),
+    onRecordArrivage: ((String, List<SupplierArrivalLine>, Double, String?, String) -> Unit)? = null
+) {
+    val context = LocalContext.current
+    var search by remember { mutableStateOf("") }
+    var versementTarget by remember { mutableStateOf<Supplier?>(null) }
+    var factureTarget by remember { mutableStateOf<Supplier?>(null) }
+    var arrivageTarget by remember { mutableStateOf<Supplier?>(null) }
+    var historyTarget by remember { mutableStateOf<Supplier?>(null) }
+    var showAddDialog by remember { mutableStateOf(false) }
+
+    val filtered = remember(suppliers, search) {
+        val q = search.trim().lowercase()
+        suppliers.filter { q.isEmpty() || it.nom.lowercase().contains(q) || it.usineRepresentee.lowercase().contains(q) }
+    }
+
+    val totalOwedByUs = remember(suppliers) { suppliers.filter { it.soldeDette > 0.01 }.sumOf { it.soldeDette } }
+    val totalAdvances = remember(suppliers) { suppliers.filter { it.soldeDette < -0.01 }.sumOf { -it.soldeDette } }
+    SuppliersScreenBody(
+        suppliers = suppliers,
+        filtered = filtered,
+        movements = movements,
+        search = search,
+        onSearchChange = { search = it },
+        totalOwedByUs = totalOwedByUs,
+        totalAdvances = totalAdvances,
+        onShowAddDialog = { showAddDialog = true },
+        onVersement = { versementTarget = it },
+        onFacture = { factureTarget = it },
+        onArrivage = if (onRecordArrivage != null && products.isNotEmpty()) {
+            { arrivageTarget = it }
+        } else null,
+        onHistory = { historyTarget = it },
+        context = context
+    )
+
+    arrivageTarget?.let { sup ->
+        SupplierArrivageDialog(
+            supplier = sup,
+            products = products,
+            onDismiss = { arrivageTarget = null },
+            onConfirm = { lines, paidNow, blRef, note ->
+                onRecordArrivage?.invoke(sup.id, lines, paidNow, blRef, note)
+                arrivageTarget = null
+            }
+        )
+    }
+
+    versementTarget?.let { sup ->
+        SupplierMoveDialog(
+            title = "Versement à ${sup.nom}",
+            defaultMotif = "Versement acompte / solde fournisseur",
+            initialAmount = sup.soldeDette.coerceAtLeast(0.0),
+            currentBalance = sup.soldeDette,
+            isChargement = false,
+            accentColor = Emerald500,
+            onDismiss = { versementTarget = null },
+            onConfirm = { amt, motif, ref, _ ->
+                onRecordVersement(sup.id, amt, motif, ref)
+                versementTarget = null
+            }
+        )
+    }
+
+    factureTarget?.let { sup ->
+        SupplierMoveDialog(
+            title = "Chargement — ${sup.nom}",
+            defaultMotif = "Arrivée chargement carrelage",
+            initialAmount = 0.0,
+            currentBalance = sup.soldeDette,
+            isChargement = true,
+            accentColor = Rose500,
+            onDismiss = { factureTarget = null },
+            onConfirm = { amt, motif, ref, paidNow ->
+                if (onRecordInvoiceWithPaid != null) {
+                    onRecordInvoiceWithPaid(sup.id, amt, motif, ref, paidNow)
+                } else {
+                    onRecordInvoice(sup.id, amt, motif, ref)
+                }
+                factureTarget = null
+            }
+        )
+    }
+
+    historyTarget?.let { sup ->
+        BackHandler { historyTarget = null }
+        val supMoves = movements.filter { it.supplierId == sup.id }
+        val totalChargements = supMoves.filter { it.type == "achat" }.sumOf { it.montant }.coerceAtLeast(sup.totalAchats)
+        val totalVersements = supMoves.filter { it.type == "versement" }.sumOf { it.montant }
+        val histBalanceText = when {
+            sup.soldeDette < -0.01 -> "+${formatDa(-sup.soldeDette)} (Pour vous)"
+            sup.soldeDette > 0.01 -> "Reste dû : ${formatDa(sup.soldeDette)}"
+            else -> "Soldé (0 DA)"
+        }
+        val histBalanceColor = if (sup.soldeDette > 0.01) Rose400 else Emerald300
+        Dialog(onDismissRequest = { historyTarget = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 540.dp).padding(14.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = Slate900,
+                border = BorderStroke(1.5.dp, Slate700)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Historique — ${sup.nom}", style = MaterialTheme.typography.titleMedium, color = OnDark, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                            Button(
+                                onClick = { historyTarget = null },
+                                modifier = Modifier.height(42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
+                            ) { Text("FERMER", fontWeight = FontWeight.Black) }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Slate950,
+                        border = BorderStroke(1.dp, Slate800)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Chargements: ${formatDa(totalChargements)}", style = MaterialTheme.typography.labelMedium, color = Rose400, fontWeight = FontWeight.Bold)
+                                Text("Payé: ${formatDa(totalVersements)}", style = MaterialTheme.typography.labelMedium, color = Emerald400, fontWeight = FontWeight.Bold)
+                            }
+                            Text(histBalanceText, style = MaterialTheme.typography.titleSmall, color = histBalanceColor, fontWeight = FontWeight.Black)
+                        }
+                    }
+                    if (supMoves.isEmpty()) {
+                        Text("Aucun mouvement enregistré.", color = Slate400, style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            supMoves.forEach { m ->
+                                Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
+                                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(m.motif, style = MaterialTheme.typography.bodyMedium, color = Slate100, fontWeight = FontWeight.SemiBold)
+                                            val refPart = m.pieceJointeRef?.takeIf { it.isNotBlank() }?.let { " • BL: $it" } ?: ""
+                                            Text("${m.date.take(10)} • ${m.auteur}$refPart", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                        }
+                                        Text(
+                                            text = (if (m.type == "versement") "-" else "+") + formatDa(m.montant),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (m.type == "versement") Emerald400 else Rose400,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        BackHandler { showAddDialog = false }
+        var nom by remember { mutableStateOf("") }
+        var usine by remember { mutableStateOf("") }
+        var contact by remember { mutableStateOf("") }
+        var tel by remember { mutableStateOf("") }
+        Dialog(onDismissRequest = { showAddDialog = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 500.dp).padding(14.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = Slate900,
+                border = BorderStroke(1.5.dp, Slate700)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Nouveau Fournisseur", style = MaterialTheme.typography.titleLarge, color = BannerGold, fontWeight = FontWeight.Black)
+                            Button(
+                                onClick = { showAddDialog = false },
+                                modifier = Modifier.height(42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
+                            ) { Text("FERMER", fontWeight = FontWeight.Black) }
+                        }
+                    }
+                    ClearableOutlinedTextField(value = nom, onValueChange = { nom = it }, label = { Text("Raison sociale") }, modifier = Modifier.fillMaxWidth())
+                    ClearableOutlinedTextField(value = usine, onValueChange = { usine = it }, label = { Text("Usine représentée") }, modifier = Modifier.fillMaxWidth())
+                    ClearableOutlinedTextField(value = contact, onValueChange = { contact = it }, label = { Text("Contact") }, modifier = Modifier.fillMaxWidth())
+                    ClearableOutlinedTextField(value = tel, onValueChange = { tel = it }, label = { Text("Téléphone") }, modifier = Modifier.fillMaxWidth())
+                    Button(
+                        onClick = {
+                            if (nom.isNotBlank()) {
+                                onSaveSupplier(Supplier("f_${UUID.randomUUID().toString().take(6)}", nom.trim(), contact.trim(), tel.trim(), "", usine.trim().ifBlank { "USINE" }, 0.0, 0.0))
+                                showAddDialog = false
+                            }
+                        },
+                        enabled = nom.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                    ) { Text("Créer Fournisseur", fontWeight = FontWeight.Black) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NonImeAmountDialog(
+    title: String,
+    initialAmount: Double,
+    accentColor: Color,
+    onDismiss: () -> Unit,
+    onConfirm: (Double) -> Unit
+) {
+    BackHandler { onDismiss() }
+    var amtStr by remember { mutableStateOf(if (initialAmount > 0) initialAmount.toInt().toString() else "0") }
+    var isPristine by remember { mutableStateOf(true) }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(14.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = Slate900,
+            border = BorderStroke(1.5.dp, Slate700)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(title, style = MaterialTheme.typography.titleMedium, color = OnDark, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                        Button(
+                            onClick = onDismiss,
+                            modifier = Modifier.height(42.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
+                        ) { Text("FERMER", fontWeight = FontWeight.Black) }
+                    }
+                }
+                NumericDisplayField(
+                    label = "Montant (DA)",
+                    value = amtStr,
+                    isActive = true,
+                    onSelect = {},
+                    onClear = { amtStr = ""; isPristine = false },
+                    suffix = "DA",
+                    accentColor = accentColor
+                )
+                NonImeNumericKeypad(
+                    onKeyPress = { key ->
+                        val (next, nextPristine) = applyKeypadInput(amtStr, key, false, isPristine)
+                        amtStr = next
+                        isPristine = nextPristine
+                    },
+                    quickChips = listOf("+1000" to 1000.0, "+5000" to 5000.0, "+10000" to 10000.0),
+                    onQuickDelta = { d -> amtStr = applyKeypadQuickDelta(amtStr, d, false); isPristine = false },
+                    allowDecimal = false,
+                    onValidate = {
+                        val v = amtStr.toDoubleOrNull() ?: 0.0
+                        if (v > 0) onConfirm(v)
+                    },
+                    validateLabel = "Valider",
+                    accentColor = accentColor
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuppliersScreenBody(
+    suppliers: List<Supplier>,
+    filtered: List<Supplier>,
+    movements: List<SupplierMovement>,
+    search: String,
+    onSearchChange: (String) -> Unit,
+    totalOwedByUs: Double,
+    totalAdvances: Double,
+    onShowAddDialog: () -> Unit,
+    onVersement: (Supplier) -> Unit,
+    onFacture: (Supplier) -> Unit,
+    onArrivage: ((Supplier) -> Unit)? = null,
+    onHistory: (Supplier) -> Unit,
+    context: android.content.Context
+) {
+    val paidBySupplier = remember(movements) {
+        movements.filter { it.type == "versement" }
+            .groupBy { it.supplierId }
+            .mapValues { (_, list) -> list.sumOf { it.montant } }
+    }
+    Column(modifier = Modifier.fillMaxSize().background(Slate950)) {
+        Surface(color = Navy950) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Fournisseurs & Usines", style = MaterialTheme.typography.titleLarge, color = OnDark, fontWeight = FontWeight.Black)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Dettes: ${formatDa(totalOwedByUs)}", style = MaterialTheme.typography.labelMedium, color = Rose400, fontWeight = FontWeight.Black)
+                            if (totalAdvances > 0.01) {
+                                Text("Pour vous: +${formatDa(totalAdvances)}", style = MaterialTheme.typography.labelMedium, color = Emerald400, fontWeight = FontWeight.Black)
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = onShowAddDialog,
+                        modifier = Modifier.height(46.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Fournisseur", fontWeight = FontWeight.Black)
+                    }
+                }
+                ClearableOutlinedTextField(
+                    value = search,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text("Rechercher fournisseur ou usine...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Cyan400) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(filtered, key = { it.id }) { s ->
+                val isPositiveCredit = s.soldeDette < -0.01
+                val hasDebt = s.soldeDette > 0.01
+                val paidTotal = paidBySupplier[s.id] ?: (s.totalAchats - s.soldeDette).coerceAtLeast(0.0)
+                val badgeBg = when {
+                    isPositiveCredit -> Emerald950
+                    hasDebt -> Rose950
+                    else -> Slate850
+                }
+                val badgeBorder = when {
+                    isPositiveCredit -> Emerald500
+                    hasDebt -> Rose500
+                    else -> Slate700
+                }
+                val badgeTextColor = when {
+                    isPositiveCredit -> Emerald300
+                    hasDebt -> Rose400
+                    else -> Emerald300
+                }
+                val badgeText = when {
+                    isPositiveCredit -> "+${formatDa(-s.soldeDette)} (Pour vous)"
+                    hasDebt -> "Dû : ${formatDa(s.soldeDette)}"
+                    else -> "Soldé (0 DA)"
+                }
+
+                Surface(shape = RoundedCornerShape(16.dp), color = Slate900, border = BorderStroke(1.5.dp, Slate800)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                if (s.usineRepresentee.isNotBlank()) {
+                                    Surface(shape = RoundedCornerShape(6.dp), color = Purple950) {
+                                        Text(s.usineRepresentee, style = MaterialTheme.typography.labelSmall, color = Purple300, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                }
+                                Text(s.nom, style = MaterialTheme.typography.titleMedium, color = Slate100, fontWeight = FontWeight.Black)
+                                Text(
+                                    text = "Chargements: ${formatDa(s.totalAchats)} • Payé: ${formatDa(paidTotal)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Slate400
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = badgeBg,
+                                border = BorderStroke(1.2.dp, badgeBorder),
+                                modifier = Modifier.testTag("supplier_balance_badge_${s.id}")
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = badgeTextColor,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onVersement(s) },
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("supplier_versement_btn_${s.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                            ) { Text("+ Versement", fontWeight = FontWeight.Black) }
+                            Button(
+                                onClick = { onFacture(s) },
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
+                            ) { Text("+ Chargement", fontWeight = FontWeight.Black) }
+                        }
+                        if (onArrivage != null) {
+                            Button(
+                                onClick = { onArrivage(s) },
+                                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("supplier_arrivage_btn_${s.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold)
+                            ) {
+                                Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Bon d'Entrée / Arrivage Stock Usine", fontWeight = FontWeight.Black)
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            OutlinedButton(
+                                onClick = { onHistory(s) },
+                                modifier = Modifier.height(44.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.5.dp, Cyan500)
+                            ) {
+                                Icon(Icons.Default.History, contentDescription = null, tint = Cyan400, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Historique", color = Cyan400, fontWeight = FontWeight.Bold)
+                            }
+                            if (s.tel.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = { openWhatsApp(context, toDzWhatsAppDigits(s.tel), "Salam ${s.nom}, CASACERAM Remchi.") },
+                                    modifier = Modifier.height(44.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.5.dp, Emerald500)
+                                ) {
+                                    Text("WhatsApp", color = Emerald400, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SupplierMoveDialog(
+    title: String,
+    defaultMotif: String,
+    initialAmount: Double,
+    currentBalance: Double,
+    isChargement: Boolean,
+    accentColor: Color,
+    onDismiss: () -> Unit,
+    onConfirm: (amount: Double, motif: String, ref: String?, paidNow: Double) -> Unit
+) {
+    BackHandler { onDismiss() }
+    var amtStr by remember { mutableStateOf(if (initialAmount > 0) initialAmount.toInt().toString() else "0") }
+    var paidStr by remember { mutableStateOf("0") }
+    var editingPaid by remember { mutableStateOf(false) }
+    var motif by remember { mutableStateOf(defaultMotif) }
+    var ref by remember { mutableStateOf("") }
+    var showKeypad by remember { mutableStateOf(true) }
+    var isPristine by remember { mutableStateOf(true) }
+
+    val amtVal = (amtStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+    val paidVal = if (isChargement) (paidStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0) else 0.0
+    val projectedDebt = if (isChargement) currentBalance + amtVal - paidVal else currentBalance - amtVal
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp).padding(14.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = Slate900,
+            border = BorderStroke(1.5.dp, Slate700)
+        ) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(title, style = MaterialTheme.typography.titleMedium, color = OnDark, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                        Button(
+                            onClick = onDismiss,
+                            modifier = Modifier.height(40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
+                        ) { Text("FERMER", fontWeight = FontWeight.Black) }
+                    }
+                }
+                if (isChargement) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NumericDisplayField(
+                            label = "Coût Chargement",
+                            value = amtStr,
+                            isActive = showKeypad && !editingPaid,
+                            onSelect = { editingPaid = false; isPristine = true; showKeypad = true },
+                            onClear = { amtStr = ""; isPristine = false },
+                            suffix = "DA",
+                            accentColor = accentColor,
+                            compact = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        NumericDisplayField(
+                            label = "Payé maintenant",
+                            value = paidStr,
+                            isActive = showKeypad && editingPaid,
+                            onSelect = { editingPaid = true; isPristine = true; showKeypad = true },
+                            onClear = { paidStr = ""; isPristine = false },
+                            suffix = "DA",
+                            accentColor = Emerald500,
+                            compact = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                } else {
+                    NumericDisplayField(
+                        label = "Montant Versé (DA)",
+                        value = amtStr,
+                        isActive = showKeypad,
+                        onSelect = { isPristine = true; showKeypad = true },
+                        onClear = { amtStr = ""; isPristine = false },
+                        suffix = "DA",
+                        accentColor = accentColor,
+                        compact = true
+                    )
+                }
+
+                // Live Preview of Resulting Balance (+Avance vs Reste dû)
+                val projBg = when {
+                    projectedDebt < -0.01 -> Emerald950
+                    projectedDebt > 0.01 -> Rose950
+                    else -> Slate850
+                }
+                val projFg = when {
+                    projectedDebt < -0.01 -> Emerald300
+                    projectedDebt > 0.01 -> Rose400
+                    else -> Emerald300
+                }
+                val projLabel = when {
+                    projectedDebt < -0.01 -> "Nouveau solde : +${formatDa(-projectedDebt)} (Positif pour vous)"
+                    projectedDebt > 0.01 -> "Nouveau solde : Restant à payer ${formatDa(projectedDebt)}"
+                    else -> "Nouveau solde : 0 DA (Soldé)"
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = projBg,
+                    border = BorderStroke(1.dp, projFg.copy(alpha = 0.6f))
+                ) {
+                    Text(
+                        text = projLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = projFg,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+
+                ClearableOutlinedTextField(
+                    value = motif,
+                    onValueChange = { motif = it },
+                    label = { Text("Note / Détail chargement") },
+                    autoClearValues = setOf(defaultMotif),
+                    onDismissKeypad = { showKeypad = false },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ClearableOutlinedTextField(
+                    value = ref,
+                    onValueChange = { ref = it },
+                    label = { Text("N° BL / Bon (optionnel)") },
+                    onDismissKeypad = { showKeypad = false },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AnimatedVisibility(visible = showKeypad, enter = expandVertically(), exit = shrinkVertically()) {
+                    NonImeNumericKeypad(
+                        onKeyPress = { key ->
+                            val cur = if (isChargement && editingPaid) paidStr else amtStr
+                            val (next, nextPristine) = applyKeypadInput(cur, key, false, isPristine)
+                            if (isChargement && editingPaid) paidStr = next else amtStr = next
+                            isPristine = nextPristine
+                        },
+                        quickChips = listOf("+5000" to 5000.0, "+20000" to 20000.0, "+50000" to 50000.0),
+                        onQuickDelta = { d ->
+                            if (isChargement && editingPaid) {
+                                paidStr = applyKeypadQuickDelta(paidStr, d, false)
+                            } else {
+                                amtStr = applyKeypadQuickDelta(amtStr, d, false)
+                            }
+                            isPristine = false
+                        },
+                        allowDecimal = false,
+                        compact = true,
+                        ultraCompact = true,
+                        onValidate = null,
+                        accentColor = accentColor
+                    )
+                }
+                Button(
+                    onClick = {
+                        if (amtVal > 0) {
+                            onConfirm(amtVal, motif.ifBlank { defaultMotif }, ref.takeIf { it.isNotBlank() }, paidVal)
+                        }
+                    },
+                    enabled = amtVal > 0.0,
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("supplier_move_save_btn"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = OnDark)
+                ) {
+                    Text(
+                        text = if (isChargement) "Enregistrer Chargement" else "Enregistrer Versement",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+            }
+        }
+    }
+}

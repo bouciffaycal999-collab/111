@@ -1,0 +1,1430 @@
+// Casaceram POS
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.Invoice
+import com.example.data.model.PosSeeds
+import com.example.data.model.StoreInfo
+import com.example.data.model.formatDa
+import com.example.data.model.formatM2
+import com.example.data.model.toDzWhatsAppDigits
+import com.example.ui.components.ClearableOutlinedTextField
+import com.example.ui.components.ThermalTicketGenerator
+import com.example.ui.components.openWhatsApp
+import com.example.ui.theme.Amber300
+import com.example.ui.theme.Amber400
+import com.example.ui.theme.Amber500
+import com.example.ui.theme.Amber950
+import com.example.ui.theme.BannerCyan
+import com.example.ui.theme.BannerGold
+import com.example.ui.theme.Cyan300
+import com.example.ui.theme.Cyan400
+import com.example.ui.theme.Cyan500
+import com.example.ui.theme.Cyan950
+import com.example.ui.theme.Emerald300
+import com.example.ui.theme.Emerald400
+import com.example.ui.theme.Emerald500
+import com.example.ui.theme.Emerald950
+import com.example.ui.theme.Navy900
+import com.example.ui.theme.Navy950
+import com.example.ui.theme.OnDark
+import com.example.ui.theme.OnGold
+import com.example.ui.theme.PosNumericTextStyle
+import com.example.ui.theme.Purple300
+import com.example.ui.theme.Purple500
+import com.example.ui.theme.Purple950
+import com.example.ui.theme.Rose300
+import com.example.ui.theme.Rose400
+import com.example.ui.theme.Rose500
+import com.example.ui.theme.Rose950
+import com.example.ui.theme.Slate100
+import com.example.ui.theme.Slate200
+import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate700
+import com.example.ui.theme.Slate800
+import com.example.ui.theme.Slate850
+import com.example.ui.theme.Slate900
+import com.example.ui.theme.Slate950
+import android.content.Intent
+import androidx.core.content.FileProvider
+import androidx.compose.material.icons.filled.Download
+import com.example.util.DailyClosingReportEngine
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun InvoicesScreen(
+    invoices: List<Invoice>,
+    canEdit: Boolean,
+    canDelete: Boolean,
+    onPreviewInvoice: (Invoice) -> Unit,
+    onEditInvoice: (Invoice) -> Unit,
+    onDeleteInvoice: (String) -> Unit,
+    onConvertDevis: (String, String) -> Unit = { _, _ -> },
+    onRecordReturn: (String, Map<String, Int>, String) -> Unit = { _, _, _ -> },
+    onUpdateDelivery: (String, Map<String, Int>) -> Unit = { _, _ -> },
+    storeInfo: StoreInfo = PosSeeds.DEFAULT_STORE_INFO,
+    totalInvoiceCount: Int = invoices.size,
+    sqlSearchResults: List<Invoice>? = null,
+    onSearchSql: (String) -> Unit = {},
+    onLoadMoreInvoices: () -> Unit = {},
+    onRecordBackupDone: () -> Unit = {}
+) {
+    var search by remember { mutableStateOf("") }
+    var dateFilter by remember { mutableStateOf("Toutes") }
+    var typeFilter by remember { mutableStateOf("Tous") }
+    var expandedId by remember { mutableStateOf<String?>(null) }
+    var selectedInvoiceId by remember { mutableStateOf<String?>(null) }
+
+    var convertDevisTarget by remember { mutableStateOf<Invoice?>(null) }
+    var returnTarget by remember { mutableStateOf<Invoice?>(null) }
+    var deliveryTarget by remember { mutableStateOf<Invoice?>(null) }
+
+    val todayPrefix = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    val yesterdayPrefix = remember {
+        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+    val monthPrefix = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
+    val weekCutoff = remember { System.currentTimeMillis() - 7L * 24 * 3600 * 1000 }
+
+    val devisCount = remember(invoices) { invoices.count { it.isDevis } }
+    val pendingDeliveryCount = remember(invoices) { invoices.count { it.hasPendingDelivery } }
+
+    val context = LocalContext.current
+    val searchSource = remember(invoices, search, sqlSearchResults) {
+        if (search.isNotBlank() && sqlSearchResults != null) {
+            (sqlSearchResults + invoices).distinctBy { it.id }
+        } else {
+            invoices
+        }
+    }
+    val filtered = remember(searchSource, search, dateFilter, typeFilter) {
+        val q = search.trim()
+        val tokens = q.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+        searchSource.filter { inv ->
+            val matchQ = if (tokens.isEmpty()) true else {
+                tokens.all { tok ->
+                    inv.reference.lowercase().contains(tok) ||
+                    inv.client.nom.lowercase().contains(tok) ||
+                    inv.client.tel.contains(tok) ||
+                    inv.destination.lowercase().contains(tok) ||
+                    inv.vendeur.lowercase().contains(tok) ||
+                    inv.articles.any { art ->
+                        art.name.lowercase().contains(tok) ||
+                        art.dimension.lowercase().contains(tok) ||
+                        art.usine.lowercase().contains(tok) ||
+                        art.colorName.lowercase().contains(tok) ||
+                        art.choix.lowercase().contains(tok)
+                    } ||
+                    inv.lignesLibres.any { fl ->
+                        fl.designation.lowercase().contains(tok)
+                    }
+                }
+            }
+            val matchDate = when (dateFilter) {
+                "Aujourd'hui" -> inv.date.startsWith(todayPrefix)
+                "Hier" -> inv.date.startsWith(yesterdayPrefix)
+                "7 jours" -> parseIsoMillis(inv.date) >= weekCutoff
+                "Ce mois" -> inv.date.startsWith(monthPrefix)
+                else -> true
+            }
+            val matchType = when (typeFilter) {
+                "Factures" -> inv.isRealSale
+                "Devis" -> inv.isDevis
+                else -> true
+            }
+            matchQ && matchDate && matchType
+        }
+    }
+    val hasMoreInvoicesToLoad = search.isBlank() && invoices.size < totalInvoiceCount
+
+    Column(modifier = Modifier.fillMaxSize().background(Slate950)) {
+        Surface(color = Navy950) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Historique Factures & Devis", style = MaterialTheme.typography.titleLarge, color = OnDark, fontWeight = FontWeight.Black)
+                        Text("Factures • Devis / Proforma", style = MaterialTheme.typography.labelSmall, color = BannerCyan, fontWeight = FontWeight.Bold)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = RoundedCornerShape(8.dp), color = Amber950, border = BorderStroke(1.dp, BannerGold)) {
+                            Text(
+                                text = if (totalInvoiceCount > invoices.size && search.isBlank()) "${filtered.size}/$totalInvoiceCount" else "${filtered.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Amber300,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                val fileName = "CASACERAM_Factures_$stamp.json"
+                                val jsonArray = JSONArray()
+                                invoices.forEach { inv ->
+                                    val obj = JSONObject().apply {
+                                        put("id", inv.id)
+                                        put("reference", inv.reference)
+                                        put("date", inv.date)
+                                        put("vendeur", inv.vendeur)
+                                        put("clientNom", inv.client.nom)
+                                        put("clientTel", inv.client.tel)
+                                        put("destination", inv.destination)
+                                        put("totalBrut", inv.totalBrut)
+                                        put("remise", inv.remise)
+                                        put("totalNet", inv.totalNet)
+                                        put("montantPaye", inv.montantPaye)
+                                        put("modePaiement", inv.modePaiement)
+                                        put("isDevis", inv.isDevis)
+                                        put("isAvoir", inv.isAvoir)
+                                        val artsArr = JSONArray()
+                                        inv.articles.forEach { art ->
+                                            artsArr.put(JSONObject().apply {
+                                                put("name", art.name)
+                                                put("dimension", art.dimension)
+                                                put("usine", art.usine)
+                                                put("cartons", art.cartons)
+                                                put("pieces", art.pieces)
+                                                put("m2Total", art.m2Total)
+                                                put("sousTotal", art.sousTotal)
+                                            })
+                                        }
+                                        put("articles", artsArr)
+                                    }
+                                    jsonArray.put(obj)
+                                }
+                                val cacheFile = File(context.cacheDir, fileName).apply {
+                                    writeText(jsonArray.toString(2), Charsets.UTF_8)
+                                }
+                                DailyClosingReportEngine.saveFileToPublicDownloads(context, cacheFile, "application/json")
+                                onRecordBackupDone()
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/json"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "Sauvegarde Factures CASACERAM")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Sauvegarder / Partager Factures"))
+                            },
+                            modifier = Modifier.height(34.dp).testTag("invoices_backup_btn"),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Sauvegarde", fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                ClearableOutlinedTextField(
+                    value = search,
+                    onValueChange = {
+                        search = it
+                        onSearchSql(it)
+                    },
+                    placeholder = { Text("Rechercher réf, client, tél ou carreau...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Cyan400) },
+                    modifier = Modifier.fillMaxWidth().testTag("invoices_search_input")
+                )
+
+                // Type Filter Chips (Factures & Devis)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val typeOptions = listOf(
+                        "Tous" to "Tous",
+                        "Factures" to "Factures",
+                        "Devis" to if (devisCount > 0) "Devis ($devisCount)" else "Devis"
+                    )
+                    typeOptions.forEach { (key, label) ->
+                        FilterChip(
+                            selected = typeFilter == key,
+                            onClick = { typeFilter = key },
+                            modifier = Modifier.testTag("invoices_type_filter_$key"),
+                            label = { Text(label, fontWeight = FontWeight.Black) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (key == "Devis") Cyan500 else Emerald500,
+                                selectedLabelColor = OnGold,
+                                containerColor = Navy900,
+                                labelColor = OnDark
+                            )
+                        )
+                    }
+                }
+
+                // Date Filter Chips
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Toutes", "Aujourd'hui", "Hier", "7 jours", "Ce mois").forEach { d ->
+                        FilterChip(
+                            selected = dateFilter == d,
+                            onClick = { dateFilter = d },
+                            label = { Text(d, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Amber500,
+                                selectedLabelColor = OnGold,
+                                containerColor = Navy900,
+                                labelColor = OnDark
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = Amber500, thickness = 2.dp)
+
+        if (filtered.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = Slate400, modifier = Modifier.size(52.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Aucun document trouvé", color = Slate100, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Les ventes, devis et avoirs apparaîtront ici.", color = Slate400, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        } else {
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val isDesktopMasterDetail = maxWidth >= 900.dp
+                if (isDesktopMasterDetail) {
+                    val selectedInv = filtered.find { it.id == selectedInvoiceId } ?: filtered.firstOrNull()
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        // Left Pane: Scrollable selectable invoice list
+                        LazyColumn(
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .weight(0.44f)
+                                .fillMaxHeight()
+                                .testTag("invoices_desktop_list_pane")
+                        ) {
+                            items(filtered, key = { it.id }) { inv ->
+                                InvoiceDesktopListRow(
+                                    inv = inv,
+                                    selected = selectedInv?.id == inv.id,
+                                    onClick = { selectedInvoiceId = inv.id }
+                                )
+                            }
+                            if (hasMoreInvoicesToLoad) {
+                                item(key = "load_more_desktop") {
+                                    OutlinedButton(
+                                        onClick = onLoadMoreInvoices,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("invoices_load_more_btn"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.3.dp, Amber500)
+                                    ) {
+                                        Text(
+                                            text = "Charger +100 anciennes (${totalInvoiceCount - invoices.size} restantes)",
+                                            color = Amber300,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = Slate800,
+                            modifier = Modifier.width(1.dp).fillMaxHeight()
+                        ) {}
+
+                        // Right Pane: Persistent Invoice Detail & Action Workbench
+                        Box(
+                            modifier = Modifier
+                                .weight(0.56f)
+                                .fillMaxHeight()
+                                .background(Slate950)
+                                .testTag("invoices_desktop_detail_pane")
+                        ) {
+                            if (selectedInv != null) {
+                                InvoiceDesktopDetailPane(
+                                    inv = selectedInv,
+                                    canEdit = canEdit,
+                                    canDelete = canDelete,
+                                    onPreviewInvoice = { onPreviewInvoice(selectedInv) },
+                                    onEditInvoice = { onEditInvoice(selectedInv) },
+                                    onDeleteInvoice = { onDeleteInvoice(selectedInv.id) },
+                                    onConvertDevis = { convertDevisTarget = selectedInv }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filtered, key = { it.id }) { inv ->
+                            val expanded = expandedId == inv.id
+                            ElevatedCard(
+                                onClick = { expandedId = if (expanded) null else inv.id },
+                                modifier = Modifier.fillMaxWidth().testTag("invoice_card_${inv.id}"),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.elevatedCardColors(containerColor = Slate900),
+                                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 3.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text("#${inv.reference} • ${inv.client.nom}", style = MaterialTheme.typography.titleMedium, color = Slate100, fontWeight = FontWeight.Black)
+                                            Text("${inv.date.take(10)} • ${inv.magasin} • ${inv.vendeur}", style = MaterialTheme.typography.bodySmall, color = Slate400, fontWeight = FontWeight.SemiBold)
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                if (inv.isDevis) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = Cyan950,
+                                                        border = BorderStroke(1.dp, Cyan400)
+                                                    ) {
+                                                        Text(
+                                                            text = "DEVIS / PROFORMA",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Cyan300,
+                                                            fontWeight = FontWeight.Black,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (inv.isAvoir) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = Rose950,
+                                                        border = BorderStroke(1.dp, Rose400)
+                                                    ) {
+                                                        Text(
+                                                            text = "AVOIR / RETOUR",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Rose300,
+                                                            fontWeight = FontWeight.Black,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (inv.hasPendingDelivery) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = Amber950,
+                                                        border = BorderStroke(1.dp, Amber400)
+                                                    ) {
+                                                        Text(
+                                                            text = "Dépôt : reste ${inv.totalPendingDeliveryCartons} crt",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Amber300,
+                                                            fontWeight = FontWeight.Black,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (inv.isRealSale) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = if (inv.whatsappSentBeforePrint) Emerald950 else Amber950,
+                                                        border = BorderStroke(1.dp, if (inv.whatsappSentBeforePrint) Emerald300 else Amber400)
+                                                    ) {
+                                                        Text(
+                                                            text = if (inv.whatsappSentBeforePrint) "WA Envoyé ✓" else "WA Requis",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (inv.whatsappSentBeforePrint) Emerald300 else Amber300,
+                                                            fontWeight = FontWeight.Black,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (inv.hideDetails) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = Amber950,
+                                                        border = BorderStroke(1.dp, Amber500)
+                                                    ) {
+                                                        Text(
+                                                            text = "Simplifié",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Amber300,
+                                                            fontWeight = FontWeight.Black,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (inv.hidePrices) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = Purple950,
+                                                        border = BorderStroke(1.dp, Purple500)
+                                                    ) {
+                                                        Text(
+                                                            text = "Sans Prix (Revendeur)",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Purple300,
+                                                            fontWeight = FontWeight.Black,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = if (inv.isAvoir) "-${formatDa(inv.totalNet)}" else formatDa(inv.totalNet),
+                                                style = PosNumericTextStyle.copy(fontSize = 18.sp),
+                                                color = if (inv.isAvoir) Rose400 else if (inv.isDevis) Cyan400 else Emerald400
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = when {
+                                                    inv.isDevis -> Cyan950
+                                                    inv.isAvoir -> Rose950
+                                                    inv.resteAPayer <= 0.01 -> Emerald950
+                                                    else -> Rose950
+                                                },
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    when {
+                                                        inv.isDevis -> Cyan400
+                                                        inv.isAvoir -> Rose400
+                                                        inv.resteAPayer <= 0.01 -> Emerald300
+                                                        else -> Rose400
+                                                    }
+                                                )
+                                            ) {
+                                                Text(
+                                                    text = when {
+                                                        inv.isDevis -> "Devis"
+                                                        inv.isAvoir -> "Avoir"
+                                                        inv.resteAPayer <= 0.01 -> inv.statut
+                                                        else -> "Reste ${formatDa(inv.resteAPayer)}"
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = when {
+                                                        inv.isDevis -> Cyan300
+                                                        inv.isAvoir -> Rose300
+                                                        inv.resteAPayer <= 0.01 -> Emerald300
+                                                        else -> Rose400
+                                                    },
+                                                    fontWeight = FontWeight.Black,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (expanded) {
+                                        HorizontalDivider(color = Slate800)
+                                        inv.articles.forEach { a ->
+                                            val unitShort = if (com.example.data.model.isSoldByBag(a.name)) "sac" else "pcs"
+                                            val qtyLabel = if (a.isSoldByPiece && a.cartons == 0) "${a.pieces} $unitShort"
+                                            else if (a.isSoldByPiece) "${a.cartons} ctn +${a.pieces}p"
+                                            else "${a.cartons} ctn • ${formatM2(a.m2Total)}m²"
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(
+                                                    text = "${a.name} ($qtyLabel)",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Slate100,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(formatDa(a.sousTotal), style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Cyan400)
+                                            }
+                                        }
+                                        inv.lignesLibres.forEach { l ->
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("${l.designation} (${formatM2(l.quantite)} ${l.unite})", style = MaterialTheme.typography.bodySmall, color = Slate100, modifier = Modifier.weight(1f))
+                                                Text(formatDa(l.sousTotal), style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Amber400)
+                                            }
+                                        }
+                                        if (inv.deductionRetour > 0.01) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("Déduction Retour", style = MaterialTheme.typography.bodySmall, color = Rose300, fontWeight = FontWeight.Bold)
+                                                Text("-${formatDa(inv.deductionRetour)}", style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Rose400)
+                                            }
+                                        }
+                                    }
+
+                                    // Primary Action Row
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Button(
+                                            onClick = { onPreviewInvoice(inv) },
+                                            modifier = Modifier.weight(1.4f).height(48.dp).testTag("invoice_preview_btn_${inv.id}"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold)
+                                        ) {
+                                            Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Photo / PDF / WA", fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        if (canEdit && !inv.isAvoir) {
+                                            Button(
+                                                onClick = { onEditInvoice(inv) },
+                                                modifier = Modifier.height(48.dp).testTag("invoice_edit_btn_${inv.id}"),
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold),
+                                                contentPadding = PaddingValues(horizontal = 12.dp)
+                                            ) {
+                                                Icon(Icons.Default.Edit, contentDescription = "Modifier facture", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        if (canDelete) {
+                                            IconButton(
+                                                onClick = { onDeleteInvoice(inv.id) },
+                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("invoice_delete_btn_${inv.id}")
+                                            ) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Supprimer facture", tint = Rose500)
+                                            }
+                                        }
+                                    }
+
+                                    // Devis Conversion Action
+                                    if (inv.isDevis) {
+                                        Button(
+                                            onClick = { convertDevisTarget = inv },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(44.dp)
+                                                .testTag("invoice_convert_devis_btn_${inv.id}"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                                        ) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Convertir en Facture (Valider Vente)", fontWeight = FontWeight.Black)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (hasMoreInvoicesToLoad) {
+                            item(key = "load_more_compact") {
+                                OutlinedButton(
+                                    onClick = onLoadMoreInvoices,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("invoices_load_more_btn"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.3.dp, Amber500)
+                                ) {
+                                    Text(
+                                        text = "Charger +100 anciennes factures (${totalInvoiceCount - invoices.size} restantes)",
+                                        color = Amber300,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 1. Convert Devis to Facture Confirmation Dialog
+    convertDevisTarget?.let { devis ->
+        Dialog(onDismissRequest = { convertDevisTarget = null }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Slate900,
+                border = BorderStroke(1.5.dp, Emerald500)
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Convertir Devis #${devis.reference}", style = MaterialTheme.typography.titleMedium, color = OnDark, fontWeight = FontWeight.Black)
+                    Text(
+                        text = "Client : ${devis.client.nom} • Total : ${formatDa(devis.totalNet)}. La facture sera enregistrée en caisse.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate200
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                onConvertDevis(devis.id, "Espèces")
+                                convertDevisTarget = null
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("convert_devis_cash_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                        ) {
+                            Text("Espèces", fontWeight = FontWeight.Black)
+                        }
+                        Button(
+                            onClick = {
+                                onConvertDevis(devis.id, "Crédit")
+                                convertDevisTarget = null
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("convert_devis_credit_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
+                        ) {
+                            Text("À Crédit", fontWeight = FontWeight.Black)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { convertDevisTarget = null },
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Annuler", color = Slate200, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Partial Depot Delivery Dialog ("Enlèvement Dépôt")
+    deliveryTarget?.let { inv ->
+        DepotDeliveryModalDialog(
+            invoice = inv,
+            storeInfo = storeInfo,
+            onDismiss = { deliveryTarget = null },
+            onSave = { deliveredMap ->
+                onUpdateDelivery(inv.id, deliveredMap)
+                deliveryTarget = null
+            }
+        )
+    }
+
+    // 3. Merchandise Return / Avoir Dialog ("Retour / Avoir")
+    returnTarget?.let { inv ->
+        InvoiceReturnModalDialog(
+            invoice = inv,
+            onDismiss = { returnTarget = null },
+            onConfirmReturn = { returnMap, refundMode ->
+                onRecordReturn(inv.id, returnMap, refundMode)
+                returnTarget = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun InvoiceDesktopListRow(
+    inv: Invoice,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .hoverable(interactionSource)
+            .testTag("invoice_card_${inv.id}"),
+        shape = RoundedCornerShape(14.dp),
+        color = when {
+            selected -> Navy900
+            isHovered -> Slate850
+            else -> Slate900
+        },
+        border = BorderStroke(
+            width = if (selected) 1.8.dp else 1.dp,
+            color = when {
+                selected -> BannerGold
+                isHovered -> BannerGold.copy(alpha = 0.5f)
+                else -> Slate800
+            }
+        ),
+        shadowElevation = if (selected) 4.dp else 1.dp
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "#${inv.reference} • ${inv.client.nom}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (selected) Amber300 else Slate100,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (inv.isAvoir) "-${formatDa(inv.totalNet)}" else formatDa(inv.totalNet),
+                    style = PosNumericTextStyle.copy(fontSize = 15.sp),
+                    color = if (inv.isAvoir) Rose400 else if (inv.isDevis) Cyan400 else Emerald400
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${inv.date.take(10)} • ${inv.vendeur} • ${inv.articles.size + inv.lignesLibres.size} lig.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate400,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = when {
+                        inv.isDevis -> Cyan950
+                        inv.isAvoir -> Rose950
+                        inv.resteAPayer <= 0.01 -> Emerald950
+                        else -> Rose950
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            inv.isDevis -> Cyan400
+                            inv.isAvoir -> Rose400
+                            inv.resteAPayer <= 0.01 -> Emerald300
+                            else -> Rose400
+                        }
+                    )
+                ) {
+                    Text(
+                        text = when {
+                            inv.isDevis -> "DEVIS"
+                            inv.isAvoir -> "AVOIR"
+                            inv.resteAPayer <= 0.01 -> inv.statut
+                            else -> "Reste ${formatDa(inv.resteAPayer)}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when {
+                            inv.isDevis -> Cyan300
+                            inv.isAvoir -> Rose300
+                            inv.resteAPayer <= 0.01 -> Emerald300
+                            else -> Rose400
+                        },
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InvoiceDesktopDetailPane(
+    inv: Invoice,
+    canEdit: Boolean,
+    canDelete: Boolean,
+    onPreviewInvoice: () -> Unit,
+    onEditInvoice: () -> Unit,
+    onDeleteInvoice: () -> Unit,
+    onConvertDevis: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Header + Status Card
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Navy950,
+            border = BorderStroke(1.2.dp, BannerGold.copy(alpha = 0.6f))
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "#${inv.reference}",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = BannerGold,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(
+                            text = inv.client.nom + (if (inv.client.tel.isNotBlank()) " • ${inv.client.tel}" else ""),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = OnDark,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val meta = buildList {
+                            add(inv.date.take(16).replace("T", " "))
+                            add(inv.magasin)
+                            add("Vendeur: ${inv.vendeur}")
+                            if (inv.destination.isNotBlank()) add("Dest: ${inv.destination}")
+                        }.joinToString(" • ")
+                        Text(meta, style = MaterialTheme.typography.bodySmall, color = Slate400)
+                    }
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (inv.isAvoir) "-${formatDa(inv.totalNet)}" else formatDa(inv.totalNet),
+                            style = PosNumericTextStyle.copy(fontSize = 22.sp),
+                            color = if (inv.isAvoir) Rose400 else if (inv.isDevis) Cyan400 else Emerald400
+                        )
+                        Text(
+                            text = "${inv.modePaiement} • ${inv.statut}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BannerCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Quick Action Bar
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onPreviewInvoice,
+                        modifier = Modifier.weight(1.4f).height(46.dp).testTag("invoice_preview_btn_${inv.id}"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold)
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Photo / PDF / Ticket / WA", fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (canEdit && !inv.isAvoir) {
+                        Button(
+                            onClick = onEditInvoice,
+                            modifier = Modifier.height(46.dp).testTag("invoice_edit_btn_${inv.id}"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold),
+                            contentPadding = PaddingValues(horizontal = 14.dp)
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "Modifier facture", modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Modifier", fontWeight = FontWeight.Black)
+                        }
+                    }
+                    if (canDelete) {
+                        OutlinedButton(
+                            onClick = onDeleteInvoice,
+                            modifier = Modifier.height(46.dp).testTag("invoice_delete_btn_${inv.id}"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, Rose500),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Supprimer facture", tint = Rose400, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                if (inv.isDevis) {
+                    Button(
+                        onClick = onConvertDevis,
+                        modifier = Modifier.fillMaxWidth().height(44.dp).testTag("invoice_convert_devis_btn_${inv.id}"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                    ) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Convertir en Facture (Valider Vente)", fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+        }
+
+        // Itemized Lines Table
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Slate900,
+            border = BorderStroke(1.dp, Slate800)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Détail des Articles (${inv.articles.size + inv.lignesLibres.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Amber300,
+                    fontWeight = FontWeight.Black
+                )
+                HorizontalDivider(color = Slate800)
+                inv.articles.forEach { a ->
+                    val unitShort = if (com.example.data.model.isSoldByBag(a.name)) "sac" else "pcs"
+                    val qtyLabel = if (a.isSoldByPiece && a.cartons == 0) "${a.pieces} $unitShort"
+                    else if (a.isSoldByPiece) "${a.cartons} ctn + ${a.pieces} $unitShort"
+                    else "${a.cartons} ctn • ${formatM2(a.m2Total)} m²"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(a.name, style = MaterialTheme.typography.bodyMedium, color = Slate100, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "${a.dimension} • ${a.usine.ifBlank { "Standard" }} • $qtyLabel • PU ${formatDa(a.prixUnitaire)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate400
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(formatDa(a.sousTotal), style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Cyan400)
+                    }
+                    HorizontalDivider(color = Slate850)
+                }
+                inv.lignesLibres.forEach { l ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(l.designation, style = MaterialTheme.typography.bodyMedium, color = Slate100, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Article libre • ${formatM2(l.quantite)} ${l.unite} × ${formatDa(l.prixUnitaire)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate400
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(formatDa(l.sousTotal), style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Amber400)
+                    }
+                    HorizontalDivider(color = Slate850)
+                }
+            }
+        }
+
+        // Financial Summary Card
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Slate900,
+            border = BorderStroke(1.dp, Slate800)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Total Brut", style = MaterialTheme.typography.bodyMedium, color = Slate400)
+                    Text(formatDa(inv.totalBrut), style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Slate100)
+                }
+                if (inv.remise > 0.01) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Remise Commerciale", style = MaterialTheme.typography.bodyMedium, color = Amber300)
+                        Text("-${formatDa(inv.remise)}", style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Amber400)
+                    }
+                }
+                if (inv.deductionRetour > 0.01) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Déduction Retour Client", style = MaterialTheme.typography.bodyMedium, color = Rose300, fontWeight = FontWeight.Bold)
+                        Text("-${formatDa(inv.deductionRetour)}", style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Rose400)
+                    }
+                }
+                HorizontalDivider(color = Slate800)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("TOTAL NET À PAYER", style = MaterialTheme.typography.titleMedium, color = OnDark, fontWeight = FontWeight.Black)
+                    Text(formatDa(inv.totalNet), style = PosNumericTextStyle.copy(fontSize = 18.sp), color = Emerald400)
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Montant Versé", style = MaterialTheme.typography.bodyMedium, color = Emerald300)
+                    Text(formatDa(inv.montantPaye), style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Emerald300)
+                }
+                if (inv.resteAPayer > 0.01) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Reste à Payer (Crédit)", style = MaterialTheme.typography.bodyMedium, color = Rose300, fontWeight = FontWeight.Black)
+                        Text(formatDa(inv.resteAPayer), style = PosNumericTextStyle.copy(fontSize = 16.sp), color = Rose400)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DepotDeliveryModalDialog(
+    invoice: Invoice,
+    storeInfo: StoreInfo = PosSeeds.DEFAULT_STORE_INFO,
+    onDismiss: () -> Unit,
+    onSave: (Map<String, Int>) -> Unit
+) {
+    val context = LocalContext.current
+    val initialDeliveredMap = remember(invoice.id) {
+        invoice.articles.filter { it.cartons > 0 }.associate { it.id to it.effectiveDeliveredCartons }
+    }
+    val deliveredMap = remember(invoice.id) {
+        mutableStateMapOf<String, Int>().apply {
+            putAll(initialDeliveredMap)
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 540.dp)
+                .padding(16.dp)
+                .testTag("depot_delivery_dialog"),
+            shape = RoundedCornerShape(20.dp),
+            color = Slate900,
+            border = BorderStroke(1.5.dp, Amber500)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Enlèvement Dépôt #${invoice.reference}", style = MaterialTheme.typography.titleMedium, color = OnDark, fontWeight = FontWeight.Black)
+                        Text("Client : ${invoice.client.nom}", style = MaterialTheme.typography.labelSmall, color = Amber300)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Fermer", tint = Slate200)
+                    }
+                }
+
+                invoice.articles.filter { it.cartons > 0 }.forEach { item ->
+                    val current = deliveredMap[item.id] ?: item.effectiveDeliveredCartons
+                    val maxCrt = (item.cartons - item.returnedCartons).coerceAtLeast(0)
+                    val remaining = (maxCrt - current).coerceAtLeast(0)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Slate950,
+                        border = BorderStroke(1.dp, if (remaining > 0) Amber500.copy(alpha = 0.6f) else Emerald500.copy(alpha = 0.6f))
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.name, style = MaterialTheme.typography.bodyMedium, color = Slate100, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Livré $current / $maxCrt crt • Reste : $remaining crt",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (remaining > 0) Amber300 else Emerald300,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                IconButton(
+                                    onClick = { deliveredMap[item.id] = (current - 1).coerceAtLeast(0) },
+                                    modifier = Modifier.testTag("delivery_minus_${item.id}")
+                                ) {
+                                    Icon(Icons.Default.Remove, contentDescription = "Moins", tint = Rose300)
+                                }
+                                Text("$current", style = PosNumericTextStyle.copy(fontSize = 16.sp), color = Amber300)
+                                IconButton(
+                                    onClick = { deliveredMap[item.id] = (current + 1).coerceAtMost(maxCrt) },
+                                    modifier = Modifier.testTag("delivery_plus_${item.id}")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "Plus", tint = Emerald300)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            invoice.articles.filter { it.cartons > 0 }.forEach { item ->
+                                deliveredMap[item.id] = (item.cartons - item.returnedCartons).coerceAtLeast(0)
+                            }
+                        },
+                        modifier = Modifier.weight(1f).height(46.dp).testTag("delivery_mark_all_btn"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, Cyan400)
+                    ) {
+                        Text("Tout Livrer", color = Cyan300, fontWeight = FontWeight.Black)
+                    }
+                    Button(
+                        onClick = { onSave(deliveredMap.toMap()) },
+                        modifier = Modifier.weight(1.2f).height(46.dp).testTag("delivery_save_btn"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                    ) {
+                        Text("Enregistrer", fontWeight = FontWeight.Black)
+                    }
+                }
+
+                // 1-Tap Bon de Sortie Dépôt (Sans Prix) Print & WhatsApp
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val totalMap = deliveredMap.toMap()
+                            val deltaMap = totalMap.mapValues { (id, v) -> (v - (initialDeliveredMap[id] ?: 0)).coerceAtLeast(0) }
+                            val slipPdf = ThermalTicketGenerator.generateDepotDeliverySlipPdf(
+                                context = context,
+                                invoice = invoice,
+                                storeInfo = storeInfo,
+                                deliveredNowMap = deltaMap,
+                                totalDeliveredMap = totalMap
+                            )
+                            onSave(totalMap)
+                            ThermalTicketGenerator.printPdfFile(context, slipPdf, "Bon_Enlevement_${invoice.reference}")
+                        },
+                        modifier = Modifier.weight(1.25f).height(44.dp).testTag("delivery_bon_sortie_btn"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, Amber500)
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = null, tint = Amber300, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Bon Sortie (Sans Prix)", color = Amber300, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val totalMap = deliveredMap.toMap()
+                            val deltaMap = totalMap.mapValues { (id, v) -> (v - (initialDeliveredMap[id] ?: 0)).coerceAtLeast(0) }
+                            val msg = ThermalTicketGenerator.buildDepotDeliveryWhatsAppText(
+                                invoice = invoice,
+                                storeInfo = storeInfo,
+                                deliveredNowMap = deltaMap,
+                                totalDeliveredMap = totalMap
+                            )
+                            onSave(totalMap)
+                            openWhatsApp(context, toDzWhatsAppDigits(invoice.client.tel.ifBlank { storeInfo.tel }), msg)
+                        },
+                        modifier = Modifier.weight(0.95f).height(44.dp).testTag("delivery_wa_depot_btn"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, Emerald500)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, tint = Emerald300, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("WA Dépôt", color = Emerald300, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InvoiceReturnModalDialog(
+    invoice: Invoice,
+    onDismiss: () -> Unit,
+    onConfirmReturn: (Map<String, Int>, String) -> Unit
+) {
+    val returnMap = remember(invoice.id) {
+        mutableStateMapOf<String, Int>().apply {
+            invoice.articles.filter { it.returnableCartons > 0 }.forEach { item ->
+                put(item.id, 0)
+            }
+        }
+    }
+    var refundMode by remember {
+        mutableStateOf(if (invoice.client.id != null && invoice.resteAPayer > 0.01) "Crédit" else "Espèces")
+    }
+    val totalRefund = invoice.articles.sumOf { item ->
+        val ret = (returnMap[item.id] ?: 0).coerceIn(0, item.returnableCartons)
+        if (ret > 0) ret * item.m2Carton * item.prixUnitaire else 0.0
+    }
+    val hasAnyReturn = returnMap.values.any { it > 0 }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 540.dp)
+                .padding(16.dp)
+                .testTag("invoice_return_dialog"),
+            shape = RoundedCornerShape(20.dp),
+            color = Slate900,
+            border = BorderStroke(1.5.dp, Rose400)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Retour Marchandise / Avoir", style = MaterialTheme.typography.titleMedium, color = OnDark, fontWeight = FontWeight.Black)
+                        Text("Facture #${invoice.reference} • ${invoice.client.nom}", style = MaterialTheme.typography.labelSmall, color = Rose300)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Fermer", tint = Slate200)
+                    }
+                }
+
+                invoice.articles.filter { it.returnableCartons > 0 }.forEach { item ->
+                    val current = returnMap[item.id] ?: 0
+                    val maxRet = item.returnableCartons
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Slate950,
+                        border = BorderStroke(1.dp, if (current > 0) Rose400 else Slate800)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.name, style = MaterialTheme.typography.bodyMedium, color = Slate100, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Max retournable : $maxRet crt (${formatM2(item.m2Carton)} m²/c)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Slate400
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                IconButton(
+                                    onClick = { returnMap[item.id] = (current - 1).coerceAtLeast(0) },
+                                    modifier = Modifier.testTag("return_minus_${item.id}")
+                                ) {
+                                    Icon(Icons.Default.Remove, contentDescription = "Moins retour", tint = Slate200)
+                                }
+                                Text("$current", style = PosNumericTextStyle.copy(fontSize = 16.sp), color = if (current > 0) Rose300 else Slate400)
+                                IconButton(
+                                    onClick = { returnMap[item.id] = (current + 1).coerceAtMost(maxRet) },
+                                    modifier = Modifier.testTag("return_plus_${item.id}")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "Plus retour", tint = Rose300)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text("Mode de remboursement :", style = MaterialTheme.typography.labelMedium, color = Slate200, fontWeight = FontWeight.Bold)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Espèces" to "Sortie Caisse", "Crédit" to "Déduire Crédit").forEach { (mode, label) ->
+                        val selected = refundMode == mode
+                        Button(
+                            onClick = { refundMode = mode },
+                            modifier = Modifier.weight(1f).height(44.dp).testTag("return_mode_$mode"),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (selected) Rose500 else Slate850,
+                                contentColor = if (selected) OnDark else Slate200
+                            )
+                        ) {
+                            Text(label, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+
+                Surface(shape = RoundedCornerShape(12.dp), color = Navy950) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Montant Avoir (Remis en stock) :", style = MaterialTheme.typography.labelMedium, color = Slate200)
+                        Text(formatDa(totalRefund), style = PosNumericTextStyle.copy(fontSize = 18.sp), color = Rose300)
+                    }
+                }
+
+                Button(
+                    onClick = { onConfirmReturn(returnMap.toMap(), refundMode) },
+                    enabled = hasAnyReturn,
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("return_confirm_btn"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
+                ) {
+                    Text("Valider le Retour & Créer Avoir", fontWeight = FontWeight.Black)
+                }
+            }
+        }
+    }
+}
+
+fun parseIsoMillis(iso: String): Long {
+    return runCatching {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).parse(iso.take(19))?.time ?: 0L
+    }.getOrDefault(0L)
+}
