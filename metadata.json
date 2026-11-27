@@ -1,0 +1,6 @@
+{
+  "name": "Casaceram",
+  "description": "Application POS Showroom céramique Casaceram : vente rapide, calculateur surface/faïence/motif/plinthe, stock, facturation A4 et gestion dépôt.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

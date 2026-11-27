@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Casaceram</string>
+    <string name="m2_calc_length_label">Longueur</string>
+    <string name="m2_calc_width_label">Largeur</string>
+    <string name="m2_calc_colisage_label">Colisage direct (m² / carton)</string>
+    <string name="m2_calc_pieces_label">Pièces par carton</string>
+</resources>
