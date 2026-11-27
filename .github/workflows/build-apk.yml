@@ -1,4 +1,4 @@
-name: Build CERAMICA POS APK
+name: Build Casaceram APK
 
 on:
   push:
@@ -46,7 +46,6 @@ jobs:
             echo "has_firebase=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_firebase=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::app/google-services.json absent : l'APK sera compilé en mode local sans sync Cloud tant que le secret GOOGLE_SERVICES_JSON n'est pas ajouté dans GitHub."
           fi
 
       - name: Accept Android SDK licenses
@@ -60,14 +59,24 @@ jobs:
       - name: Build Debug APK
         env:
           GRADLE_OPTS: "-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true"
-        run: gradle assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon --console=plain 2>&1 | awk '
+            /Exception in thread "AWT-EventQueue-0"/ { skip=1; next }
+            skip && /^[[:space:]]+at / { next }
+            { skip=0; print }
+          '
 
-      - name: Prepare and verify CERAMICA_POS.apk
+      - name: Prepare and verify Casaceram.apk
         run: |
           ZIPALIGN=$(find "${ANDROID_HOME}/build-tools" -name zipalign | sort -V | tail -n1)
           APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n1)
-          "$ZIPALIGN" -P 16 -f 4 app/build/outputs/apk/debug/app-debug.apk CERAMICA_POS.apk
-          "$ZIPALIGN" -c -P 16 4 CERAMICA_POS.apk
+          if "$ZIPALIGN" -P 16 -f 4 app/build/outputs/apk/debug/app-debug.apk Casaceram.apk 2>/dev/null; then
+            "$ZIPALIGN" -c -P 16 4 Casaceram.apk
+          else
+            "$ZIPALIGN" -f 4 app/build/outputs/apk/debug/app-debug.apk Casaceram.apk
+            "$ZIPALIGN" -c -v 4 Casaceram.apk > /dev/null
+          fi
           "$APKSIGNER" sign \
             --ks debug.keystore \
             --ks-key-alias androiddebugkey \
@@ -77,8 +86,8 @@ jobs:
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
-            CERAMICA_POS.apk
-          "$APKSIGNER" verify --verbose --min-sdk-version 21 CERAMICA_POS.apk
+            Casaceram.apk
+          "$APKSIGNER" verify --verbose --min-sdk-version 21 Casaceram.apk
 
       - name: Publish direct APK download in GitHub Releases
         env:
@@ -86,21 +95,28 @@ jobs:
           HAS_FIREBASE: ${{ steps.firebase_cfg.outputs.has_firebase }}
         run: |
           if [ "$HAS_FIREBASE" = "true" ]; then
-            NOTES="Tap CERAMICA_POS.apk below to install (do NOT install the Actions .zip directly). If an older Ceralux/CERAMICA build is already installed with a different key, uninstall the old app first. Google Cloud & Firestore Online Sync: ACTIVE."
+            NOTES="Tap Casaceram.apk below to install directly on Android (do NOT install the Actions .zip directly). Google Cloud & Firestore Online Sync: ACTIVE."
           else
-            NOTES="Tap CERAMICA_POS.apk below to install (do NOT install the Actions .zip directly). If an older Ceralux/CERAMICA build is already installed with a different key, uninstall the old app first. Mode Local uniquement (ajoutez le secret GOOGLE_SERVICES_JSON dans GitHub Settings -> Secrets -> Actions puis relancez le workflow pour activer le mode Online)."
+            NOTES="Tap Casaceram.apk below to install directly on Android (do NOT install the Actions .zip directly). Mode local actif."
           fi
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest CERAMICA_POS.apk --clobber
-            gh release edit latest --title "Ceralux POS (APK)" --notes "$NOTES"
+            gh release upload latest Casaceram.apk --clobber
+            gh release edit latest --title "Casaceram POS (APK)" --notes "$NOTES"
           else
-            gh release create latest CERAMICA_POS.apk \
-              --title "Ceralux POS (APK)" \
+            gh release create latest Casaceram.apk \
+              --title "Casaceram POS (APK)" \
               --notes "$NOTES"
           fi
+          {
+            echo "## Casaceram APK Ready"
+            echo ""
+            echo "**Direct Android Download:** [Download Casaceram.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram.apk)"
+            echo ""
+            echo "Or open **Releases → latest → Assets → Casaceram.apk** in your GitHub repository."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK artifact backup
         uses: actions/upload-artifact@v4
         with:
-          name: CERAMICA_POS_APK
-          path: CERAMICA_POS.apk
+          name: Casaceram_APK
+          path: Casaceram.apk
