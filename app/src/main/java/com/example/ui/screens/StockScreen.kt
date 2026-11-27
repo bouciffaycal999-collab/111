@@ -1483,8 +1483,11 @@ private fun StockListProductCard(
                 }
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val colorizedDesignation = remember(designation, isJeton) {
+                        buildColorizedDesignation(designation, baseColor = if (isJeton) BannerGold else Slate100, highlightEnabled = !isJeton)
+                    }
                     Text(
-                        text = designation,
+                        text = colorizedDesignation,
                         style = if (isNarrow) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                         color = Slate100,
                         fontWeight = FontWeight.Black,

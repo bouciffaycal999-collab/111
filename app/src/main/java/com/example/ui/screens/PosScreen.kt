@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.TableRows
 import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material.icons.filled.Warning
@@ -179,6 +180,7 @@ import com.example.ui.components.applyAlphanumericKeypadInput
 import com.example.ui.components.applyKeypadInput
 import com.example.ui.components.applyKeypadQuickDelta
 import com.example.ui.components.buildColorizedDesignation
+import com.example.ui.components.colorSortRank
 import com.example.ui.components.parseCeramicColor
 import com.example.ui.components.resolvePrimaryTileVisualColor
 import com.example.ui.theme.Amber300
@@ -238,6 +240,20 @@ private fun fmtClean(v: Double): String {
     return cleanFmt.format(clean)
 }
 
+private enum class PosSortMode(val label: String) {
+    DEFAULT("Défaut"),
+    COLOR("Couleur"),
+    PRICE_ASC("Prix ↑"),
+    NAME_AZ("A–Z");
+
+    fun next(): PosSortMode = when (this) {
+        DEFAULT -> COLOR
+        COLOR -> PRICE_ASC
+        PRICE_ASC -> NAME_AZ
+        NAME_AZ -> DEFAULT
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PosScreen(
@@ -292,6 +308,7 @@ fun PosScreen(
     var selectedColor by remember { mutableStateOf("Toutes") }
     var selectedAccessory by remember { mutableStateOf("Tous") }
     var isGridView by remember { mutableStateOf(true) }
+    var sortMode by remember { mutableStateOf(PosSortMode.DEFAULT) }
     var filtersExpanded by remember { mutableStateOf(false) }
 
     var showCartSheet by remember { mutableStateOf(false) }
@@ -372,6 +389,24 @@ fun PosScreen(
             selectedColor = selectedColor,
             selectedAccessory = selectedAccessory
         )
+    }
+
+    val sortedProducts = remember(filteredProducts, sortMode, effectiveIndex) {
+        when (sortMode) {
+            PosSortMode.DEFAULT -> filteredProducts
+            PosSortMode.COLOR -> filteredProducts.sortedWith(
+                compareBy<TileProduct> {
+                    colorSortRank(it, effectiveIndex.designationById[it.id] ?: it.name)
+                }.thenBy { normalizeDimensionKey(it.dimension) }
+                    .thenBy { (effectiveIndex.designationById[it.id] ?: it.name).lowercase(Locale.ROOT) }
+            )
+            PosSortMode.PRICE_ASC -> filteredProducts.sortedBy {
+                if (it.isSoldByPiece && it.prixPiece > 0.0) it.prixPiece else it.prix
+            }
+            PosSortMode.NAME_AZ -> filteredProducts.sortedBy {
+                (effectiveIndex.designationById[it.id] ?: it.name).lowercase(Locale.ROOT)
+            }
+        }
     }
 
     var searchSuggestions by remember { mutableStateOf<List<SearchCorrectionSuggestion>>(emptyList()) }
@@ -585,6 +620,42 @@ fun PosScreen(
                                     }
                                 }
 
+                                // 1-tap Sort toggle: Défaut → Couleur (groups same colors side-by-side) → Prix ↑ → A–Z
+                                val isSortActive = sortMode != PosSortMode.DEFAULT
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (isSortActive) Cyan950 else Slate950,
+                                    border = BorderStroke(
+                                        width = if (isSortActive) 1.3.dp else 1.dp,
+                                        color = if (isSortActive) Cyan400 else Slate800
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 32.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { sortMode = sortMode.next() }
+                                        .testTag("pos_sort_toggle_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                                            contentDescription = "Trier le catalogue",
+                                            tint = if (isSortActive) Cyan300 else Slate400,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (isSortActive) sortMode.label else "Trier",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSortActive) Cyan300 else Slate200,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
                                 Surface(
                                     shape = RoundedCornerShape(9.dp),
                                     color = Slate950,
@@ -662,16 +733,16 @@ fun PosScreen(
                         }
                     }
 
-                    val (pinnedJetons, remainingProducts) = remember(filteredProducts, searchQuery) {
+                    val (pinnedJetons, remainingProducts) = remember(sortedProducts, searchQuery) {
                         if (searchQuery.isNotBlank()) {
-                            val jetons = filteredProducts.filter { isJetonProduct(it) }
-                            val rest = filteredProducts.filterNot { isJetonProduct(it) }
+                            val jetons = sortedProducts.filter { isJetonProduct(it) }
+                            val rest = sortedProducts.filterNot { isJetonProduct(it) }
                             jetons to rest
                         } else {
-                            emptyList<TileProduct>() to filteredProducts
+                            emptyList<TileProduct>() to sortedProducts
                         }
                     }
-                    val displayProducts = if (pinnedJetons.isNotEmpty()) remainingProducts else filteredProducts
+                    val displayProducts = if (pinnedJetons.isNotEmpty()) remainingProducts else sortedProducts
 
                     if (pinnedJetons.isNotEmpty()) {
                         Surface(
@@ -742,11 +813,33 @@ fun PosScreen(
                                 .padding(24.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Icon(Icons.Default.Inventory2, contentDescription = null, tint = Slate400, modifier = Modifier.size(52.dp))
-                                Spacer(modifier = Modifier.height(8.dp))
                                 Text("Aucun modèle trouvé", style = MaterialTheme.typography.titleMedium, color = Slate100, fontWeight = FontWeight.Bold)
                                 Text("Essayez d'ajuster les filtres ou créez un Article Libre.", style = MaterialTheme.typography.bodyMedium, color = Slate400)
+                                if (hasActiveFilter) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            searchQuery = ""
+                                            selectedDimension = "Toutes"
+                                            selectedUsine = "Toutes"
+                                            selectedFinitions = emptySet()
+                                            selectedColor = "Toutes"
+                                            selectedAccessory = "Tous"
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                                        modifier = Modifier.testTag("pos_empty_reset_filters_btn")
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Réinitialiser les filtres", fontWeight = FontWeight.Black)
+                                    }
+                                }
                             }
                         }
                     } else if (displayProducts.isNotEmpty()) {
@@ -814,40 +907,98 @@ fun PosScreen(
                             ),
                         verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 6.dp)
                     ) {
+                        // Smart filter updater: if a newly picked filter conflicts with previous filters and yields 0 matches,
+                        // automatically clear the conflicting older filter(s) while keeping the seller's latest choice!
+                        fun applySmartFilterUpdate(
+                            nextDim: String = selectedDimension,
+                            nextAcc: String = selectedAccessory,
+                            nextUsine: String = selectedUsine,
+                            nextFins: Set<String> = selectedFinitions,
+                            nextColor: String = selectedColor,
+                            changed: String
+                        ) {
+                            var dim = nextDim
+                            var acc = nextAcc
+                            var usine = nextUsine
+                            var fins = nextFins
+                            var color = nextColor
+                            val finsCombined = if (fins.isEmpty()) "Toutes" else fins.joinToString(" + ")
+                            val matchesNow = effectiveIndex.filter(queryTokens, dim, usine, finsCombined, color, acc)
+                            if (matchesNow.isEmpty() && effectiveIndex.entries.isNotEmpty()) {
+                                // Clear other filters one-by-one or altogether while preserving the user's latest pick
+                                if (changed != "usine" && usine != "Toutes") {
+                                    if (effectiveIndex.filter(queryTokens, dim, "Toutes", finsCombined, color, acc).isNotEmpty()) {
+                                        usine = "Toutes"
+                                    }
+                                }
+                                val afterUsine = effectiveIndex.filter(queryTokens, dim, usine, if (fins.isEmpty()) "Toutes" else fins.joinToString(" + "), color, acc)
+                                if (afterUsine.isEmpty() && changed != "finition" && fins.isNotEmpty()) {
+                                    if (effectiveIndex.filter(queryTokens, dim, usine, "Toutes", color, acc).isNotEmpty()) {
+                                        fins = emptySet()
+                                    }
+                                }
+                                val afterFin = effectiveIndex.filter(queryTokens, dim, usine, if (fins.isEmpty()) "Toutes" else fins.joinToString(" + "), color, acc)
+                                if (afterFin.isEmpty() && changed != "color" && color != "Toutes") {
+                                    if (effectiveIndex.filter(queryTokens, dim, usine, if (fins.isEmpty()) "Toutes" else fins.joinToString(" + "), "Toutes", acc).isNotEmpty()) {
+                                        color = "Toutes"
+                                    }
+                                }
+                                val afterColor = effectiveIndex.filter(queryTokens, dim, usine, if (fins.isEmpty()) "Toutes" else fins.joinToString(" + "), color, acc)
+                                if (afterColor.isEmpty()) {
+                                    // Final fallback: keep only the newly tapped filter (and search query if compatible)
+                                    dim = if (changed == "dim") nextDim else "Toutes"
+                                    acc = if (changed == "acc") nextAcc else "Tous"
+                                    usine = if (changed == "usine") nextUsine else "Toutes"
+                                    fins = if (changed == "finition") nextFins else emptySet()
+                                    color = if (changed == "color") nextColor else "Toutes"
+                                }
+                            }
+                            selectedDimension = dim
+                            selectedAccessory = acc
+                            selectedUsine = usine
+                            selectedFinitions = fins
+                            selectedColor = color
+                        }
+
                         // Ultra-compact 2-row tabbed filter drawer (expands upward above search)
                         PosCompactBottomFilterDrawer(
                             expanded = filtersExpanded,
                             dimensions = dimensions,
                             selectedDimension = selectedDimension,
                             onSelectDimension = { next ->
-                                selectedDimension = next
-                                if (next != "Toutes" && selectedAccessory.contains('/')) selectedAccessory = "Tous"
+                                val adjustedAcc = if (next != "Toutes" && selectedAccessory.contains('/')) "Tous" else selectedAccessory
+                                applySmartFilterUpdate(nextDim = next, nextAcc = adjustedAcc, changed = "dim")
                             },
                             accessoryOptions = accessoryOptions,
                             selectedAccessory = selectedAccessory,
                             onSelectAccessory = { next ->
-                                selectedAccessory = next
-                                if (next != "Tous" && next.contains('/')) selectedDimension = "Toutes"
+                                val adjustedDim = if (next != "Tous" && next.contains('/')) "Toutes" else selectedDimension
+                                applySmartFilterUpdate(nextDim = adjustedDim, nextAcc = next, changed = "acc")
                             },
                             usines = usines,
                             selectedUsine = selectedUsine,
-                            onSelectUsine = { selectedUsine = it },
+                            onSelectUsine = { next ->
+                                applySmartFilterUpdate(nextUsine = next, changed = "usine")
+                            },
                             finitions = finitions,
                             selectedFinitions = selectedFinitions,
                             onToggleFinition = { fin ->
                                 val normTarget = normalizeSearchText(fin)
                                 val existing = selectedFinitions.firstOrNull { normalizeSearchText(it) == normTarget }
-                                selectedFinitions = if (existing != null) {
+                                val nextFins = if (existing != null) {
                                     selectedFinitions - existing
                                 } else {
                                     selectedFinitions + fin
                                 }
+                                applySmartFilterUpdate(nextFins = nextFins, changed = "finition")
                             },
                             onClearFinitions = { selectedFinitions = emptySet() },
                             colorOptions = colorOptions,
                             colorHexMap = colorHexMap,
                             selectedColor = selectedColor,
-                            onSelectColor = { selectedColor = it }
+                            onSelectColor = { next ->
+                                applySmartFilterUpdate(nextColor = next, changed = "color")
+                            }
                         )
 
                         if (searchSuggestions.isNotEmpty()) {
@@ -1431,9 +1582,9 @@ fun PosScreen(
     if (showGuidedArticleLibre) {
         GuidedArticleLibreWizardDialog(
             products = products,
-            dimensions = dimensions,
-            usines = usines,
-            finitions = finitions,
+            dimensions = effectiveIndex.tileDimensions,
+            usines = effectiveIndex.usines,
+            finitions = effectiveIndex.finitions,
             onDismiss = { showGuidedArticleLibre = false },
             onAddToCart = { product, cartons, pieces, m2Total, prixPerM2, prixPiece, createdCtx ->
                 lastCreatedTileContext = createdCtx
@@ -1593,11 +1744,18 @@ private fun ProductTileCard(
     val visualColor = remember(product.id, product.name, product.colorName, designation) {
         resolvePrimaryTileVisualColor(product, designation)
     }
-    val colorizedDesignation = remember(designation, isJeton) {
+    val isLightCard = !isJeton && visualColor?.isLightCard == true
+    val titleBaseColor = when {
+        isJeton -> BannerGold
+        isLightCard -> Color(0xFF111827)
+        else -> Color(0xFFF8FAFC)
+    }
+    val colorizedDesignation = remember(designation, isJeton, isLightCard) {
         buildColorizedDesignation(
             designation = designation,
-            baseColor = if (isJeton) BannerGold else Color(0xFFF8FAFC),
-            highlightEnabled = !isJeton
+            baseColor = titleBaseColor,
+            highlightEnabled = !isJeton,
+            isLightSurface = isLightCard
         )
     }
     val hoverSource = remember { MutableInteractionSource() }
@@ -1605,12 +1763,14 @@ private fun ProductTileCard(
 
     val cardBg = when {
         isJeton -> Yellow950
+        isHovered && visualColor != null -> visualColor.cardHoverBackground
+        visualColor != null -> visualColor.cardBackground
         isHovered -> Color(0xFF1A2842)
         else -> Color(0xFF111B2E)
     }
     val cardBorder = when {
         isJeton || isHovered -> BannerGold
-        visualColor != null -> visualColor.accentBorderColor.copy(alpha = 0.58f)
+        visualColor != null -> visualColor.cardBorderColor
         else -> Color(0xFF22334F)
     }
 
@@ -1623,21 +1783,21 @@ private fun ProductTileCard(
         shape = RoundedCornerShape(15.dp),
         color = cardBg,
         border = BorderStroke(
-            width = if (isJeton || isHovered) 2.dp else 1.25.dp,
+            width = if (isJeton || isHovered) 2.2.dp else if (visualColor != null) 1.5.dp else 1.25.dp,
             color = cardBorder
         ),
         shadowElevation = if (isJeton || isHovered) 6.dp else 3.dp
     ) {
         Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            // Visual color-coding accent rail so sellers spot Beige / Bleu / Noir / Blanc / Doré at a glance
+            // Vivid left ceramic edge rail so colors group visually like real tiles on a rack
             Box(
                 modifier = Modifier
-                    .width(5.dp)
+                    .width(6.dp)
                     .fillMaxHeight()
                     .background(
                         when {
                             isJeton -> BannerGold
-                            visualColor != null -> visualColor.swatchColor
+                            visualColor != null -> visualColor.accentBorderColor
                             else -> Color(0xFF2B3D5E)
                         }
                     )
@@ -1698,8 +1858,11 @@ private fun ProductTileCard(
                         } else if (visualColor != null) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = visualColor.pillBackground,
-                                border = BorderStroke(1.dp, visualColor.accentBorderColor.copy(alpha = 0.75f))
+                                color = if (isLightCard) visualColor.onLightPillBg else visualColor.pillBackground,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isLightCard) Color(0xFF0F172A).copy(alpha = 0.25f) else visualColor.accentBorderColor.copy(alpha = 0.75f)
+                                )
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
@@ -1711,12 +1874,16 @@ private fun ProductTileCard(
                                             .size(8.dp)
                                             .clip(CircleShape)
                                             .background(visualColor.swatchColor)
-                                            .border(0.8.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                                            .border(
+                                                0.9.dp,
+                                                if (isLightCard) Color(0xFF0F172A).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.65f),
+                                                CircleShape
+                                            )
                                     )
                                     Text(
                                         text = visualColor.label,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = visualColor.textColor,
+                                        color = if (isLightCard) visualColor.onLightTextColor else visualColor.textColor,
                                         fontWeight = FontWeight.Black,
                                         maxLines = 1,
                                         softWrap = false,
@@ -1745,21 +1912,21 @@ private fun ProductTileCard(
                     }
                 }
 
-                // Prominent Product Name with vivid color-word highlighting (e.g. BEIGE in beige, BLEU in blue, NOIR in black)
+                // Prominent Product Name with adaptive ink & vivid color-word highlighting
                 Text(
                     text = colorizedDesignation,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = if (isNarrow) 13.5.sp else 15.sp,
                         lineHeight = if (isNarrow) 17.5.sp else 19.5.sp
                     ),
-                    color = if (isJeton) BannerGold else Color.White,
+                    color = titleBaseColor,
                     fontWeight = FontWeight.Black,
                     minLines = 2,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                // Prominent Price + m²/carton highlight strip
+                // Prominent Price + m²/carton highlight strip (high-contrast on both light & dark cards)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1772,12 +1939,28 @@ private fun ProductTileCard(
                         product.isSoldByPiece && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/pc"
                         else -> "${formatDa(product.prix)}/m²"
                     }
-                    Text(
-                        text = primaryPrice,
-                        style = PosNumericTextStyle.copy(fontSize = if (isNarrow) 13.5.sp else 15.sp),
-                        color = Emerald300,
-                        maxLines = 1
-                    )
+                    if (isLightCard) {
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = Color(0xFFD1FAE5),
+                            border = BorderStroke(1.dp, Color(0xFF059669).copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = primaryPrice,
+                                style = PosNumericTextStyle.copy(fontSize = if (isNarrow) 13.sp else 14.5.sp),
+                                color = Color(0xFF065F46),
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = primaryPrice,
+                            style = PosNumericTextStyle.copy(fontSize = if (isNarrow) 13.5.sp else 15.sp),
+                            color = Emerald300,
+                            maxLines = 1
+                        )
+                    }
                     when {
                         isBag -> {
                             Surface(
@@ -1855,8 +2038,8 @@ private fun ProductTileCard(
                             .testTag("btn_calc_${product.id}"),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Amber500,
-                            contentColor = OnGold
+                            containerColor = if (isLightCard) Navy950 else Amber500,
+                            contentColor = if (isLightCard) BannerGold else OnGold
                         ),
                         contentPadding = PaddingValues(horizontal = 6.dp)
                     ) {
@@ -1872,13 +2055,13 @@ private fun ProductTileCard(
                             .testTag("btn_dispo_${product.id}"),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Cyan950.copy(alpha = 0.65f),
+                            containerColor = if (isLightCard) Color(0xFF0F2940) else Cyan950.copy(alpha = 0.72f),
                             contentColor = Cyan300
                         ),
-                        border = BorderStroke(1.dp, Cyan500.copy(alpha = 0.75f)),
+                        border = BorderStroke(1.1.dp, if (isLightCard) Cyan400 else Cyan500.copy(alpha = 0.78f)),
                         contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
-                        Icon(Icons.Default.Warehouse, contentDescription = "Dispo Dépôt", tint = Cyan400, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.Warehouse, contentDescription = "Dispo Dépôt", tint = Cyan300, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(3.dp))
                         Text("Dispo", color = Cyan300, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                     }
@@ -1909,11 +2092,18 @@ private fun ProductTileListRow(
     val visualColor = remember(product.id, product.name, product.colorName, designation) {
         resolvePrimaryTileVisualColor(product, designation)
     }
-    val colorizedDesignation = remember(designation, isJeton) {
+    val isLightCard = !isJeton && visualColor?.isLightCard == true
+    val titleBaseColor = when {
+        isJeton -> BannerGold
+        isLightCard -> Color(0xFF111827)
+        else -> Color(0xFFF8FAFC)
+    }
+    val colorizedDesignation = remember(designation, isJeton, isLightCard) {
         buildColorizedDesignation(
             designation = designation,
-            baseColor = if (isJeton) BannerGold else Color(0xFFF8FAFC),
-            highlightEnabled = !isJeton
+            baseColor = titleBaseColor,
+            highlightEnabled = !isJeton,
+            isLightSurface = isLightCard
         )
     }
     val hoverSource = remember { MutableInteractionSource() }
@@ -1921,12 +2111,14 @@ private fun ProductTileListRow(
 
     val rowBg = when {
         isJeton -> Yellow950
+        isHovered && visualColor != null -> visualColor.cardHoverBackground
+        visualColor != null -> visualColor.cardBackground
         isHovered -> Color(0xFF1A2842)
         else -> Color(0xFF111B2E)
     }
     val rowBorder = when {
         isJeton || isHovered -> BannerGold
-        visualColor != null -> visualColor.accentBorderColor.copy(alpha = 0.55f)
+        visualColor != null -> visualColor.cardBorderColor
         else -> Color(0xFF22334F)
     }
 
@@ -1939,7 +2131,7 @@ private fun ProductTileListRow(
         shape = RoundedCornerShape(13.dp),
         color = rowBg,
         border = BorderStroke(
-            width = if (isJeton || isHovered) 2.dp else 1.2.dp,
+            width = if (isJeton || isHovered) 2.dp else if (visualColor != null) 1.4.dp else 1.2.dp,
             color = rowBorder
         ),
         shadowElevation = if (isJeton || isHovered) 5.dp else 2.dp
@@ -1952,12 +2144,12 @@ private fun ProductTileListRow(
         ) {
             Box(
                 modifier = Modifier
-                    .width(5.dp)
+                    .width(6.dp)
                     .fillMaxHeight()
                     .background(
                         when {
                             isJeton -> BannerGold
-                            visualColor != null -> visualColor.swatchColor
+                            visualColor != null -> visualColor.accentBorderColor
                             else -> Color(0xFF2B3D5E)
                         }
                     )
@@ -1969,14 +2161,12 @@ private fun ProductTileListRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Compact color/camera icon — tap ONLY when you want to view the product photo
                 CompactPhotoIconButton(
                     product = product,
                     designation = designation,
                     onClick = onPreviewImage
                 )
 
-                // Full article specification & prominent metadata strip
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -2006,7 +2196,7 @@ private fun ProductTileListRow(
                                 fontSize = if (isNarrow) 13.5.sp else 14.5.sp,
                                 lineHeight = 17.5.sp
                             ),
-                            color = if (isJeton) BannerGold else Color.White,
+                            color = titleBaseColor,
                             fontWeight = FontWeight.Black,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
@@ -2045,13 +2235,16 @@ private fun ProductTileListRow(
                         }
                         Surface(
                             shape = RoundedCornerShape(5.dp),
-                            color = Emerald950,
-                            border = BorderStroke(0.9.dp, Emerald500.copy(alpha = 0.65f))
+                            color = if (isLightCard) Color(0xFFD1FAE5) else Emerald950,
+                            border = BorderStroke(
+                                0.9.dp,
+                                if (isLightCard) Color(0xFF059669).copy(alpha = 0.6f) else Emerald500.copy(alpha = 0.65f)
+                            )
                         ) {
                             Text(
                                 text = primaryPrice,
                                 style = PosNumericTextStyle.copy(fontSize = 12.sp),
-                                color = Emerald300,
+                                color = if (isLightCard) Color(0xFF065F46) else Emerald300,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -2146,6 +2339,25 @@ private fun ProductTileListRow(
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
                                 )
                             }
+                        } else if (visualColor != null) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = if (isLightCard) visualColor.onLightPillBg else visualColor.pillBackground,
+                                border = BorderStroke(
+                                    0.9.dp,
+                                    if (isLightCard) Color(0xFF0F172A).copy(alpha = 0.25f) else visualColor.accentBorderColor.copy(alpha = 0.65f)
+                                )
+                            ) {
+                                Text(
+                                    text = visualColor.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isLightCard) visualColor.onLightTextColor else visualColor.textColor,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                )
+                            }
                         } else if (finishBadge.isNotBlank() && !designation.contains(finishBadge, ignoreCase = true)) {
                             Surface(
                                 shape = RoundedCornerShape(5.dp),
@@ -2167,7 +2379,7 @@ private fun ProductTileListRow(
                     }
                 }
 
-                // Compact right-hand actions (Calculer + Dispo)
+                // Compact right-hand actions (Calculer + Dispo) adapted for light/dark card contrast
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -2179,13 +2391,13 @@ private fun ProductTileListRow(
                             .testTag("btn_dispo_${product.id}"),
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Cyan950.copy(alpha = 0.65f),
+                            containerColor = if (isLightCard) Color(0xFF0F2940) else Cyan950.copy(alpha = 0.72f),
                             contentColor = Cyan300
                         ),
-                        border = BorderStroke(1.dp, Cyan500.copy(alpha = 0.75f)),
+                        border = BorderStroke(1.dp, if (isLightCard) Cyan400 else Cyan500.copy(alpha = 0.78f)),
                         contentPadding = PaddingValues(horizontal = 6.dp)
                     ) {
-                        Icon(Icons.Default.Warehouse, contentDescription = "Dispo Dépôt", tint = Cyan400, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.Warehouse, contentDescription = "Dispo Dépôt", tint = Cyan300, modifier = Modifier.size(14.dp))
                         if (!isNarrow) {
                             Spacer(modifier = Modifier.width(3.dp))
                             Text("Dispo", color = Cyan300, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold)
@@ -2197,7 +2409,10 @@ private fun ProductTileListRow(
                             .height(34.dp)
                             .testTag("btn_calc_${product.id}"),
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isLightCard) Navy950 else Amber500,
+                            contentColor = if (isLightCard) BannerGold else OnGold
+                        ),
                         contentPadding = PaddingValues(horizontal = if (isNarrow) 8.dp else 10.dp)
                     ) {
                         Icon(Icons.Default.Calculate, contentDescription = "Calculer", modifier = Modifier.size(15.dp))
@@ -4850,107 +5065,3 @@ private fun HeldCartsModalDialog(
     }
 }
 
-@Composable
-private fun PosDynamicFilterStrip(
-    title: String,
-    options: List<String>,
-    selected: String,
-    activeColor: androidx.compose.ui.graphics.Color,
-    accentTextColor: androidx.compose.ui.graphics.Color,
-    compact: Boolean = false,
-    matchesOption: (String, String) -> Boolean = { a, b -> a.equals(b, ignoreCase = true) },
-    formatLabel: (String) -> String = { it },
-    colorHexForOption: ((String) -> String?)? = null,
-    customOptionTheme: ((String) -> com.example.ui.theme.DimensionVisualTheme?)? = null,
-    testTagPrefix: String,
-    onSelect: (String) -> Unit
-) {
-    val selectedTextColor = if (activeColor == Amber500 || activeColor == Amber400 || activeColor == Cyan500 || activeColor == Yellow500) OnGold else OnDark
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            modifier = Modifier.width(56.dp),
-            shape = RoundedCornerShape(7.dp),
-            color = activeColor.copy(alpha = 0.16f),
-            border = BorderStroke(1.dp, activeColor.copy(alpha = 0.5f))
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall,
-                color = accentTextColor,
-                fontWeight = FontWeight.Black,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = if (compact) 3.dp else 5.dp)
-            )
-        }
-        LazyRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            lazyItems(options, key = { it }) { option ->
-                val isAllOption = option == "Toutes" || option == "Tous"
-                val isSelectedAll = selected == "Toutes" || selected == "Tous"
-                val isSelected = if (isAllOption) {
-                    isSelectedAll
-                } else {
-                    !isSelectedAll && matchesOption(option, selected)
-                }
-                val dotHex = colorHexForOption?.invoke(option)
-                val optTheme = if (!isAllOption) customOptionTheme?.invoke(option) else null
-
-                val containerColor = when {
-                    isSelected -> optTheme?.containerColor ?: activeColor
-                    optTheme != null -> optTheme.containerColor.copy(alpha = 0.35f)
-                    else -> Slate950
-                }
-                val borderColor = when {
-                    isSelected -> optTheme?.borderColor ?: activeColor
-                    optTheme != null -> optTheme.borderColor.copy(alpha = 0.6f)
-                    else -> Slate800
-                }
-                val chipTextColor = when {
-                    isSelected -> optTheme?.textColor ?: selectedTextColor
-                    optTheme != null -> optTheme.textColor.copy(alpha = 0.9f)
-                    else -> Slate200
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = containerColor,
-                    border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
-                    modifier = Modifier
-                        .height(if (compact) 24.dp else 28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onSelect(option) }
-                        .testTag("${testTagPrefix}_${option}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        if (!dotHex.isNullOrBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(parseCeramicColor(dotHex))
-                            )
-                        }
-                        Text(
-                            text = formatLabel(option),
-                            fontWeight = if (isSelected) FontWeight.Black else FontWeight.SemiBold,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = chipTextColor,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-    }
-}

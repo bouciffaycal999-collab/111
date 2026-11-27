@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -424,22 +423,26 @@ fun SurfacePackBuilderDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true)
     ) {
-        Surface(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 680.dp)
-                .fillMaxHeight(0.93f)
-                .padding(horizontal = 8.dp, vertical = 10.dp)
-                .navigationBarsPadding()
-                .imePadding()
-                .testTag("surface_pack_builder_dialog"),
-            shape = RoundedCornerShape(20.dp),
-            color = Slate950,
-            border = BorderStroke(1.5.dp, Cyan500.copy(alpha = 0.7f)),
-            shadowElevation = 12.dp
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .fillMaxHeight(0.92f)
+                    .imePadding()
+                    .testTag("surface_pack_builder_dialog"),
+                shape = RoundedCornerShape(20.dp),
+                color = Slate950,
+                border = BorderStroke(1.5.dp, Cyan500.copy(alpha = 0.7f)),
+                shadowElevation = 12.dp
+            ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header
                 Surface(color = Navy950, modifier = Modifier.fillMaxWidth()) {
@@ -1435,6 +1438,7 @@ fun SurfacePackBuilderDialog(
             }
         }
     }
+}
 }
 
 @Composable

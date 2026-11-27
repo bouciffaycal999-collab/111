@@ -501,8 +501,19 @@ fun PosCartPanel(
                         else -> "/m²"
                     }
                     val displayUnitPrice = if (isPieceOnlyRow && item.prixPiece > 0.0) item.prixPiece else item.prixUnitaire
+                    val itemVisualColor = remember(item.id, itemDesignation, catalogProd?.colorName) {
+                        if (catalogProd != null) {
+                            resolvePrimaryTileVisualColor(catalogProd, itemDesignation)
+                        } else {
+                            itemDesignation.split(' ', '-', '/', '•').firstNotNullOfOrNull { resolveColorSpecForToken(it) }
+                        }
+                    }
+                    val colorizedItemTitle = remember(itemDesignation) {
+                        buildColorizedDesignation(itemDesignation, baseColor = OnDark, highlightEnabled = true, isLightSurface = false)
+                    }
                     val accentStripe = when {
                         isEditingThisItem -> Emerald400
+                        itemVisualColor != null -> itemVisualColor.swatchColor
                         isCcActive -> BannerGold
                         isBagRow -> Amber500
                         isPieceOnlyRow -> Purple500
@@ -518,7 +529,7 @@ fun PosCartPanel(
                         color = Navy900,
                         border = BorderStroke(
                             if (isEditingThisItem) 2.dp else 1.2.dp,
-                            if (isEditingThisItem) Emerald400 else accentStripe.copy(alpha = 0.55f)
+                            if (isEditingThisItem) Emerald400 else (itemVisualColor?.accentBorderColor ?: accentStripe).copy(alpha = 0.6f)
                         ),
                         shadowElevation = 3.dp
                     ) {
@@ -537,7 +548,7 @@ fun PosCartPanel(
                                     .padding(horizontal = 11.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(9.dp)
                             ) {
-                                // ROW 1: #Index + BIG Product Name + Format/Libre Pill + CC + Delete
+                                // ROW 1: #Index + BIG Colorized Product Name + Format/Libre Pill + CC + Delete
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -546,15 +557,15 @@ fun PosCartPanel(
                                     // Item Number Badge
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = accentStripe.copy(alpha = 0.2f),
-                                        border = BorderStroke(1.dp, accentStripe.copy(alpha = 0.7f)),
+                                        color = (itemVisualColor?.pillBackground ?: accentStripe.copy(alpha = 0.2f)),
+                                        border = BorderStroke(1.dp, (itemVisualColor?.accentBorderColor ?: accentStripe).copy(alpha = 0.75f)),
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
                                                 text = "${index + 1}",
                                                 style = MaterialTheme.typography.labelLarge,
-                                                color = OnDark,
+                                                color = itemVisualColor?.textColor ?: OnDark,
                                                 fontWeight = FontWeight.Black
                                             )
                                         }
@@ -562,7 +573,7 @@ fun PosCartPanel(
 
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(
-                                            text = itemDesignation,
+                                            text = colorizedItemTitle,
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontSize = 17.sp,
                                                 lineHeight = 21.sp
