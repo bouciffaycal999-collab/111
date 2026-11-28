@@ -77,8 +77,8 @@ export const DEFAULT_DISPO_WA_RECIPIENTS = [
 ];
 
 export const DEFAULT_STORE_INFO = {
-  nom: "CERAMICA",
-  nomArabe: "سيراميكا — بيع الخزف وبلاط الأرضيات",
+  nom: "CASACERAM",
+  nomArabe: "كازاسيرام — بيع الخزف وبلاط الأرضيات",
   slogan: "Dalle de Sol, Faïence Murale, Parquet Céramique & Accessoires de Pose",
   adresse: "ZONE INDUSTRIELLE REMCHI المنطقة الصناعية",
   tel: "0676754124",
@@ -1143,3 +1143,92 @@ export function computeDeleteInvoicePlan({ invoice, actorName = "Admin", custome
   };
   return { restoredStockDeltas, updatedCustomer, notification };
 }
+
+// --- Casaceram Full-Card Ceramic Color Palette & Intelligent Cascading Facets ---
+
+export const CASACERAM_COLOR_SPECS = [
+  { key: "blanc", label: "Blanc", aliases: ["blanc", "blanche", "white", "bianco", "ivoire"], cardBg: "#F1F5F9", cardBorder: "#CBD5E1", railColor: "#94A3B8", isLightCard: true, sortOrder: 1 },
+  { key: "creme", label: "Crème", aliases: ["creme", "cream", "crema", "vanille"], cardBg: "#F5ECD7", cardBorder: "#D4BE8D", railColor: "#C5A86E", isLightCard: true, sortOrder: 2 },
+  { key: "beige", label: "Beige", aliases: ["beige", "sable", "sand", "camel", "perla"], cardBg: "#E6D0AE", cardBorder: "#C29E6B", railColor: "#B38A52", isLightCard: true, sortOrder: 3 },
+  { key: "mouchete", label: "Moucheté", aliases: ["mouchete", "mouchetee", "terrazzo", "granito", "tachete"], cardBg: "#D8CEC1", cardBorder: "#A69884", railColor: "#8C7D68", isLightCard: true, sortOrder: 4 },
+  { key: "jaune", label: "Jaune", aliases: ["jaune", "yellow", "citron", "moutarde", "ocre"], cardBg: "#FCE488", cardBorder: "#D99E08", railColor: "#CA8A04", isLightCard: true, sortOrder: 5 },
+  { key: "dore", label: "Doré", aliases: ["dore", "doree", "gold", "or", "golden"], cardBg: "#EEC968", cardBorder: "#C88A09", railColor: "#B45309", isLightCard: true, sortOrder: 6 },
+  { key: "marron", label: "Marron", aliases: ["marron", "brown", "chocolat", "wenge", "noyer", "bois", "miel", "tabac", "cacao", "caramel", "taupe"], cardBg: "#4F2B16", cardBorder: "#D98A4E", railColor: "#D98A4E", isLightCard: false, sortOrder: 7 },
+  { key: "gris", label: "Gris", aliases: ["gris", "grise", "grey", "gray", "anthracite", "argent", "silver", "ciment", "beton", "plomb"], cardBg: "#3B4759", cardBorder: "#94A3B8", railColor: "#94A3B8", isLightCard: false, sortOrder: 8 },
+  { key: "noir", label: "Noir", aliases: ["noir", "noire", "black", "nero", "ebene", "charbon"], cardBg: "#0F172A", cardBorder: "#64748B", railColor: "#94A3B8", isLightCard: false, sortOrder: 9 },
+  { key: "bleu", label: "Bleu", aliases: ["bleu", "bleue", "blue", "azul", "marine", "turquoise", "cyan", "petrole"], cardBg: "#0E376B", cardBorder: "#60A5FA", railColor: "#60A5FA", isLightCard: false, sortOrder: 10 },
+  { key: "vert", label: "Vert", aliases: ["vert", "verte", "green", "verde", "olive", "emeraude", "menthe"], cardBg: "#0F4A2D", cardBorder: "#4ADE80", railColor: "#4ADE80", isLightCard: false, sortOrder: 11 },
+  { key: "rouge", label: "Rouge", aliases: ["rouge", "red", "bordeaux", "grenat", "terracotta", "corail", "brique"], cardBg: "#6A1420", cardBorder: "#F87171", railColor: "#F87171", isLightCard: false, sortOrder: 12 },
+  { key: "rose", label: "Rose", aliases: ["rose", "pink", "saumon", "fuchsia"], cardBg: "#6B1A48", cardBorder: "#F472B6", railColor: "#F472B6", isLightCard: false, sortOrder: 13 },
+  { key: "mauve", label: "Mauve", aliases: ["mauve", "violet", "violette", "purple", "lilas", "prune"], cardBg: "#451B6E", cardBorder: "#C084FC", railColor: "#C084FC", isLightCard: false, sortOrder: 14 },
+];
+
+export function normalizeTextFr(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9/]+/g, " ")
+    .trim();
+}
+
+export function canonicalDesktopUsine(raw) {
+  const norm = normalizeTextFr(raw);
+  if (!norm) return "";
+  if (
+    norm === "nest" ||
+    norm === "divers" ||
+    norm.includes("plinthe") ||
+    norm.includes("pleinthe") ||
+    norm === "n/a" ||
+    norm === "autre"
+  ) {
+    return "";
+  }
+  if (norm === "fcm" || norm === "fcm maleh" || norm === "fc maleh" || norm === "fcm el maleh") {
+    return "FCM";
+  }
+  return String(raw || "").trim().toUpperCase();
+}
+
+export function resolveDesktopTileColorSpec(product) {
+  const hay = ` ${normalizeTextFr(product?.colorName || "")} ${normalizeTextFr(product?.name || "")} `;
+  for (const spec of CASACERAM_COLOR_SPECS) {
+    for (const alias of spec.aliases) {
+      if (hay.includes(` ${alias} `)) return spec;
+    }
+  }
+  return null;
+}
+
+export function computeDesktopCascadingFacets(products, { search = "", usine = "Toutes", dimension = "Toutes", color = "Toutes", inStockOnly = false }) {
+  const q = normalizeTextFr(search);
+  const matchesBase = (p, skip) => {
+    if (inStockOnly && (Number(p.stock) || 0) <= 0) return false;
+    if (q) {
+      const hay = normalizeTextFr(`${p.name} ${p.usine} ${p.dimension} ${p.colorName || ""}`);
+      if (!q.split(" ").every((tok) => hay.includes(tok))) return false;
+    }
+    const pUsine = canonicalDesktopUsine(p.usine);
+    if (skip !== "usine" && usine !== "Toutes" && pUsine !== canonicalDesktopUsine(usine)) return false;
+    if (skip !== "dimension" && dimension !== "Toutes" && String(p.dimension || "").trim() !== dimension) return false;
+    if (skip !== "color" && color !== "Toutes") {
+      const spec = resolveDesktopTileColorSpec(p);
+      if (!spec || spec.label !== color) return false;
+    }
+    return true;
+  };
+
+  const usinePool = products.filter((p) => matchesBase(p, "usine"));
+  const dimPool = products.filter((p) => matchesBase(p, "dimension"));
+  const colorPool = products.filter((p) => matchesBase(p, "color"));
+
+  const usines = ["Toutes", ...Array.from(new Set(usinePool.map((p) => canonicalDesktopUsine(p.usine)).filter(Boolean))).sort()];
+  const dims = ["Toutes", ...Array.from(new Set(dimPool.map((p) => String(p.dimension || "").trim()).filter(Boolean))).sort()];
+  const colorLabelsPresent = new Set(colorPool.map((p) => resolveDesktopTileColorSpec(p)?.label).filter(Boolean));
+  const colors = ["Toutes", ...CASACERAM_COLOR_SPECS.map((s) => s.label).filter((lbl) => colorLabelsPresent.has(lbl))];
+  const filtered = products.filter((p) => matchesBase(p, null));
+
+  return { usines, dims, colors, filtered };
+}
+

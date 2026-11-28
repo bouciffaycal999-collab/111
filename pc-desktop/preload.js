@@ -1,0 +1,13 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("casaceramDesktop", {
+  isDesktop: true,
+  getInfo: () => ipcRenderer.invoke("desktop:getInfo"),
+  loadDatabase: () => ipcRenderer.invoke("desktop:loadDb"),
+  saveDatabase: (snapshot) => ipcRenderer.invoke("desktop:saveDb", snapshot),
+  exportBackup: (snapshot) => ipcRenderer.invoke("desktop:exportBackup", snapshot),
+  importBackup: () => ipcRenderer.invoke("desktop:importBackup"),
+  openDataFolder: () => ipcRenderer.invoke("desktop:openDataFolder"),
+  printPage: () => ipcRenderer.invoke("desktop:printPage"),
+  savePdf: (suggestedName) => ipcRenderer.invoke("desktop:savePdf", suggestedName),
+});

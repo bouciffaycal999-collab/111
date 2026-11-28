@@ -23,6 +23,10 @@ import {
   toDzWhatsAppDigits,
   computeSaleCommitPlan,
   computeDeleteInvoicePlan,
+  CASACERAM_COLOR_SPECS,
+  canonicalDesktopUsine,
+  resolveDesktopTileColorSpec,
+  computeDesktopCascadingFacets,
 } from "./pos-domain.js";
 import {
   FirebasePosSyncClient,
@@ -55,6 +59,8 @@ const esc = (s) =>
     .replace(/'/g, "&#39;");
 
 const syncClient = new FirebasePosSyncClient();
+const desktopApi = typeof window !== "undefined" ? window.casaceramDesktop || null : null;
+const isDesktopApp = Boolean(desktopApi?.isDesktop);
 const urlParams = new URLSearchParams(window.location.search);
 const useEmulator = urlParams.get("emulator") === "1";
 
@@ -62,7 +68,10 @@ const state = {
   // Cloud & Auth
   firebaseConfig: loadSavedFirebaseConfig(),
   firebaseReady: false,
-  mode: "setup", // "setup" | "auth" | "ready" | "local_preview"
+  mode: isDesktopApp ? "local_preview" : "setup", // "setup" | "auth" | "ready" | "local_preview"
+  desktopInfo: null,
+  desktopBooted: false,
+  desktopLastSavedAt: null,
   googleUser: null,
   isOnline: navigator.onLine,
   isSyncing: false,
@@ -97,6 +106,8 @@ const state = {
   posSearch: "",
   posUsine: "Toutes",
   posDimension: "Toutes",
+  posColor: "Toutes",
+  posSort: "default",
   posInStockOnly: false,
   stockSearch: "",
   stockUsine: "Toutes",
@@ -308,22 +319,158 @@ async function enterLocalPreviewMode() {
   state.mode = "local_preview";
   state.isPinLocked = false;
   if (state.products.length === 0) {
+    await loadSeedProductsIntoState();
+  }
+  render();
+}
+
+async function loadSeedProductsIntoState() {
+  try {
+    const resp = await fetch("./data/catalog_seed.json");
+    if (resp.ok) {
+      const seed = await resp.json();
+      state.products = seed.map((p) => ({
+        ...p,
+        m2Carton: p.m2_carton ?? p.m2Carton ?? 1.44,
+        pricingUnit: p.pricingUnit || "carton",
+        prixPiece: p.prixPiece || 0,
+      }));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function buildDesktopDbSnapshot() {
+  return {
+    exportedAt: nowIso(),
+    products: state.products,
+    invoices: state.invoices,
+    customers: state.customers,
+    suppliers: state.suppliers,
+    supplierMovements: state.supplierMovements,
+    caisseMovements: state.caisseMovements,
+    dailyCaisseCounts: state.dailyCaisseCounts,
+    staffUsers: state.staffUsers,
+    rolePolicies: state.rolePolicies,
+    notifications: state.notifications,
+    storeInfo: state.storeInfo,
+    settings: state.settings,
+  };
+}
+
+function applySnapshotToState(data) {
+  if (!data || typeof data !== "object") return false;
+  if (Array.isArray(data.products) && data.products.length > 0) {
+    state.products = data.products.map((p) => ({
+      ...p,
+      m2Carton: p.m2_carton ?? p.m2Carton ?? 1.44,
+      pricingUnit: p.pricingUnit || "carton",
+      prixPiece: p.prixPiece || 0,
+    }));
+  }
+  if (Array.isArray(data.invoices)) state.invoices = data.invoices;
+  if (Array.isArray(data.customers) && data.customers.length > 0) state.customers = data.customers;
+  if (Array.isArray(data.suppliers) && data.suppliers.length > 0) state.suppliers = data.suppliers;
+  if (Array.isArray(data.supplierMovements)) state.supplierMovements = data.supplierMovements;
+  if (Array.isArray(data.caisseMovements)) state.caisseMovements = data.caisseMovements;
+  if (Array.isArray(data.dailyCaisseCounts)) state.dailyCaisseCounts = data.dailyCaisseCounts;
+  if (Array.isArray(data.staffUsers) && data.staffUsers.length > 0) state.staffUsers = data.staffUsers;
+  if (Array.isArray(data.rolePolicies) && data.rolePolicies.length > 0) state.rolePolicies = data.rolePolicies;
+  if (Array.isArray(data.notifications)) state.notifications = data.notifications;
+  if (data.storeInfo && typeof data.storeInfo === "object") {
+    state.storeInfo = { ...DEFAULT_STORE_INFO, ...data.storeInfo };
+  }
+  if (data.settings && typeof data.settings === "object") {
+    state.settings = { ...DEFAULT_SETTINGS, ...data.settings };
+  }
+  ensureValidActiveTab();
+  return true;
+}
+
+let desktopSaveTimer = null;
+function scheduleDesktopSave(immediate = false) {
+  if (!isDesktopApp || !state.desktopBooted || state.mode !== "local_preview") return;
+  const persist = async () => {
     try {
-      const resp = await fetch("./data/catalog_seed.json");
-      if (resp.ok) {
-        const seed = await resp.json();
-        state.products = seed.map((p) => ({
-          ...p,
-          m2Carton: p.m2_carton ?? p.m2Carton ?? 1.44,
-          pricingUnit: p.pricingUnit || "carton",
-          prixPiece: p.prixPiece || 0,
-        }));
+      const res = await desktopApi.saveDatabase(buildDesktopDbSnapshot());
+      if (res?.ok) {
+        state.desktopLastSavedAt = nowIso();
       }
+    } catch {
+      // ignore transient disk errors
+    }
+  };
+  clearTimeout(desktopSaveTimer);
+  if (immediate) {
+    persist();
+  } else {
+    desktopSaveTimer = setTimeout(persist, 250);
+  }
+}
+
+async function bootDesktopApp() {
+  state.mode = "local_preview";
+  state.isPinLocked = false;
+  try {
+    state.desktopInfo = await desktopApi.getInfo();
+  } catch {
+    state.desktopInfo = null;
+  }
+  try {
+    const saved = await desktopApi.loadDatabase();
+    if (saved && Array.isArray(saved.products) && saved.products.length > 0) {
+      applySnapshotToState(saved);
+    } else {
+      await loadSeedProductsIntoState();
+    }
+  } catch {
+    await loadSeedProductsIntoState();
+  }
+  state.desktopBooted = true;
+  scheduleDesktopSave(true);
+  render();
+}
+
+async function importJsonBackupDesktop() {
+  if (isDesktopApp) {
+    const res = await desktopApi.importBackup();
+    if (!res || res.canceled) return;
+    if (!res.ok || !res.data) {
+      showToast(res.error || "Fichier de sauvegarde invalide.");
+      return;
+    }
+    if (!confirm("Remplacer les données locales par cette sauvegarde JSON ?")) return;
+    applySnapshotToState(res.data);
+    scheduleDesktopSave(true);
+    try {
+      state.desktopInfo = await desktopApi.getInfo();
     } catch {
       // ignore
     }
+    showToast("Sauvegarde importée et enregistrée sur le PC !");
+    render();
+    return;
   }
-  render();
+
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!confirm("Importer cette sauvegarde JSON dans la session actuelle ?")) return;
+      applySnapshotToState(parsed);
+      showToast("Sauvegarde JSON importée !");
+      render();
+    } catch {
+      showToast("Fichier JSON invalide.");
+    }
+  };
+  input.click();
 }
 
 // --- Business Actions ---
@@ -769,23 +916,19 @@ function openWhatsAppInvoice(invoice, phoneDigits) {
   return sendInvoicePhotoToBureauWhatsApp(invoice, phoneDigits);
 }
 
-function exportJsonBackup() {
-  const payload = {
-    exportedAt: nowIso(),
-    products: state.products,
-    invoices: state.invoices,
-    customers: state.customers,
-    suppliers: state.suppliers,
-    caisseMovements: state.caisseMovements,
-    staffUsers: state.staffUsers,
-    rolePolicies: state.rolePolicies,
-    storeInfo: state.storeInfo,
-    settings: state.settings,
-  };
+async function exportJsonBackup() {
+  const payload = buildDesktopDbSnapshot();
+  if (isDesktopApp) {
+    const res = await desktopApi.exportBackup(payload);
+    if (res?.ok) {
+      showToast("Sauvegarde JSON enregistrée sur Windows !");
+    }
+    return;
+  }
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `ceramica_backup_${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `casaceram_backup_${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(a.href);
   showToast("Sauvegarde JSON téléchargée");
@@ -832,10 +975,12 @@ function render() {
     <div class="app-shell">
       <header class="topbar">
         <div class="brand">
-          <div class="brand-mark">CR</div>
+          <div class="brand-mark">
+            <img src="./assets/casaceram-logo.png" alt="Casaceram" style="width:100%;height:100%;object-fit:contain;border-radius:8px" onerror="this.remove();this.parentElement.textContent='CC'" />
+          </div>
           <div>
-            <div class="brand-title">${esc(state.storeInfo.nom || "CERAMICA")} <span style="font-weight:500;opacity:0.7;font-size:12px">• PC Browser</span></div>
-            <div class="brand-sub">${esc(state.googleUser?.email || "Mode Aperçu Local")}</div>
+            <div class="brand-title">${esc(state.storeInfo.nom || "CASACERAM")} <span style="font-weight:500;opacity:0.75;font-size:12px">${isDesktopApp ? "• Windows 10" : "• PC Browser"}</span></div>
+            <div class="brand-sub">${esc(isDesktopApp ? "Bureau Windows 10 • Sauvegarde Auto Disque" : state.googleUser?.email || "Mode Aperçu Local")}</div>
           </div>
         </div>
 
@@ -846,9 +991,11 @@ function render() {
             ).join("")}
           </select>
 
-          <button id="top-cloud-pill" class="cloud-pill" title="État de synchronisation Android & Cloud">
+          <button id="top-cloud-pill" class="cloud-pill" title="${isDesktopApp ? "Base de données enregistrée dans Documents\\Casaceram" : "État de synchronisation Android & Cloud"}">
             <span class="dot ${
-              state.mode === "local_preview"
+              isDesktopApp && state.mode === "local_preview"
+                ? "online"
+                : state.mode === "local_preview"
                 ? "offline"
                 : state.cloudError
                 ? "error"
@@ -859,7 +1006,9 @@ function render() {
                 : "offline"
             }"></span>
             <span>${
-              state.mode === "local_preview"
+              isDesktopApp && state.mode === "local_preview"
+                ? "WINDOWS 10 • DISQUE"
+                : state.mode === "local_preview"
                 ? "APERÇU LOCAL"
                 : state.cloudError
                 ? "ERREUR SYNC"
@@ -900,6 +1049,8 @@ function render() {
           ${
             state.mode === "ready"
               ? `<button id="sidebar-signout-btn" class="btn btn-secondary btn-sm" style="margin-top:4px">Déconnexion Google</button>`
+              : isDesktopApp
+              ? `<button id="sidebar-open-folder-btn" class="btn btn-secondary btn-sm" style="margin-top:4px">📁 Dossier Données</button>`
               : `<button id="sidebar-connect-cloud-btn" class="btn btn-primary btn-sm" style="margin-top:4px">Connecter Cloud</button>`
           }
         </div>
@@ -915,7 +1066,7 @@ function render() {
             : ""
         }
         ${
-          state.mode === "local_preview"
+          state.mode === "local_preview" && !isDesktopApp
             ? `<div class="alert-banner warn">
                 <span>Mode Aperçu Local (non synchronisé avec Android). Configurez Firebase Web pour activer la synchro temps réel.</span>
                 <button id="banner-setup-cloud" class="btn btn-accent btn-sm">Connecter Firebase</button>
@@ -932,6 +1083,7 @@ function render() {
   renderModal();
   renderDrawer();
   renderToast();
+  scheduleDesktopSave();
 }
 
 function renderFirebaseSetupScreen() {
@@ -1082,20 +1234,60 @@ function renderActiveTab() {
 // --- Tab 1: POS (Vente & Panier) ---
 
 function renderPosTab() {
-  const usines = ["Toutes", ...Array.from(new Set(state.products.map((p) => p.usine).filter(Boolean))).sort()];
-  const dims = ["Toutes", ...Array.from(new Set(state.products.map((p) => p.dimension).filter(Boolean))).sort()];
-  const q = state.posSearch.trim().toLowerCase();
-
-  const filtered = state.products.filter((p) => {
-    if (state.posUsine !== "Toutes" && p.usine !== state.posUsine) return false;
-    if (state.posDimension !== "Toutes" && p.dimension !== state.posDimension) return false;
-    if (state.posInStockOnly && p.stock <= 0) return false;
-    if (q) {
-      const hay = `${p.name} ${p.usine} ${p.dimension} ${p.colorName}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
+  let facets = computeDesktopCascadingFacets(state.products, {
+    search: state.posSearch,
+    usine: state.posUsine,
+    dimension: state.posDimension,
+    color: state.posColor,
+    inStockOnly: state.posInStockOnly,
   });
+
+  // Auto-clear conflicting facets so selections never trap the user in empty views
+  let adjusted = false;
+  if (state.posUsine !== "Toutes" && !facets.usines.includes(state.posUsine)) {
+    state.posUsine = "Toutes";
+    adjusted = true;
+  }
+  if (state.posDimension !== "Toutes" && !facets.dims.includes(state.posDimension)) {
+    state.posDimension = "Toutes";
+    adjusted = true;
+  }
+  if (state.posColor !== "Toutes" && !facets.colors.includes(state.posColor)) {
+    state.posColor = "Toutes";
+    adjusted = true;
+  }
+  if (adjusted) {
+    facets = computeDesktopCascadingFacets(state.products, {
+      search: state.posSearch,
+      usine: state.posUsine,
+      dimension: state.posDimension,
+      color: state.posColor,
+      inStockOnly: state.posInStockOnly,
+    });
+  }
+
+  const { usines, dims, colors } = facets;
+  const filtered = [...facets.filtered];
+  if (state.posSort === "color") {
+    filtered.sort((a, b) => {
+      const sa = resolveDesktopTileColorSpec(a)?.sortOrder ?? 99;
+      const sb = resolveDesktopTileColorSpec(b)?.sortOrder ?? 99;
+      return sa !== sb ? sa - sb : String(a.name || "").localeCompare(String(b.name || ""));
+    });
+  } else if (state.posSort === "price_asc") {
+    filtered.sort((a, b) => (Number(a.prix) || 0) - (Number(b.prix) || 0));
+  } else if (state.posSort === "price_desc") {
+    filtered.sort((a, b) => (Number(b.prix) || 0) - (Number(a.prix) || 0));
+  } else if (state.posSort === "name") {
+    filtered.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+  }
+
+  const hasActiveFilter =
+    Boolean(state.posSearch.trim()) ||
+    state.posUsine !== "Toutes" ||
+    state.posDimension !== "Toutes" ||
+    state.posColor !== "Toutes" ||
+    state.posInStockOnly;
 
   const cartBrut = round2(
     state.cart.reduce((s, a) => s + a.sousTotal, 0) +
@@ -1109,32 +1301,57 @@ function renderPosTab() {
       <div style="display:flex;flex-direction:column;gap:12px">
         <div class="card">
           <div class="filter-bar">
-            <input id="pos-search-input" class="input" style="flex:1;min-width:200px" placeholder="Rechercher un modèle, usine, format (ex: 60/60 BATI)..." value="${esc(state.posSearch)}" />
-            <select id="pos-usine-select" class="select" style="width:150px">
+            <input id="pos-search-input" class="input" style="flex:1;min-width:200px" placeholder="Rechercher un modèle, usine, couleur, format (Ctrl+K)..." value="${esc(state.posSearch)}" />
+            <select id="pos-usine-select" class="select" style="width:148px">
               ${usines.map((u) => `<option value="${esc(u)}" ${u === state.posUsine ? "selected" : ""}>Usine: ${esc(u)}</option>`).join("")}
             </select>
-            <select id="pos-dim-select" class="select" style="width:140px">
+            <select id="pos-dim-select" class="select" style="width:136px">
               ${dims.map((d) => `<option value="${esc(d)}" ${d === state.posDimension ? "selected" : ""}>Format: ${esc(d)}</option>`).join("")}
+            </select>
+            <select id="pos-color-select" class="select" style="width:142px">
+              ${colors.map((c) => `<option value="${esc(c)}" ${c === state.posColor ? "selected" : ""}>Couleur: ${esc(c)}</option>`).join("")}
+            </select>
+            <select id="pos-sort-select" class="select" style="width:146px">
+              <option value="default" ${state.posSort === "default" ? "selected" : ""}>Tri: Défaut</option>
+              <option value="color" ${state.posSort === "color" ? "selected" : ""}>Tri: Par Couleur</option>
+              <option value="price_asc" ${state.posSort === "price_asc" ? "selected" : ""}>Tri: Prix ↑</option>
+              <option value="price_desc" ${state.posSort === "price_desc" ? "selected" : ""}>Tri: Prix ↓</option>
+              <option value="name" ${state.posSort === "name" ? "selected" : ""}>Tri: A → Z</option>
             </select>
             <label style="display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;cursor:pointer">
               <input type="checkbox" id="pos-stock-only" ${state.posInStockOnly ? "checked" : ""} /> En stock (&gt;0)
             </label>
+            ${
+              hasActiveFilter
+                ? `<button id="pos-reset-filters-btn" class="btn btn-secondary btn-sm">✕ Réinitialiser (${filtered.length})</button>`
+                : `<span style="font-size:12px;color:var(--ink-muted);font-weight:700">${filtered.length} articles</span>`
+            }
           </div>
         </div>
 
         <div class="product-grid">
           ${
             filtered.length === 0
-              ? `<div class="card" style="grid-column:1/-1;text-align:center;color:var(--ink-muted);padding:32px">Aucun produit trouvé.</div>`
+              ? `<div class="card" style="grid-column:1/-1;text-align:center;color:var(--ink-muted);padding:32px">
+                  <div style="margin-bottom:10px">Aucun produit ne correspond à ces filtres.</div>
+                  <button id="pos-empty-reset-btn" class="btn btn-secondary btn-sm">Afficher tout le catalogue</button>
+                </div>`
               : filtered
-                  .slice(0, 120)
-                  .map(
-                    (p) => `
-              <button class="product-card" data-open-calc="${esc(p.id)}">
+                  .slice(0, 160)
+                  .map((p) => {
+                    const spec = resolveDesktopTileColorSpec(p);
+                    const toneClass = spec ? (spec.isLightCard ? "tile-card-light" : "tile-card-dark") : "";
+                    const cardStyle = spec
+                      ? `background:${spec.cardBg};border-color:${spec.cardBorder};border-left-color:${spec.railColor};`
+                      : "";
+                    const usineBadge = canonicalDesktopUsine(p.usine) || p.usine || "N/A";
+                    return `
+              <button class="product-card ${toneClass}" style="${cardStyle}" data-open-calc="${esc(p.id)}">
                 <div class="swatch-row">
-                  <div style="display:flex;align-items:center;gap:6px">
-                    <span class="swatch" style="background:${esc(p.color || "#94a3b8")}"></span>
-                    <span class="chip chip-neutral">${esc(p.usine || "N/A")}</span>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <span class="swatch" style="background:${esc(spec?.railColor || p.color || "#94a3b8")}"></span>
+                    <span class="chip chip-neutral">${esc(usineBadge)}</span>
+                    ${spec ? `<span class="chip chip-neutral">${esc(spec.label)}</span>` : ""}
                   </div>
                   <span class="chip ${p.stock <= 0 ? "chip-bad" : p.stock <= 5 ? "chip-warn" : "chip-ok"} mono">
                     ${p.stock} ctn
@@ -1143,11 +1360,11 @@ function renderPosTab() {
                 <div class="product-name">${esc(p.name)}</div>
                 <div class="product-meta">${esc(p.dimension)} • ${formatM2(p.m2Carton)} m²/ctn • ${p.pcs} pcs</div>
                 <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:auto">
-                  <span class="product-price mono">${formatDa(p.prix)}<span style="font-size:11px;font-weight:600;color:var(--ink-muted)">/m²</span></span>
-                  <span style="font-size:11.5px;color:var(--ink-secondary)">${esc(p.choix)}</span>
+                  <span class="product-price mono">${formatDa(p.prix)}<span style="font-size:11px;font-weight:600;opacity:0.8">/m²</span></span>
+                  <span class="product-meta">${esc(p.choix)}</span>
                 </div>
-              </button>`
-                  )
+              </button>`;
+                  })
                   .join("")
           }
         </div>
@@ -1930,11 +2147,24 @@ function renderSettingsTab() {
     </div>
 
     <div class="card">
-      <h2 class="card-title" style="margin-bottom:10px">Outils Cloud &amp; Sauvegarde PC</h2>
+      <h2 class="card-title" style="margin-bottom:10px">${isDesktopApp ? "Stockage Windows 10 &amp; Sauvegardes Automatiques" : "Outils Cloud &amp; Sauvegarde PC"}</h2>
+      ${
+        isDesktopApp && state.desktopInfo
+          ? `<div class="alert-banner info" style="margin-bottom:12px">
+              <span>💾 Base active : <strong class="mono">${esc(state.desktopInfo.dbFile)}</strong> • ${state.desktopInfo.backupCount} sauvegardes journalières auto</span>
+            </div>`
+          : ""
+      }
       <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <button id="req-browser-notif-btn" class="btn btn-secondary">Activer Notifications Bureau Windows</button>
-        <button id="export-json-btn" class="btn btn-secondary">Exporter Sauvegarde JSON</button>
-        <button id="reset-fb-config-btn" class="btn btn-danger">Changer Configuration Firebase Web</button>
+        <button id="export-json-btn" class="btn btn-primary">💾 Exporter Sauvegarde (.json)</button>
+        <button id="import-json-btn" class="btn btn-secondary">📂 Importer Sauvegarde PC/Android (.json)</button>
+        ${
+          isDesktopApp
+            ? `<button id="open-data-folder-btn" class="btn btn-secondary">📁 Ouvrir Dossier Casaceram</button>
+               <button id="desktop-pdf-btn" class="btn btn-secondary">📄 Enregistrer Écran en PDF A4</button>`
+            : `<button id="req-browser-notif-btn" class="btn btn-secondary">Activer Notifications Bureau Windows</button>`
+        }
+        <button id="reset-fb-config-btn" class="btn btn-danger">Configurer Synchro Cloud (Optionnel)</button>
       </div>
     </div>
   `;
@@ -2179,6 +2409,7 @@ function renderModal() {
     const hideBain = Boolean(state.settings.hideBainTeinteFacture);
 
     const waSent = Boolean(inv.whatsappSentBeforePrint);
+    const canPrintInvoice = waSent || isDesktopApp;
 
     html = `
       <div class="modal-backdrop" id="modal-backdrop">
@@ -2192,14 +2423,17 @@ function renderModal() {
                   : ""
               }
               <button id="inv-png-btn" class="btn btn-secondary btn-sm">🖼️ Photo PNG</button>
+              ${isDesktopApp ? `<button id="inv-pdf-btn" class="btn btn-secondary btn-sm">📄 PDF A4</button>` : ""}
               <button id="inv-wa-btn" class="btn btn-accent btn-sm">📸 Photo WhatsApp (0676754124)</button>
-              <button id="inv-print-btn" class="btn btn-primary btn-sm" ${waSent ? "" : "disabled"}>${waSent ? `🖨️ Imprimer (${esc(state.settings.printFormat)})` : "🔒 Photo WA requise avant impression"}</button>
+              <button id="inv-print-btn" class="btn btn-primary btn-sm" ${canPrintInvoice ? "" : "disabled"}>${canPrintInvoice ? `🖨️ Imprimer (${esc(state.settings.printFormat)})` : "🔒 Photo WA requise avant impression"}</button>
               <button id="modal-close-btn" class="btn btn-secondary btn-sm">Fermer</button>
             </div>
           </div>
-          <div class="alert-banner ${waSent ? "info" : "warn"} no-print" style="margin-bottom:12px">
+          <div class="alert-banner ${canPrintInvoice ? "info" : "warn"} no-print" style="margin-bottom:12px">
             <span>${
-              waSent
+              isDesktopApp && !waSent
+                ? "🖨️ Mode Bureau Windows 10 : Impression directe et export PDF A4 prêts (vous pouvez aussi envoyer la photo sur WhatsApp)."
+                : waSent
                 ? "✓ Photo envoyée sur WhatsApp Bureau — Impression déverrouillée."
                 : "Cliquez sur « 📸 Photo WhatsApp » pour copier/envoyer la photo de la facture au Bureau avant impression (Ctrl+V dans WhatsApp Web)."
             }</span>
@@ -2667,6 +2901,12 @@ function bindAppShellHandlers() {
   });
 
   document.getElementById("top-cloud-pill")?.addEventListener("click", async () => {
+    if (isDesktopApp && state.mode === "local_preview") {
+      scheduleDesktopSave(true);
+      await desktopApi.openDataFolder();
+      showToast("Sauvegardé sur disque — dossier Casaceram ouvert !");
+      return;
+    }
     if (state.mode === "local_preview") {
       state.mode = state.firebaseConfig ? "auth" : "setup";
       render();
@@ -2688,6 +2928,12 @@ function bindAppShellHandlers() {
   });
 
   document.getElementById("sidebar-signout-btn")?.addEventListener("click", () => syncClient.signOutUser());
+  document.getElementById("sidebar-open-folder-btn")?.addEventListener("click", async () => {
+    if (isDesktopApp) {
+      scheduleDesktopSave(true);
+      await desktopApi.openDataFolder();
+    }
+  });
   document.getElementById("sidebar-connect-cloud-btn")?.addEventListener("click", () => {
     state.mode = state.firebaseConfig ? "auth" : "setup";
     render();
@@ -2722,10 +2968,28 @@ function bindActiveTabHandlers() {
       state.posDimension = e.target.value;
       render();
     });
+    document.getElementById("pos-color-select")?.addEventListener("change", (e) => {
+      state.posColor = e.target.value;
+      render();
+    });
+    document.getElementById("pos-sort-select")?.addEventListener("change", (e) => {
+      state.posSort = e.target.value;
+      render();
+    });
     document.getElementById("pos-stock-only")?.addEventListener("change", (e) => {
       state.posInStockOnly = e.target.checked;
       render();
     });
+    const resetPosFilters = () => {
+      state.posSearch = "";
+      state.posUsine = "Toutes";
+      state.posDimension = "Toutes";
+      state.posColor = "Toutes";
+      state.posInStockOnly = false;
+      render();
+    };
+    document.getElementById("pos-reset-filters-btn")?.addEventListener("click", resetPosFilters);
+    document.getElementById("pos-empty-reset-btn")?.addEventListener("click", resetPosFilters);
     document.querySelectorAll("[data-open-calc]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const prod = state.products.find((p) => p.id === btn.dataset.openCalc);
@@ -2999,7 +3263,10 @@ function bindActiveTabHandlers() {
         nif: document.getElementById("si-nif")?.value || "",
       };
       state.storeInfo = next;
-      if (state.mode === "local_preview") return showToast("Enregistré localement");
+      if (state.mode === "local_preview") {
+        scheduleDesktopSave(true);
+        return showToast(isDesktopApp ? "Magasin enregistré sur le PC !" : "Enregistré localement");
+      }
       await runCloudWrite(() => syncClient.saveStoreInfo(next), "Informations magasin synchronisées");
     });
     document.getElementById("save-settings-btn")?.addEventListener("click", async () => {
@@ -3013,7 +3280,10 @@ function bindActiveTabHandlers() {
         hideBainTeinteFacture: Boolean(document.getElementById("st-hide-bain")?.checked),
       };
       state.settings = next;
-      if (state.mode === "local_preview") return showToast("Préférences enregistrées");
+      if (state.mode === "local_preview") {
+        scheduleDesktopSave(true);
+        return showToast("Préférences enregistrées");
+      }
       await runCloudWrite(() => syncClient.saveAppSettings(next), "Préférences enregistrées");
     });
     document.getElementById("req-browser-notif-btn")?.addEventListener("click", async () => {
@@ -3022,6 +3292,15 @@ function bindActiveTabHandlers() {
       showToast(perm === "granted" ? "Notifications Bureau activées !" : "Permission refusée dans le navigateur.");
     });
     document.getElementById("export-json-btn")?.addEventListener("click", exportJsonBackup);
+    document.getElementById("import-json-btn")?.addEventListener("click", importJsonBackupDesktop);
+    document.getElementById("open-data-folder-btn")?.addEventListener("click", async () => {
+      if (isDesktopApp) await desktopApi.openDataFolder();
+    });
+    document.getElementById("desktop-pdf-btn")?.addEventListener("click", async () => {
+      if (!isDesktopApp) return;
+      const res = await desktopApi.savePdf(`Casaceram_Rapport_${new Date().toISOString().slice(0, 10)}.pdf`);
+      if (res?.ok) showToast("Document PDF A4 enregistré !");
+    });
     document.getElementById("reset-fb-config-btn")?.addEventListener("click", () => {
       if (confirm("Modifier / réinitialiser la configuration Firebase Web ?")) {
         clearFirebaseConfig();
@@ -3211,7 +3490,18 @@ function bindModalHandlers() {
     });
   } else if (m.type === "invoice_preview") {
     const inv = state.invoices.find((i) => i.id === m.invoiceId) || m.snapshot;
-    document.getElementById("inv-print-btn")?.addEventListener("click", () => window.print());
+    document.getElementById("inv-print-btn")?.addEventListener("click", async () => {
+      if (isDesktopApp) {
+        await desktopApi.printPage();
+      } else {
+        window.print();
+      }
+    });
+    document.getElementById("inv-pdf-btn")?.addEventListener("click", async () => {
+      if (!isDesktopApp) return;
+      const res = await desktopApi.savePdf(`Casaceram_Facture_${inv.reference}.pdf`);
+      if (res?.ok) showToast(`PDF Facture #${inv.reference} enregistré !`);
+    });
     document.getElementById("inv-png-btn")?.addEventListener("click", () => {
       sendInvoicePhotoToBureauWhatsApp(inv, null, { downloadOnly: true });
     });
@@ -3489,7 +3779,30 @@ window.addEventListener("offline", () => {
   render();
 });
 
-if (window.location.protocol !== "file:") {
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    const searchEl =
+      document.getElementById("pos-search-input") ||
+      document.getElementById("stock-search-input") ||
+      document.getElementById("inv-search-input") ||
+      document.getElementById("cust-search-input");
+    if (searchEl) {
+      searchEl.focus();
+      searchEl.select();
+    }
+  } else if (e.key === "F12") {
+    if (state.activeTab === "pos" && (state.cart.length > 0 || state.freeLines.length > 0) && !state.modal) {
+      e.preventDefault();
+      state.modal = { type: "checkout" };
+      renderModal();
+    }
+  }
+});
+
+if (isDesktopApp) {
+  bootDesktopApp();
+} else if (window.location.protocol !== "file:") {
   if (state.firebaseConfig) {
     bootFirebase(state.firebaseConfig);
   } else {

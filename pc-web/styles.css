@@ -496,21 +496,68 @@ button {
 }
 
 .product-card {
+  position: relative;
+  overflow: hidden;
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: 1.5px solid var(--border);
+  border-left-width: 6px;
   border-radius: var(--radius-md);
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   box-shadow: var(--shadow-sm);
-  transition: transform 0.1s, border-color 0.12s;
+  transition: transform 0.1s, border-color 0.12s, box-shadow 0.12s;
   text-align: left;
+  cursor: pointer;
 }
 
 .product-card:hover {
-  border-color: var(--teal);
-  transform: translateY(-1px);
+  border-color: #f59e0b !important;
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.product-card.tile-card-light {
+  color: #111827;
+}
+
+.product-card.tile-card-light .product-name {
+  color: #0f172a;
+}
+
+.product-card.tile-card-light .product-meta {
+  color: #334155;
+}
+
+.product-card.tile-card-light .product-price {
+  background: #d1fae5;
+  color: #065f46;
+  padding: 2px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(5, 150, 105, 0.4);
+}
+
+.product-card.tile-card-dark {
+  color: #f8fafc;
+}
+
+.product-card.tile-card-dark .product-name {
+  color: #ffffff;
+}
+
+.product-card.tile-card-dark .product-meta {
+  color: #cbd5e1;
+}
+
+.product-card.tile-card-dark .product-price {
+  color: #6ee7b7;
+}
+
+.product-card.tile-card-dark .chip-neutral {
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
 }
 
 .swatch-row {
@@ -524,7 +571,7 @@ button {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  border: 1px solid rgba(0, 0, 0, 0.2);
   flex-shrink: 0;
 }
 

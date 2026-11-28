@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Remove
@@ -176,6 +177,7 @@ import com.example.ui.components.PosCartPanel
 import com.example.ui.components.PosCompactBottomFilterDrawer
 import com.example.ui.components.ProductPhotoLightboxDialog
 import com.example.ui.components.SuppressSystemSoftKeyboard
+import com.example.ui.components.VoiceOrderAssistantDialog
 import com.example.ui.components.applyAlphanumericKeypadInput
 import com.example.ui.components.applyKeypadInput
 import com.example.ui.components.applyKeypadQuickDelta
@@ -317,6 +319,7 @@ fun PosScreen(
     var showDiversDialog by remember { mutableStateOf(false) }
     var showGuidedArticleLibre by remember { mutableStateOf(false) }
     var showGuidedAccessoryLibre by remember { mutableStateOf(false) }
+    var showVoiceOrderAssistant by remember { mutableStateOf(false) }
     var lastCreatedTileContext by remember { mutableStateOf<ActiveTileContext?>(null) }
     var editingFreeLine by remember { mutableStateOf<FreeLineItem?>(null) }
     var quickEditCartItem by remember { mutableStateOf<CartItem?>(null) }
@@ -617,6 +620,38 @@ fun PosScreen(
                                                 fontWeight = FontWeight.Black
                                             )
                                         }
+                                    }
+                                }
+
+                                // 1-tap Voice & Natural-Language Order & Surface Assistant
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = Purple950,
+                                    border = BorderStroke(1.2.dp, Purple500),
+                                    modifier = Modifier
+                                        .heightIn(min = 32.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { showVoiceOrderAssistant = true }
+                                        .testTag("pos_ai_assistant_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Mic,
+                                            contentDescription = "Assistant Commande IA",
+                                            tint = Purple300,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (isNarrow) "IA" else "IA Vocal",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Purple300,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
 
@@ -1596,6 +1631,42 @@ fun PosScreen(
                 onAddGuidedCartProduct?.invoke(product, cartons, pieces, m2Total, prixPerM2, prixPiece)
                 showGuidedArticleLibre = false
                 showGuidedAccessoryLibre = true
+            }
+        )
+    }
+
+    if (showVoiceOrderAssistant) {
+        VoiceOrderAssistantDialog(
+            products = products,
+            onDismiss = { showVoiceOrderAssistant = false },
+            onAddItemsToCart = { selectedLines ->
+                selectedLines.forEach { line ->
+                    if (onAddGuidedCartProduct != null) {
+                        onAddGuidedCartProduct(
+                            line.product,
+                            line.cartons,
+                            line.pieces,
+                            line.m2Total,
+                            line.prixPerM2,
+                            line.prixPiece
+                        )
+                    } else {
+                        val isPieceOrBag = line.product.isSoldByPiece || isSoldByBag(line.product.name)
+                        val qty = if (isPieceOrBag) line.pieces.toDouble().coerceAtLeast(1.0) else line.m2Total
+                        val rate = if (isPieceOrBag && line.prixPiece > 0.0) line.prixPiece else line.prixPerM2
+                        onAddFreeLine(
+                            FreeLineItem(
+                                id = "free_${UUID.randomUUID().toString().take(8)}",
+                                designation = line.product.name,
+                                quantite = qty,
+                                unite = if (isSoldByBag(line.product.name)) "sac" else if (line.product.isSoldByPiece) "pcs" else "m²",
+                                prixUnitaire = rate,
+                                sousTotal = line.lineTotalDa
+                            )
+                        )
+                    }
+                }
+                showVoiceOrderAssistant = false
             }
         )
     }

@@ -199,4 +199,25 @@ class PosVisualAndFilterUnitTest {
         assertTrue(index.tileDimensions.contains("60/60"))
         assertTrue(index.tileDimensions.contains("120/60"))
     }
+
+    @Test
+    fun placeholderAiOrderAssistant_returnsClearlyLabeledSampleDraftWithFirebaseNotice() = kotlinx.coroutines.runBlocking {
+        val repo = com.example.data.ai.PlaceholderAiOrderAssistantRepository()
+        val sdbDraft = repo.analyzeShowroomRequest(
+            requestText = "SDB 3m par 2.5m hauteur 2.8m faience 30/60 beige + motif + colle",
+            catalog = sampleCatalog
+        )
+        assertTrue(sdbDraft.isPlaceholderMode)
+        assertTrue(sdbDraft.noticeBanner.contains("Firebase", ignoreCase = true))
+        assertTrue(sdbDraft.summaryFr.contains("Exemple", ignoreCase = true))
+        assertEquals(3, sdbDraft.suggestedItems.size)
+        assertTrue(sdbDraft.suggestedItems.all { it.lineTotalDa > 0.0 })
+
+        val salonDraft = repo.analyzeShowroomRequest(
+            requestText = "Salon 5m sur 4m dalle 60/60 beige + plinthes",
+            catalog = sampleCatalog
+        )
+        assertTrue(salonDraft.isPlaceholderMode)
+        assertEquals("p_beige", salonDraft.suggestedItems.first().product.id)
+    }
 }

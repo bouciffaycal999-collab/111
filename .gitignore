@@ -17,3 +17,8 @@ local.properties
 .env
 debug.keystore
 *-debug.log
+pc-desktop/node_modules/
+pc-desktop/dist/
+pc-desktop/app-ui/
+pc-desktop/assets/
+
