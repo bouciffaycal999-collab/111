@@ -167,6 +167,7 @@ class LocalLanSyncServer(
                         put("ok", true)
                         put("app", "casaceram-pos")
                         put("rev", repository.currentSyncRevision)
+                        put("serverNowMs", System.currentTimeMillis())
                         put("device", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
                     }.toString()
                     writeJsonResponse(output, 200, "OK", allowedOrigin, resp)

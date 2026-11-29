@@ -627,6 +627,7 @@ const lanSyncClient = new LanSyncClient({
       choix: p.choix,
       categorie: p.categorie,
       description: p.description,
+      image: typeof p.image === "string" && p.image.length <= 180000 ? p.image : "",
       updatedAt: p.updatedAt,
       stockUpdatedAt: p.stockUpdatedAt,
     })),
@@ -634,8 +635,13 @@ const lanSyncClient = new LanSyncClient({
     invoices: state.invoices.slice(0, 200),
     caisseMovements: state.caisseMovements.slice(0, 200),
   }),
-  onRemoteData: (remoteData) => {
-    const merged = mergeLanSyncState(state, remoteData, { preferRemoteStock: true });
+  onRemoteData: (remoteData, dirtySnap) => {
+    const merged = mergeLanSyncState(state, remoteData, {
+      preferRemoteStock: true,
+      localDirtyProductIds: dirtySnap?.dirtyProductIds || [],
+      localDirtyCustomerIds: dirtySnap?.dirtyCustomerIds || [],
+      localDeletedProductIds: dirtySnap?.deletedProductIds || {},
+    });
     if (merged.hasChanges) {
       state.products = merged.products.map(normalizeProductRecord);
       state.customers = merged.customers;
@@ -646,6 +652,7 @@ const lanSyncClient = new LanSyncClient({
       if (merged.changedProducts > 0) parts.push(`${merged.changedProducts} article(s)`);
       if (merged.changedInvoices > 0) parts.push(`${merged.changedInvoices} facture(s)`);
       if (merged.changedCustomers > 0) parts.push(`${merged.changedCustomers} client(s)`);
+      if (merged.changedCaisse > 0) parts.push(`${merged.changedCaisse} caisse`);
       showToast(`📡 Synchronisé depuis le Téléphone : ${parts.join(", ")}`);
       render();
     }
@@ -1011,12 +1018,15 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
     // Update product stock — NEVER goes negative (< 0), Plinthes & Frises untouched, selling at 0 always allowed
     if (plan.stockDeltas && Object.keys(plan.stockDeltas).length > 0) {
       const stamp = nowIso();
+      const touchedIds = [];
       state.products = state.products.map((p) => {
         const delta = plan.stockDeltas[p.id];
         if (!delta || isNoStockTrackedProduct(p)) return p;
         const nextStock = Math.max(0, Math.trunc(Number(p.stock) || 0) + delta);
+        touchedIds.push(p.id);
         return { ...p, stock: nextStock, updatedAt: stamp, stockUpdatedAt: stamp };
       });
+      lanSyncClient.markProductsDirty(touchedIds);
     }
     if (plan.isEdit) {
       state.invoices = state.invoices.map((i) => (i.id === plan.invoice.id ? plan.invoice : i));
@@ -1024,9 +1034,13 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
       state.invoices = [plan.invoice, ...state.invoices];
     }
     if (plan.createdCustomer) {
-      state.customers = [plan.createdCustomer, ...state.customers];
+      const cWithTs = { ...plan.createdCustomer, updatedAt: nowIso() };
+      state.customers = [cWithTs, ...state.customers];
+      lanSyncClient.markCustomerDirty(cWithTs.id);
     } else if (plan.updatedCustomer) {
-      state.customers = state.customers.map((c) => (c.id === plan.updatedCustomer.id ? plan.updatedCustomer : c));
+      const cWithTs = { ...plan.updatedCustomer, updatedAt: nowIso() };
+      state.customers = state.customers.map((c) => (c.id === cWithTs.id ? cWithTs : c));
+      lanSyncClient.markCustomerDirty(cWithTs.id);
     }
     if (plan.caisseMovement) state.caisseMovements = [plan.caisseMovement, ...state.caisseMovements];
     state.notifications = [...plan.notifications, ...state.notifications];
@@ -1073,14 +1087,22 @@ async function deleteInvoice(invoice) {
   });
 
   if (state.mode === "local_preview") {
+    const stamp = nowIso();
+    const restoredIds = [];
     state.invoices = state.invoices.filter((i) => i.id !== invoice.id);
-    state.products = state.products.map((p) =>
-      plan.restoredStockDeltas[p.id] ? { ...p, stock: p.stock + plan.restoredStockDeltas[p.id] } : p
-    );
+    state.products = state.products.map((p) => {
+      if (!plan.restoredStockDeltas[p.id]) return p;
+      restoredIds.push(p.id);
+      return { ...p, stock: p.stock + plan.restoredStockDeltas[p.id], updatedAt: stamp, stockUpdatedAt: stamp };
+    });
+    lanSyncClient.markProductsDirty(restoredIds);
     if (plan.updatedCustomer) {
-      state.customers = state.customers.map((c) => (c.id === plan.updatedCustomer.id ? plan.updatedCustomer : c));
+      const cWithTs = { ...plan.updatedCustomer, updatedAt: stamp };
+      state.customers = state.customers.map((c) => (c.id === cWithTs.id ? cWithTs : c));
+      lanSyncClient.markCustomerDirty(cWithTs.id);
     }
     state.notifications = [plan.notification, ...state.notifications];
+    scheduleDesktopSave(true);
     state.modal = null;
     showToast("Facture supprimée & stock restitué");
     render();
@@ -4841,9 +4863,9 @@ function renderModal() {
             <span>
               ${
                 isConn
-                  ? `✅ Connecté à <strong>${esc(lan.deviceName || "Téléphone Android")}</strong> • Synchro auto toutes les 2.5 sec`
-                  : lan.lastError
-                  ? `⚠️ ${esc(lan.lastError)}`
+                  ? `✅ Connecté à <strong>${esc(lan.deviceName || "Téléphone Android")}</strong> • Synchro auto (prix, quantités, fiches, clients, factures)`
+                  : lan.errorMessage || lan.lastError
+                  ? `⚠️ ${esc(lan.errorMessage || lan.lastError)}`
                   : "📱 Ouvrez l'app Android Casaceram → icône 📡 Synchro PC en haut, puis recopiez l'adresse IP et le code à 4 chiffres."
               }
             </span>
@@ -5539,6 +5561,7 @@ function bindActiveTabHandlers() {
       if (!confirm("Remettre toutes les quantités de stock à 0 pour repartir sur un inventaire propre ?")) return;
       const stamp = nowIso();
       state.products = state.products.map((p) => ({ ...p, stock: 0, updatedAt: stamp, stockUpdatedAt: stamp }));
+      lanSyncClient.markProductsDirty(state.products.map((p) => p.id));
       scheduleDesktopSave(true);
       showToast("Tous les stocks ont été remis à 0.");
       render();
@@ -5568,6 +5591,7 @@ function bindActiveTabHandlers() {
         const stamp = nowIso();
         const updated = { ...target, stock: nextQty, updatedAt: stamp, stockUpdatedAt: stamp };
         state.products = state.products.map((x) => (x.id === pid ? updated : x));
+        lanSyncClient.markProductDirty(pid);
         refreshStockKpisLive();
         if (state.mode === "local_preview") {
           scheduleDesktopSave(notify);
@@ -5621,6 +5645,7 @@ function bindActiveTabHandlers() {
         if (!p) return;
         if (!confirm(`Supprimer définitivement « ${p.name} » du catalogue ?`)) return;
         state.products = state.products.filter((x) => x.id !== p.id);
+        lanSyncClient.markProductDeleted(p.id);
         if (state.mode === "local_preview") {
           scheduleDesktopSave(true);
           showToast(`Article supprimé : ${p.name}`);
@@ -6962,9 +6987,14 @@ function bindModalHandlers() {
         if (idx >= 0) {
           state.products[idx] = prod;
         } else {
-          if (autoPlinthe) state.products.unshift(normalizeProductRecord(autoPlinthe));
+          if (autoPlinthe) {
+            const pNorm = normalizeProductRecord({ ...autoPlinthe, updatedAt: stamp, stockUpdatedAt: stamp });
+            state.products.unshift(pNorm);
+            lanSyncClient.markProductDirty(pNorm.id);
+          }
           state.products.unshift(prod);
         }
+        lanSyncClient.markProductDirty(prod.id);
         scheduleDesktopSave(true);
         showToast(autoPlinthe ? `Article DDS + « ${autoPlinthe.name} » créés !` : `Article enregistré (${formatM2(prod.m2Carton)} m²/crt) !`);
         close();
@@ -7023,12 +7053,14 @@ function bindModalHandlers() {
         adresse: document.getElementById("ce-addr").value.trim(),
         dette: Math.max(0, parseFrNumber(document.getElementById("ce-dette").value, 0)),
         isFavorite: Boolean(document.getElementById("ce-fav")?.checked),
+        updatedAt: nowIso(),
       };
       if (!cust.nom) return showToast("Nom client obligatoire.");
       if (state.mode === "local_preview") {
         const idx = state.customers.findIndex((x) => x.id === cust.id);
         if (idx >= 0) state.customers[idx] = cust;
         else state.customers.push(cust);
+        lanSyncClient.markCustomerDirty(cust.id);
         scheduleDesktopSave(true);
         close();
         render();
@@ -7042,7 +7074,7 @@ function bindModalHandlers() {
       const amt = Math.max(0, parseFrNumber(document.getElementById("pd-amount").value, 0));
       if (amt <= 0) return showToast("Saisissez un montant > 0 DA");
       const site = document.getElementById("pd-site")?.value || state.activeSaleSite || "Depot";
-      const updatedCust = { ...m.customer, dette: round2(Math.max(0, m.customer.dette - amt)) };
+      const updatedCust = { ...m.customer, dette: round2(Math.max(0, m.customer.dette - amt)), updatedAt: nowIso() };
       const caisseMov = {
         id: makeId("caisse"),
         date: nowIso(),
@@ -7056,6 +7088,7 @@ function bindModalHandlers() {
       if (state.mode === "local_preview") {
         state.customers = state.customers.map((x) => (x.id === updatedCust.id ? updatedCust : x));
         state.caisseMovements.unshift(caisseMov);
+        lanSyncClient.markCustomerDirty(updatedCust.id);
         scheduleDesktopSave(true);
         showToast(`Remboursement ${formatDa(amt)} encaissé (${site})`);
         close();
@@ -7301,10 +7334,10 @@ function bindModalHandlers() {
       }
     });
     document.getElementById("ls-sync-now-btn")?.addEventListener("click", async () => {
-      setFb("🔄 Synchronisation en cours...");
-      const res = await lanSyncClient.pushNow();
+      setFb("🔄 Synchronisation complète en cours...");
+      const res = await lanSyncClient.syncNow({ forceFull: true });
       if (res.ok) {
-        setFb("✅ Stock & données synchronisés avec le téléphone !");
+        setFb("✅ Prix, quantités, fiches, clients & factures synchronisés !");
         showToast("Synchronisation Téléphone ↔ PC terminée !");
       } else {
         setFb(res.error || "Échec de synchronisation.", true);

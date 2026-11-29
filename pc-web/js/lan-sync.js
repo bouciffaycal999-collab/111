@@ -3,6 +3,7 @@
 // over Phone Wi-Fi Hotspot or local Wi-Fi — zero cloud/internet required!
 
 const STORAGE_KEY = "casaceram_lan_sync_cfg_v1";
+const DIRTY_STORAGE_KEY = "casaceram_lan_sync_dirty_v1";
 
 export function loadLanSyncConfig() {
   try {
@@ -57,64 +58,185 @@ function parseTs(val) {
   return Number.isFinite(t) ? t : 0;
 }
 
+export function normalizeProductMatchKey(name, dimension) {
+  return `${String(name || "")}|${String(dimension || "")}`
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[×/]/g, "x")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function productFieldsChanged(a, b) {
+  if (!a || !b) return true;
+  return (
+    Math.trunc(Number(a.stock) || 0) !== Math.trunc(Number(b.stock) || 0) ||
+    Number(a.prix) !== Number(b.prix) ||
+    Number(a.prixPiece || 0) !== Number(b.prixPiece || 0) ||
+    Number(a.prixAchat || 0) !== Number(b.prixAchat || 0) ||
+    Number(a.m2Carton || a.m2_carton || 0) !== Number(b.m2Carton || b.m2_carton || 0) ||
+    Math.trunc(Number(a.pcs) || 1) !== Math.trunc(Number(b.pcs) || 1) ||
+    String(a.name || "") !== String(b.name || "") ||
+    String(a.usine || "") !== String(b.usine || "") ||
+    String(a.dimension || "") !== String(b.dimension || "") ||
+    String(a.finition || "") !== String(b.finition || "") ||
+    String(a.colorName || "") !== String(b.colorName || "") ||
+    String(a.color || "") !== String(b.color || "") ||
+    String(a.pricingUnit || "") !== String(b.pricingUnit || "") ||
+    String(a.categorie || "") !== String(b.categorie || "") ||
+    String(a.choix || "") !== String(b.choix || "") ||
+    String(a.description || "") !== String(b.description || "") ||
+    (Boolean(b.image) && String(a.image || "") !== String(b.image || ""))
+  );
+}
+
 /**
- * Deterministic bidirectional merge between PC state and Phone snapshot.
- * - Stock quantities: whichever side updated the product stock most recently wins
- *   (and when Phone explicitly has a newer stock/revision, Phone updates PC immediately).
- * - Products, Customers, Invoices, Suppliers, CaisseMovements: merged by `id` with latest timestamp winning.
+ * Deterministic, clock-skew-immune bidirectional merge between PC state and Phone snapshot.
+ * Synchronizes ALL product fields (prix, prixPiece, prixAchat, stock, m2Carton, pcs, name,
+ * usine, dimension, finition, color, pricingUnit, categorie, image, deletions),
+ * customers (including debt/name/tel updates), invoices, and caisseMovements.
  */
-export function mergeLanSyncState(localState, remotePayload, { preferRemoteStock = false } = {}) {
+export function mergeLanSyncState(
+  localState,
+  remotePayload,
+  {
+    preferRemoteStock = false,
+    localDirtyProductIds = [],
+    localDirtyCustomerIds = [],
+    localDeletedProductIds = {},
+    nowMs = Date.now(),
+  } = {}
+) {
   const remote = remotePayload && typeof remotePayload === "object" ? remotePayload : {};
+  const dirtyProdSet = new Set(Array.isArray(localDirtyProductIds) ? localDirtyProductIds.map(String) : []);
+  const dirtyCustSet = new Set(Array.isArray(localDirtyCustomerIds) ? localDirtyCustomerIds.map(String) : []);
+  const localDeleted = localDeletedProductIds && typeof localDeletedProductIds === "object" ? localDeletedProductIds : {};
+
+  // Clock skew compensation: translate Phone timestamps into PC clock domain
+  const remoteServerNowMs = Number(remote.serverNowMs || 0);
+  const clockOffsetMs = remoteServerNowMs > 0 ? nowMs - remoteServerNowMs : 0;
+
   let changedProducts = 0;
   let changedCustomers = 0;
   let changedInvoices = 0;
+  let changedCaisse = 0;
 
-  // 1. Merge Products by id (fallback: normalized name match for seed parity)
+  // 1. Index local products by id AND normalized (name|dimension)
   const localProducts = Array.isArray(localState.products) ? localState.products : [];
   const remoteProducts = Array.isArray(remote.products) ? remote.products : [];
   const byId = new Map();
+  const keyToId = new Map();
   for (const lp of localProducts) {
-    if (lp && lp.id) byId.set(String(lp.id), { ...lp });
+    if (!lp || !lp.id) continue;
+    const id = String(lp.id);
+    byId.set(id, { ...lp });
+    const k = normalizeProductMatchKey(lp.name, lp.dimension);
+    if (k && !keyToId.has(k)) keyToId.set(k, id);
   }
+
+  // 1a. Apply remote deletions (unless PC edited the product more recently)
+  if (remote.deletedProductIds && typeof remote.deletedProductIds === "object") {
+    for (const [delIdRaw, delIso] of Object.entries(remote.deletedProductIds)) {
+      const delId = String(delIdRaw || "").trim();
+      if (!delId || dirtyProdSet.has(delId)) continue;
+      const existing = byId.get(delId);
+      if (!existing) continue;
+      const localTs = Math.max(parseTs(existing.stockUpdatedAt), parseTs(existing.updatedAt));
+      const rawDelTs = parseTs(delIso);
+      const adjDelTs = rawDelTs > 0 ? rawDelTs + clockOffsetMs : nowMs;
+      if (localTs === 0 || adjDelTs >= localTs) {
+        byId.delete(delId);
+        keyToId.delete(normalizeProductMatchKey(existing.name, existing.dimension));
+        changedProducts += 1;
+      }
+    }
+  }
+
+  // 1b. Merge remote products (ALL fields: price, piece price, stock, colisage, name, factory, finish, etc.)
   for (const rp of remoteProducts) {
     if (!rp || !rp.id) continue;
-    const id = String(rp.id);
-    const existing = byId.get(id);
+    const incomingId = String(rp.id);
+    const matchKey = normalizeProductMatchKey(rp.name, rp.dimension);
+    const targetId = byId.has(incomingId) ? incomingId : (keyToId.get(matchKey) || incomingId);
+    const existing = byId.get(targetId);
+
+    // Skip products deleted locally on PC that haven't been synced yet
+    if (localDeleted[incomingId] || localDeleted[targetId]) continue;
+
+    const rawRemoteTs = Math.max(parseTs(rp.stockUpdatedAt), parseTs(rp.updatedAt));
+    const adjRemoteTs = rawRemoteTs > 0 ? rawRemoteTs + clockOffsetMs : 0;
+    const normalizedStamp = adjRemoteTs > 0 ? new Date(Math.min(adjRemoteTs, nowMs)).toISOString() : undefined;
+
     if (!existing) {
-      byId.set(id, { ...rp });
+      const added = {
+        ...rp,
+        id: incomingId,
+        m2Carton: Number(rp.m2Carton ?? rp.m2_carton ?? 1) || 1,
+        stock: Math.max(0, Math.trunc(Number(rp.stock) || 0)),
+        updatedAt: normalizedStamp || rp.updatedAt || null,
+        stockUpdatedAt: normalizedStamp || rp.stockUpdatedAt || rp.updatedAt || null,
+      };
+      byId.set(incomingId, added);
+      if (matchKey) keyToId.set(matchKey, incomingId);
       changedProducts += 1;
       continue;
     }
-    const localTs = Math.max(parseTs(existing.stockUpdatedAt), parseTs(existing.updatedAt));
-    const remoteTs = Math.max(parseTs(rp.stockUpdatedAt), parseTs(rp.updatedAt));
-    const remoteStock = Math.max(0, Math.trunc(Number(rp.stock) || 0));
-    const localStock = Math.max(0, Math.trunc(Number(existing.stock) || 0));
 
-    if (remoteTs > localTs || (preferRemoteStock && remoteTs === localTs && remoteStock !== localStock)) {
+    // Never clobber an unpushed local PC edit
+    if (dirtyProdSet.has(existing.id) || dirtyProdSet.has(incomingId)) continue;
+
+    const localTs = Math.max(parseTs(existing.stockUpdatedAt), parseTs(existing.updatedAt));
+    const remoteStock = Math.max(0, Math.trunc(Number(rp.stock) || 0));
+    const remoteM2 = Number(rp.m2Carton ?? rp.m2_carton ?? existing.m2Carton ?? 1) || existing.m2Carton || 1;
+
+    const hasRemoteDiff = productFieldsChanged(existing, { ...rp, stock: remoteStock, m2Carton: remoteM2 });
+    const remoteIsNewer =
+      (adjRemoteTs > 0 && (localTs === 0 || adjRemoteTs > localTs)) ||
+      (preferRemoteStock && hasRemoteDiff && adjRemoteTs >= localTs && adjRemoteTs > 0);
+
+    if (remoteIsNewer) {
+      const nextFinition = rp.finition !== undefined && rp.finition !== null ? String(rp.finition) : existing.finition;
+      const nextFinitions =
+        Array.isArray(rp.finitions) && rp.finitions.length > 0
+          ? rp.finitions
+          : nextFinition
+          ? String(nextFinition)
+              .split(/[,/+]+/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : existing.finitions;
+
       const merged = {
         ...existing,
         ...rp,
-        // Preserve local uploaded photo if phone didn't send one
+        id: existing.id, // keep canonical local ID if matched by name+dim
+        m2Carton: remoteM2,
+        m2_carton: remoteM2,
         image: rp.image || existing.image || "",
-        // Preserve finitions array if present
-        finitions: Array.isArray(rp.finitions) && rp.finitions.length > 0 ? rp.finitions : existing.finitions,
+        finition: nextFinition,
+        finitions: nextFinitions,
         stock: remoteStock,
-        updatedAt: rp.updatedAt || existing.updatedAt,
-        stockUpdatedAt: rp.stockUpdatedAt || rp.updatedAt || existing.stockUpdatedAt,
+        prix: rp.prix !== undefined && rp.prix !== null ? Math.max(0, Number(rp.prix) || 0) : existing.prix,
+        prixPiece:
+          rp.prixPiece !== undefined && rp.prixPiece !== null ? Math.max(0, Number(rp.prixPiece) || 0) : existing.prixPiece,
+        prixAchat:
+          rp.prixAchat !== undefined && rp.prixAchat !== null && Number(rp.prixAchat) > 0
+            ? Number(rp.prixAchat)
+            : existing.prixAchat,
+        updatedAt: normalizedStamp || existing.updatedAt,
+        stockUpdatedAt: normalizedStamp || existing.stockUpdatedAt,
       };
-      if (
-        merged.stock !== existing.stock ||
-        merged.prix !== existing.prix ||
-        merged.m2Carton !== existing.m2Carton ||
-        merged.name !== existing.name
-      ) {
+      if (productFieldsChanged(existing, merged)) {
         changedProducts += 1;
       }
-      byId.set(id, merged);
+      byId.set(existing.id, merged);
+      const nextKey = normalizeProductMatchKey(merged.name, merged.dimension);
+      if (nextKey) keyToId.set(nextKey, existing.id);
     }
   }
 
-  // 2. Merge Customers by id
+  // 2. Merge Customers by id (preserve local isFavorite flag, sync debt/name/tel/adresse/totalAchats)
   const custMap = new Map();
   for (const c of Array.isArray(localState.customers) ? localState.customers : []) {
     if (c && c.id) custMap.set(String(c.id), { ...c });
@@ -122,14 +244,39 @@ export function mergeLanSyncState(localState, remotePayload, { preferRemoteStock
   for (const rc of Array.isArray(remote.customers) ? remote.customers : []) {
     if (!rc || !rc.id) continue;
     const id = String(rc.id);
+    if (dirtyCustSet.has(id)) continue;
     const existing = custMap.get(id);
-    if (!existing || parseTs(rc.updatedAt) > parseTs(existing.updatedAt)) {
-      custMap.set(id, { ...(existing || {}), ...rc });
+    const rawRcTs = parseTs(rc.updatedAt);
+    const adjRcTs = rawRcTs > 0 ? rawRcTs + clockOffsetMs : 0;
+    const localCustTs = existing ? parseTs(existing.updatedAt) : 0;
+
+    if (!existing) {
+      custMap.set(id, {
+        ...rc,
+        updatedAt: adjRcTs > 0 ? new Date(Math.min(adjRcTs, nowMs)).toISOString() : rc.updatedAt || null,
+      });
       changedCustomers += 1;
+    } else if (adjRcTs > 0 && (localCustTs === 0 || adjRcTs > localCustTs)) {
+      const mergedCust = {
+        ...existing,
+        ...rc,
+        isFavorite: existing.isFavorite ?? rc.isFavorite ?? false,
+        updatedAt: new Date(Math.min(adjRcTs, nowMs)).toISOString(),
+      };
+      if (
+        mergedCust.nom !== existing.nom ||
+        mergedCust.tel !== existing.tel ||
+        mergedCust.adresse !== existing.adresse ||
+        Number(mergedCust.dette || 0) !== Number(existing.dette || 0) ||
+        Number(mergedCust.totalAchats || 0) !== Number(existing.totalAchats || 0)
+      ) {
+        changedCustomers += 1;
+      }
+      custMap.set(id, mergedCust);
     }
   }
 
-  // 3. Merge Invoices by id (newest date/updatedAt)
+  // 3. Merge Invoices by id (add new OR apply newer payment settlement)
   const invMap = new Map();
   for (const inv of Array.isArray(localState.invoices) ? localState.invoices : []) {
     if (inv && inv.id) invMap.set(String(inv.id), inv);
@@ -138,14 +285,22 @@ export function mergeLanSyncState(localState, remotePayload, { preferRemoteStock
     if (!rInv || !rInv.id) continue;
     const id = String(rInv.id);
     const existing = invMap.get(id);
-    if (!existing || parseTs(rInv.updatedAt || rInv.date) > parseTs(existing.updatedAt || existing.date)) {
+    if (!existing) {
       invMap.set(id, rInv);
       changedInvoices += 1;
+    } else {
+      const remotePaid = Number(rInv.montantPaye || 0);
+      const localPaid = Number(existing.montantPaye || 0);
+      if (
+        remotePaid > localPaid + 0.01 ||
+        parseTs(rInv.updatedAt) + clockOffsetMs > parseTs(existing.updatedAt || existing.date)
+      ) {
+        invMap.set(id, { ...existing, ...rInv });
+        changedInvoices += 1;
+      }
     }
   }
-  const mergedInvoices = Array.from(invMap.values()).sort(
-    (a, b) => parseTs(b.date) - parseTs(a.date)
-  );
+  const mergedInvoices = Array.from(invMap.values()).sort((a, b) => parseTs(b.date) - parseTs(a.date));
 
   // 4. Merge Caisse Movements by id
   const caisseMap = new Map();
@@ -155,11 +310,10 @@ export function mergeLanSyncState(localState, remotePayload, { preferRemoteStock
   for (const rm of Array.isArray(remote.caisseMovements) ? remote.caisseMovements : []) {
     if (rm && rm.id && !caisseMap.has(String(rm.id))) {
       caisseMap.set(String(rm.id), rm);
+      changedCaisse += 1;
     }
   }
-  const mergedCaisse = Array.from(caisseMap.values()).sort(
-    (a, b) => parseTs(b.date) - parseTs(a.date)
-  );
+  const mergedCaisse = Array.from(caisseMap.values()).sort((a, b) => parseTs(b.date) - parseTs(a.date));
 
   return {
     products: Array.from(byId.values()),
@@ -169,7 +323,8 @@ export function mergeLanSyncState(localState, remotePayload, { preferRemoteStock
     changedProducts,
     changedCustomers,
     changedInvoices,
-    hasChanges: changedProducts > 0 || changedCustomers > 0 || changedInvoices > 0,
+    changedCaisse,
+    hasChanges: changedProducts > 0 || changedCustomers > 0 || changedInvoices > 0 || changedCaisse > 0,
   };
 }
 
@@ -192,6 +347,84 @@ export class LanSyncClient {
     this.pollTimer = null;
     this.pushTimer = null;
     this.inFlight = false;
+    this.pendingPushAfterFlight = false;
+
+    const dirty = this.loadDirtyQueue();
+    this.dirtyProductIds = new Set(dirty.dirtyProductIds);
+    this.dirtyCustomerIds = new Set(dirty.dirtyCustomerIds);
+    this.deletedProductIds = { ...dirty.deletedProductIds };
+  }
+
+  loadDirtyQueue() {
+    try {
+      const raw = localStorage.getItem(DIRTY_STORAGE_KEY);
+      if (!raw) return { dirtyProductIds: [], dirtyCustomerIds: [], deletedProductIds: {} };
+      const parsed = JSON.parse(raw);
+      return {
+        dirtyProductIds: Array.isArray(parsed.dirtyProductIds) ? parsed.dirtyProductIds : [],
+        dirtyCustomerIds: Array.isArray(parsed.dirtyCustomerIds) ? parsed.dirtyCustomerIds : [],
+        deletedProductIds:
+          parsed.deletedProductIds && typeof parsed.deletedProductIds === "object" ? parsed.deletedProductIds : {},
+      };
+    } catch {
+      return { dirtyProductIds: [], dirtyCustomerIds: [], deletedProductIds: {} };
+    }
+  }
+
+  saveDirtyQueue() {
+    try {
+      localStorage.setItem(
+        DIRTY_STORAGE_KEY,
+        JSON.stringify({
+          dirtyProductIds: Array.from(this.dirtyProductIds),
+          dirtyCustomerIds: Array.from(this.dirtyCustomerIds),
+          deletedProductIds: this.deletedProductIds,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  markProductDirty(id) {
+    if (!id) return;
+    const key = String(id);
+    this.dirtyProductIds.add(key);
+    delete this.deletedProductIds[key];
+    this.saveDirtyQueue();
+  }
+
+  markProductsDirty(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    for (const id of ids) {
+      if (!id) continue;
+      const key = String(id);
+      this.dirtyProductIds.add(key);
+      delete this.deletedProductIds[key];
+    }
+    this.saveDirtyQueue();
+  }
+
+  markProductDeleted(id) {
+    if (!id) return;
+    const key = String(id);
+    this.dirtyProductIds.delete(key);
+    this.deletedProductIds[key] = new Date().toISOString();
+    this.saveDirtyQueue();
+  }
+
+  markCustomerDirty(id) {
+    if (!id) return;
+    this.dirtyCustomerIds.add(String(id));
+    this.saveDirtyQueue();
+  }
+
+  getDirtySnapshot() {
+    return {
+      dirtyProductIds: Array.from(this.dirtyProductIds),
+      dirtyCustomerIds: Array.from(this.dirtyCustomerIds),
+      deletedProductIds: { ...this.deletedProductIds },
+    };
   }
 
   getStatusSnapshot() {
@@ -201,9 +434,12 @@ export class LanSyncClient {
       autoSync: this.autoSync,
       status: this.status,
       errorMessage: this.errorMessage,
+      lastError: this.errorMessage,
       deviceName: this.deviceName,
       lastSyncAt: this.lastSyncAt,
       lastRemoteRev: this.lastRemoteRev,
+      pendingDirtyCount:
+        this.dirtyProductIds.size + this.dirtyCustomerIds.size + Object.keys(this.deletedProductIds).length,
     };
   }
 
@@ -231,7 +467,7 @@ export class LanSyncClient {
     return h;
   }
 
-  async fetchWithTimeout(url, options = {}, timeoutMs = 3500) {
+  async fetchWithTimeout(url, options = {}, timeoutMs = 4000) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -260,7 +496,10 @@ export class LanSyncClient {
       }
       return { ok: true, url: cleanUrl, data };
     } catch (err) {
-      return { ok: false, error: err?.name === "AbortError" ? "Délai dépassé (vérifiez le Hotspot)" : "Téléphone injoignable" };
+      return {
+        ok: false,
+        error: err?.name === "AbortError" ? "Délai dépassé (vérifiez le Hotspot)" : "Téléphone injoignable",
+      };
     }
   }
 
@@ -292,7 +531,10 @@ export class LanSyncClient {
     if (hit) return hit;
     const authHit = results.find((r) => r.authError);
     if (authHit) return authHit;
-    return { ok: false, error: "Aucun téléphone Casaceram détecté automatiquement. Entrez l'IP affichée sur le téléphone." };
+    return {
+      ok: false,
+      error: "Aucun téléphone Casaceram détecté automatiquement. Entrez l'IP affichée sur le téléphone.",
+    };
   }
 
   async connectAndSync(phoneUrl = this.phoneUrl, pairingCode = this.pairingCode) {
@@ -315,9 +557,20 @@ export class LanSyncClient {
     return syncRes;
   }
 
+  async pushNow() {
+    return this.syncNow({ forceFull: true });
+  }
+
   async syncNow({ forceFull = false } = {}) {
-    if (!this.phoneUrl || this.inFlight) return { ok: false, skipped: true };
+    if (!this.phoneUrl) return { ok: false, error: "Adresse IP non configurée." };
+    if (this.inFlight) {
+      this.pendingPushAfterFlight = true;
+      return { ok: false, skipped: true };
+    }
     this.inFlight = true;
+    const sentDirtyProds = Array.from(this.dirtyProductIds);
+    const sentDirtyCusts = Array.from(this.dirtyCustomerIds);
+    const sentDeletedProds = { ...this.deletedProductIds };
     try {
       const payload = this.getLocalPayload();
       const res = await this.fetchWithTimeout(
@@ -328,11 +581,15 @@ export class LanSyncClient {
           body: JSON.stringify({
             client: "casaceram-pc",
             sentAt: new Date().toISOString(),
+            clientNowMs: Date.now(),
             forceFull,
+            dirtyProductIds: sentDirtyProds,
+            dirtyCustomerIds: sentDirtyCusts,
+            deletedProductIds: sentDeletedProds,
             ...payload,
           }),
         },
-        7000
+        9000
       );
       if (res.status === 401 || res.status === 403) {
         this.stopPolling();
@@ -344,17 +601,30 @@ export class LanSyncClient {
         return { ok: false, error: this.errorMessage };
       }
       const remoteData = await res.json();
+      // Remove only the exact dirty items we just pushed successfully
+      for (const id of sentDirtyProds) this.dirtyProductIds.delete(id);
+      for (const id of sentDirtyCusts) this.dirtyCustomerIds.delete(id);
+      for (const id of Object.keys(sentDeletedProds)) delete this.deletedProductIds[id];
+      this.saveDirtyQueue();
+
       this.lastRemoteRev = Number(remoteData.rev ?? this.lastRemoteRev);
       this.deviceName = remoteData.device || this.deviceName || "Téléphone Android";
       this.lastSyncAt = new Date().toISOString();
       this.setStatus("connected", "");
-      this.onRemoteData(remoteData);
+      this.onRemoteData(remoteData, this.getDirtySnapshot());
       return { ok: true, remoteData };
     } catch (err) {
-      this.setStatus("error", err?.name === "AbortError" ? "Connexion lente ou interrompue" : "Téléphone hors ligne (vérifiez le Hotspot)");
+      this.setStatus(
+        "error",
+        err?.name === "AbortError" ? "Connexion lente ou interrompue" : "Téléphone hors ligne (vérifiez le Hotspot)"
+      );
       return { ok: false, error: this.errorMessage };
     } finally {
       this.inFlight = false;
+      if (this.pendingPushAfterFlight) {
+        this.pendingPushAfterFlight = false;
+        this.schedulePush();
+      }
     }
   }
 
@@ -364,7 +634,7 @@ export class LanSyncClient {
     clearTimeout(this.pushTimer);
     this.pushTimer = setTimeout(() => {
       this.syncNow({ forceFull: false });
-    }, 400);
+    }, 350);
   }
 
   startPolling() {
@@ -381,10 +651,14 @@ export class LanSyncClient {
       }
       const remoteRev = Number(p.data.rev ?? 0);
       this.deviceName = p.data.device || this.deviceName;
-      if (this.status !== "connected" || remoteRev !== this.lastRemoteRev) {
+      const hasLocalPending =
+        this.dirtyProductIds.size > 0 ||
+        this.dirtyCustomerIds.size > 0 ||
+        Object.keys(this.deletedProductIds).length > 0;
+      if (this.status !== "connected" || remoteRev !== this.lastRemoteRev || hasLocalPending) {
         await this.syncNow({ forceFull: false });
       }
-    }, 2500);
+    }, 2000);
   }
 
   stopPolling() {

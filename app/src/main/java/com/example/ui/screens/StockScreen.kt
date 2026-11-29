@@ -42,6 +42,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
@@ -70,6 +73,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -93,6 +98,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -232,6 +240,7 @@ fun StockScreen(
     var pendingDeleteProduct by remember { mutableStateOf<TileProduct?>(null) }
     var showExcelDialog by remember { mutableStateOf(false) }
     var showQuickInventory by remember { mutableStateOf(false) }
+    var stockEditProduct by remember { mutableStateOf<TileProduct?>(null) }
     var pendingSpreadsheetImport by remember { mutableStateOf<SpreadsheetImportResult?>(null) }
     var excelFeedback by remember { mutableStateOf<String?>(null) }
 
@@ -489,6 +498,34 @@ fun StockScreen(
                                             contentDescription = "Vue Liste",
                                             tint = if (!isGridView) OnGold else Slate400,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).size(17.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (onApplyQuickInventory != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = Cyan950,
+                                    border = BorderStroke(1.2.dp, Cyan500.copy(alpha = 0.8f)),
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { showQuickInventory = true }
+                                        .testTag("stock_quick_inventory_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = if (isNarrow) 7.dp else 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Default.Checklist, contentDescription = "Inventaire Dépôt", tint = Cyan300, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = if (isNarrow) "Qté" else "Inventaire",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Cyan300,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1
                                         )
                                     }
                                 }
@@ -765,6 +802,8 @@ fun StockScreen(
                             canViewPrixAchat = canViewPrixAchat,
                             onPreviewImage = { previewProduct = p },
                             onEditFiche = { ficheProduct = p },
+                            onAdjustStock = { delta -> onAdjustStock(p.id, delta) },
+                            onOpenStockInput = { stockEditProduct = p },
                             onRequestDelete = if (canModifyStock && onDeleteProduct != null) { { pendingDeleteProduct = p } } else null,
                             onRequestDispo = {
                                 onRequestDepotDispo(p)
@@ -788,6 +827,9 @@ fun StockScreen(
                             canViewPrixAchat = canViewPrixAchat,
                             onPreviewImage = { previewProduct = p },
                             onEditFiche = { ficheProduct = p },
+                            onAdjustStock = { delta -> onAdjustStock(p.id, delta) },
+                            onSetStock = { qty -> onSetStock(p.id, qty) },
+                            onOpenStockInput = { stockEditProduct = p },
                             onRequestDelete = if (canModifyStock && onDeleteProduct != null) { { pendingDeleteProduct = p } } else null,
                             onRequestDispo = {
                                 onRequestDepotDispo(p)
@@ -838,6 +880,17 @@ fun StockScreen(
             onApplyInventory = { deltaMap ->
                 onApplyQuickInventory(deltaMap)
                 showQuickInventory = false
+            }
+        )
+    }
+
+    stockEditProduct?.let { target ->
+        DepotStockInputDialog(
+            product = target,
+            onDismiss = { stockEditProduct = null },
+            onSaveStock = { qty ->
+                onSetStock(target.id, qty)
+                stockEditProduct = null
             }
         )
     }
@@ -1234,6 +1287,8 @@ private fun StockGridProductCard(
     canViewPrixAchat: Boolean,
     onPreviewImage: () -> Unit,
     onEditFiche: () -> Unit,
+    onAdjustStock: (Int) -> Unit,
+    onOpenStockInput: () -> Unit,
     onRequestDelete: (() -> Unit)? = null,
     onRequestDispo: () -> Unit
 ) {
@@ -1241,6 +1296,8 @@ private fun StockGridProductCard(
         formatProductDesignation(product)
     }
     val isJeton = remember(product.id, product.name) { isJetonProduct(product) }
+    val unitShort = if (product.isSoldByPiece) "pc" else "crt"
+    val hasStock = product.stock > 0
     Surface(
         color = if (isJeton) Yellow950 else Slate900,
         shape = RoundedCornerShape(18.dp),
@@ -1353,11 +1410,128 @@ private fun StockGridProductCard(
                 }
             }
 
+            // Fast Depot Stock Quantity Control (tap box to type exact qty, or - / +)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (hasStock) Emerald950 else Slate950,
+                border = BorderStroke(
+                    1.2.dp,
+                    if (hasStock) Emerald500.copy(alpha = 0.85f) else Amber500.copy(alpha = 0.65f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "STOCK DÉPÔT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasStock) Emerald300 else Amber300,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 9.5.sp
+                        )
+                        if (!product.isSoldByPiece && hasStock) {
+                            Text(
+                                text = "≈ ${formatM2(product.stock * product.m2Carton)} m²",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Cyan300,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Slate850,
+                            border = BorderStroke(1.dp, Slate700),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = product.stock > 0) { onAdjustStock(-1) }
+                                .testTag("stock_dec_${product.id}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Remove,
+                                    contentDescription = "Diminuer stock",
+                                    tint = if (product.stock > 0) Slate100 else Slate700,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Navy950,
+                            border = BorderStroke(1.dp, if (hasStock) Emerald400 else Amber400),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onOpenStockInput)
+                                .testTag("stock_qty_box_${product.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${product.stock} $unitShort",
+                                    style = PosNumericTextStyle.copy(fontSize = if (isNarrow) 13.sp else 14.sp),
+                                    color = if (hasStock) Emerald300 else Amber300,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Saisir quantité dépôt",
+                                    tint = if (hasStock) Emerald400 else Amber400,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Emerald500,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onAdjustStock(1) }
+                                .testTag("stock_inc_${product.id}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Augmenter stock",
+                                    tint = OnDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Button(
                 onClick = onRequestDispo,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
+                    .height(40.dp)
                     .testTag("stock_dispo_btn_${product.id}"),
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold),
@@ -1368,51 +1542,55 @@ private fun StockGridProductCard(
                 Text("Dispo Dépôt", fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
             }
 
-            if (canModifyStock) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onEditFiche)
+                        .testTag("stock_edit_btn_${product.id}"),
+                    shape = RoundedCornerShape(8.dp),
+                    color = Amber950,
+                    border = BorderStroke(1.dp, Amber500.copy(alpha = 0.7f))
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, tint = Amber300, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Prix / Fiche",
+                            color = Amber300,
+                            fontWeight = FontWeight.Black,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+                if (canModifyStock && onRequestDelete != null) {
                     Surface(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
+                            .size(38.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onEditFiche)
-                            .testTag("stock_edit_btn_${product.id}"),
+                            .clickable(onClick = onRequestDelete)
+                            .testTag("stock_delete_btn_${product.id}"),
                         shape = RoundedCornerShape(8.dp),
-                        color = Amber950,
-                        border = BorderStroke(1.dp, Amber500.copy(alpha = 0.65f))
+                        color = Rose950,
+                        border = BorderStroke(1.dp, Rose500.copy(alpha = 0.8f))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "Modifier",
-                                color = Amber300,
-                                fontWeight = FontWeight.Black,
-                                style = MaterialTheme.typography.labelMedium
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Supprimer article",
+                                tint = Rose300,
+                                modifier = Modifier.size(18.dp)
                             )
-                        }
-                    }
-                    if (onRequestDelete != null) {
-                        Surface(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onRequestDelete)
-                                .testTag("stock_delete_btn_${product.id}"),
-                            shape = RoundedCornerShape(8.dp),
-                            color = Rose950,
-                            border = BorderStroke(1.dp, Rose500.copy(alpha = 0.8f))
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "Supprimer article",
-                                    tint = Rose300,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                         }
                     }
                 }
@@ -1430,6 +1608,9 @@ private fun StockListProductCard(
     canViewPrixAchat: Boolean,
     onPreviewImage: () -> Unit,
     onEditFiche: () -> Unit,
+    onAdjustStock: (Int) -> Unit,
+    onSetStock: (Int) -> Unit,
+    onOpenStockInput: () -> Unit,
     onRequestDelete: (() -> Unit)? = null,
     onRequestDispo: () -> Unit
 ) {
@@ -1437,6 +1618,12 @@ private fun StockListProductCard(
         formatProductDesignation(product)
     }
     val isJeton = remember(product.id, product.name) { isJetonProduct(product) }
+    val unitShort = if (product.isSoldByPiece) "pc" else "crt"
+    val hasStock = product.stock > 0
+    var inlineQtyText by remember(product.id, product.stock) { mutableStateOf(product.stock.toString()) }
+    val parsedInlineQty = inlineQtyText.toIntOrNull()?.coerceAtLeast(0)
+    val isInlineDirty = parsedInlineQty != null && parsedInlineQty != product.stock
+
     Surface(
         color = if (isJeton) Yellow950 else Slate900,
         shape = RoundedCornerShape(18.dp),
@@ -1557,6 +1744,146 @@ private fun StockListProductCard(
                 }
             }
 
+            // Direct Inline Depot Quantity Input Row
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (hasStock) Emerald950 else Slate950,
+                border = BorderStroke(
+                    1.2.dp,
+                    if (isInlineDirty) Cyan400 else if (hasStock) Emerald500.copy(alpha = 0.85f) else Amber500.copy(alpha = 0.65f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).clickable(onClick = onOpenStockInput)
+                    ) {
+                        Text(
+                            text = "Qté Dépôt ($unitShort)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (hasStock) Emerald300 else Amber300,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(
+                            text = if (!product.isSoldByPiece && product.stock > 0) {
+                                "≈ ${formatM2(product.stock * product.m2Carton)} m² en dépôt"
+                            } else {
+                                "Tapez la qté réelle → synchro PC"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = Slate850,
+                        border = BorderStroke(1.dp, Slate700),
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(enabled = product.stock > 0) { onAdjustStock(-1) }
+                            .testTag("stock_list_dec_${product.id}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Remove,
+                                contentDescription = "Diminuer stock",
+                                tint = if (product.stock > 0) Slate100 else Slate700,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = inlineQtyText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(6)
+                            inlineQtyText = digits
+                        },
+                        singleLine = true,
+                        textStyle = PosNumericTextStyle.copy(
+                            fontSize = 16.sp,
+                            textAlign = TextAlign.Center,
+                            color = Slate100
+                        ),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                val qty = (inlineQtyText.toIntOrNull() ?: 0).coerceAtLeast(0)
+                                inlineQtyText = qty.toString()
+                                onSetStock(qty)
+                            }
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Emerald400,
+                            unfocusedBorderColor = Slate700,
+                            focusedContainerColor = Navy950,
+                            unfocusedContainerColor = Navy950,
+                            cursorColor = Emerald400
+                        ),
+                        shape = RoundedCornerShape(9.dp),
+                        modifier = Modifier
+                            .width(86.dp)
+                            .testTag("stock_qty_input_${product.id}")
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (isInlineDirty) Cyan500 else Emerald500,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable {
+                                val qty = (inlineQtyText.toIntOrNull() ?: 0).coerceAtLeast(0)
+                                inlineQtyText = qty.toString()
+                                onSetStock(qty)
+                            }
+                            .testTag("stock_qty_save_${product.id}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Valider quantité dépôt",
+                                tint = OnDark,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = Emerald950,
+                        border = BorderStroke(1.2.dp, Emerald500),
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { onAdjustStock(1) }
+                            .testTag("stock_list_inc_${product.id}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Augmenter stock",
+                                tint = Emerald300,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1576,31 +1903,29 @@ private fun StockListProductCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Dispo Dépôt", fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelLarge)
                 }
-                if (canModifyStock) {
-                    OutlinedButton(
-                        onClick = onEditFiche,
-                        modifier = Modifier.height(42.dp).testTag("stock_edit_btn_${product.id}"),
+                OutlinedButton(
+                    onClick = onEditFiche,
+                    modifier = Modifier.height(42.dp).testTag("stock_edit_btn_${product.id}"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.5.dp, Amber500)
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "Éditer prix et fiche", tint = Amber400, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Prix / Fiche", color = Amber400, fontWeight = FontWeight.Black)
+                }
+                if (canModifyStock && onRequestDelete != null) {
+                    Surface(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onRequestDelete)
+                            .testTag("stock_delete_btn_${product.id}"),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.5.dp, Amber500)
+                        color = Rose500,
+                        border = BorderStroke(1.2.dp, Rose300.copy(alpha = 0.7f))
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = "Éditer fiche", tint = Amber400, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Fiche", color = Amber400, fontWeight = FontWeight.Black)
-                    }
-                    if (onRequestDelete != null) {
-                        Surface(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(onClick = onRequestDelete)
-                                .testTag("stock_delete_btn_${product.id}"),
-                            shape = RoundedCornerShape(10.dp),
-                            color = Rose500,
-                            border = BorderStroke(1.2.dp, Rose300.copy(alpha = 0.7f))
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Delete, contentDescription = "Supprimer article", tint = OnDark, modifier = Modifier.size(19.dp))
-                            }
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Delete, contentDescription = "Supprimer article", tint = OnDark, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
@@ -1609,7 +1934,178 @@ private fun StockListProductCard(
     }
 }
 
-private enum class FicheNumField(val decimal: Boolean) { M2_CTN(true), PRIX(false), PRIX_PIECE(false), PRIX_ACHAT(false), PLINTHE_PRIX(false) }
+@Composable
+private fun DepotStockInputDialog(
+    product: TileProduct,
+    onDismiss: () -> Unit,
+    onSaveStock: (Int) -> Unit
+) {
+    val unitLabel = if (product.isSoldByPiece) "pièces" else "cartons"
+    val unitShort = if (product.isSoldByPiece) "pc" else "crt"
+    var qtyText by remember(product.id) { mutableStateOf(product.stock.coerceAtLeast(0).toString()) }
+    val currentQty = (qtyText.toIntOrNull() ?: 0).coerceAtLeast(0)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Slate900,
+        titleContentColor = Slate100,
+        textContentColor = Slate100,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Quantité Présente au Dépôt",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    color = Emerald400
+                )
+                Text(
+                    text = formatProductDesignation(product),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Slate200,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = qtyText,
+                    onValueChange = { raw ->
+                        qtyText = raw.filter { it.isDigit() }.take(6)
+                    },
+                    label = { Text("Quantité réelle ($unitLabel)") },
+                    suffix = { Text(unitShort, fontWeight = FontWeight.Black, color = Emerald400) },
+                    singleLine = true,
+                    textStyle = PosNumericTextStyle.copy(
+                        fontSize = 26.sp,
+                        textAlign = TextAlign.Center,
+                        color = Slate100
+                    ),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { onSaveStock(currentQty) }
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Emerald400,
+                        unfocusedBorderColor = Slate700,
+                        focusedContainerColor = Navy950,
+                        unfocusedContainerColor = Navy950,
+                        cursorColor = Emerald400
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("depot_stock_dialog_input")
+                )
+
+                if (!product.isSoldByPiece) {
+                    Text(
+                        text = "Surface équivalente : ${formatM2(currentQty * product.m2Carton)} m² (${formatM2(product.m2Carton)} m²/crt)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Cyan300,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                // Quick increment / reset chips
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val presets = listOf(
+                        "0" to 0,
+                        "-10" to -10,
+                        "-1" to -1,
+                        "+1" to 1,
+                        "+5" to 5,
+                        "+10" to 10,
+                        "+25" to 25,
+                        "+50" to 50
+                    )
+                    presets.forEach { (label, delta) ->
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = when {
+                                delta == 0 -> Rose950
+                                delta < 0 -> Slate850
+                                else -> Emerald950
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    delta == 0 -> Rose500
+                                    delta < 0 -> Slate700
+                                    else -> Emerald500
+                                }
+                            ),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable {
+                                    val next = if (delta == 0) 0 else (currentQty + delta).coerceAtLeast(0)
+                                    qtyText = next.toString()
+                                }
+                                .testTag("depot_stock_preset_${label.replace("+", "p").replace("-", "m")}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontWeight = FontWeight.Black,
+                                    color = when {
+                                        delta == 0 -> Rose300
+                                        delta < 0 -> Slate200
+                                        else -> Emerald300
+                                    },
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "La nouvelle quantité est enregistrée immédiatement et synchronisée automatiquement avec votre PC.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate400
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("depot_stock_dialog_cancel")
+            ) {
+                Text("Annuler", color = Slate400)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSaveStock(currentQty) },
+                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("depot_stock_dialog_save")
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Enregistrer & Synchro PC", fontWeight = FontWeight.Black)
+            }
+        }
+    )
+}
+
+private enum class FicheNumField(val decimal: Boolean) { M2_CTN(true), PRIX(false), PRIX_PIECE(false), PRIX_ACHAT(false), STOCK(false), PLINTHE_PRIX(false) }
 private enum class FicheAlphaField { NAME, USINE, DIMENSION, FINITION }
 
 @Composable
@@ -1638,6 +2134,7 @@ private fun ProductFicheDialog(
     var prixStr by remember { mutableStateOf((initial?.prix ?: 1200.0).toInt().toString()) }
     var prixPieceStr by remember { mutableStateOf((initial?.prixPiece ?: 0.0).toInt().toString()) }
     var prixAchatStr by remember { mutableStateOf((initial?.prixAchat ?: 950.0).toInt().toString()) }
+    var stockStr by remember { mutableStateOf((initial?.stock ?: 0).coerceAtLeast(0).toString()) }
     var autoCreatePlinthe by remember { mutableStateOf(initial == null) }
     var autoCreateMotifs by remember { mutableStateOf(initial == null) }
     var autoCreateFrise by remember { mutableStateOf(initial == null) }
@@ -2173,6 +2670,18 @@ private fun ProductFicheDialog(
                     )
                 }
 
+                NumericDisplayField(
+                    label = "Quantité Stock Dépôt (${if (pricingUnit == "piece") "Pièces" else "Cartons"})",
+                    value = stockStr,
+                    isActive = showKeypad && activeField == FicheNumField.STOCK,
+                    onSelect = { activeField = FicheNumField.STOCK; isPristine = true; showKeypad = true; showAlphaKeypad = false },
+                    onClear = { stockStr = "0"; isPristine = true },
+                    suffix = if (pricingUnit == "piece") "pc" else "crt",
+                    accentColor = Amber500,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "fiche_stock_field"
+                )
+
                 if (canViewPrixAchat) {
                     NumericDisplayField(
                         label = "Prix Achat/m² (Confidentiel Admin)",
@@ -2356,6 +2865,7 @@ private fun ProductFicheDialog(
                                 FicheNumField.PRIX -> prixStr
                                 FicheNumField.PRIX_PIECE -> prixPieceStr
                                 FicheNumField.PRIX_ACHAT -> prixAchatStr
+                                FicheNumField.STOCK -> stockStr
                                 FicheNumField.PLINTHE_PRIX -> plinthePrixStr
                             }
                             val (next, nextPristine) = applyKeypadInput(cur, key, activeField.decimal, isPristine)
@@ -2364,6 +2874,7 @@ private fun ProductFicheDialog(
                                 FicheNumField.PRIX -> prixStr = next
                                 FicheNumField.PRIX_PIECE -> prixPieceStr = next
                                 FicheNumField.PRIX_ACHAT -> prixAchatStr = next
+                                FicheNumField.STOCK -> stockStr = next
                                 FicheNumField.PLINTHE_PRIX -> plinthePrixStr = next
                             }
                             isPristine = nextPristine
@@ -2410,7 +2921,7 @@ private fun ProductFicheDialog(
                                             pcs = (pcsStr.toIntOrNull() ?: 4).coerceAtLeast(1),
                                             prix = (prixStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
                                             prixAchat = safePrixAchat,
-                                            stock = initial?.stock ?: 0,
+                                            stock = (stockStr.toIntOrNull() ?: initial?.stock ?: 0).coerceAtLeast(0),
                                             color = colorHex,
                                             colorName = colorName.trim(),
                                             image = photoPath.trim(),

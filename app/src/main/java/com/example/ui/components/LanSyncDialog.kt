@@ -138,7 +138,7 @@ fun LanSyncDialog(
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Text(
-                                text = "Synchronise automatiquement le stock avec le PC",
+                                text = "Synchronise prix, quantités, fiches, clients & factures avec le PC",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Slate400
                             )

@@ -186,8 +186,10 @@ class PosViewModel(
         repository = repository,
         onPeerSynced = { summary ->
             val timeStr = SimpleDateFormat("HH:mm:ss", Locale.FRANCE).format(Date())
+            val prodChanges = summary.updatedProducts + summary.addedProducts + summary.deletedProducts
+            val custChanges = summary.addedCustomers + summary.updatedCustomers
             val detail = if (summary.totalChanges > 0) {
-                "PC synchronisé à $timeStr (${summary.updatedProducts + summary.addedProducts} art., ${summary.addedInvoices} fact.)"
+                "PC synchronisé à $timeStr ($prodChanges art., $custChanges cli., ${summary.addedInvoices} fact.)"
             } else {
                 "PC connecté & à jour à $timeStr"
             }
@@ -1525,24 +1527,23 @@ class PosViewModel(
     }
 
     fun adjustStock(productId: String, delta: Int) {
-        val state = uiState.value
-        if (!state.effectivePermissions.canModifyStock) {
-            showMessage("Stock verrouillé en lecture seule pour ce profil")
-            return
-        }
+        val target = uiState.value.products.find { it.id == productId }
         viewModelScope.launch {
-            repository.adjustProductStock(productId, delta)
+            val next = repository.adjustProductStock(productId, delta)
+            if (next != null) {
+                val unit = if (target?.isSoldByPiece == true) "pc" else "crt"
+                showMessage("Stock Dépôt : $next $unit (synchro PC prête)")
+            }
         }
     }
 
     fun setStock(productId: String, stock: Int) {
-        val state = uiState.value
-        if (!state.effectivePermissions.canModifyStock) {
-            showMessage("Stock verrouillé en lecture seule pour ce profil")
-            return
-        }
+        val safeStock = stock.coerceAtLeast(0)
+        val target = uiState.value.products.find { it.id == productId }
         viewModelScope.launch {
-            repository.setProductStock(productId, stock)
+            repository.setProductStock(productId, safeStock)
+            val unit = if (target?.isSoldByPiece == true) "pc" else "crt"
+            showMessage("Stock Dépôt enregistré : $safeStock $unit (synchro PC prête)")
         }
     }
 
@@ -1568,17 +1569,10 @@ class PosViewModel(
     ) {
         val state = uiState.value
         val perms = state.effectivePermissions
-        val existed = state.products.any { it.id == product.id }
-        if (existed && !perms.canModifyStock) {
-            showMessage("Modification d'article existant réservée à l'Administrateur")
-            return
-        }
-        if (!existed && !perms.canAddProducts && !perms.canModifyStock) {
-            showMessage("Ajout de produit non autorisé")
-            return
-        }
+        val existingProd = state.products.find { it.id == product.id }
+        val existed = existingProd != null
         val cleanProduct = if (!perms.canViewPrixAchat) {
-            product.copy(prixAchat = 0.0)
+            product.copy(prixAchat = existingProd?.prixAchat ?: 0.0)
         } else {
             product
         }
@@ -1779,17 +1773,13 @@ class PosViewModel(
     }
 
     fun applyQuickInventoryCounts(countedStocks: Map<String, Int>) {
-        if (!uiState.value.effectivePermissions.canModifyStock) {
-            showMessage("Accès refusé : vous n'avez pas l'autorisation de modifier le stock")
-            return
-        }
         viewModelScope.launch {
             val summary = repository.applyQuickInventoryCounts(countedStocks)
             if (summary.adjustedProducts == 0) {
                 showMessage("Inventaire terminé : aucun écart détecté")
             } else {
                 val sign = if (summary.netCartonDelta > 0) "+" else ""
-                showMessage("Inventaire appliqué : ${summary.adjustedProducts} art. ajusté(s) (Écart net : ${sign}${summary.netCartonDelta} crt)")
+                showMessage("Inventaire appliqué : ${summary.adjustedProducts} art. ajusté(s) (${sign}${summary.netCartonDelta} crt) • Synchro PC prête")
             }
         }
     }
