@@ -29,12 +29,15 @@ import {
   resolveDesktopTileColorSpec,
   computeDesktopCascadingFacets,
   normalizeTextFr,
+  normalizeDimensionKey,
   normalizeFinitionLabel,
   parseProductFinitions,
   isMotifProduct,
+  isAccessoryProduct,
   isPieceOnlyProduct,
   isNoStockTrackedProduct,
   isLargeFormatPieceDimension,
+  isSafeImageDataUrl,
   buildAssociatedDdsPlinthe,
   formatCleanInvoiceDesignation,
   STANDARD_FAIENCE_FORMATS,
@@ -50,6 +53,10 @@ import {
   playAlertChime,
   showBrowserDesktopNotification,
 } from "./firebase-sync.js";
+import {
+  LanSyncClient,
+  mergeLanSyncState,
+} from "./lan-sync.js";
 
 const TAB_META = [
   { id: "pos", label: "Vente & Panier", icon: "🛒" },
@@ -108,18 +115,32 @@ const urlParams = new URLSearchParams(window.location.search);
 const useEmulator = urlParams.get("emulator") === "1";
 
 const state = {
-  // Cloud & Auth
+  // Mode & Local/LAN Persistence
   firebaseConfig: loadSavedFirebaseConfig(),
   firebaseReady: false,
-  mode: isDesktopApp ? "local_preview" : "setup", // "setup" | "auth" | "ready" | "local_preview"
+  mode: "local_preview", // Direct operational dashboard in Desktop & Web/LAN
   desktopInfo: null,
   desktopBooted: false,
   desktopLastSavedAt: null,
+  webServerAvailable: false,
+  lanUrls: [],
+  sidebarCollapsed: false,
   googleUser: null,
   isOnline: navigator.onLine,
   isSyncing: false,
   cloudError: null,
   statusToast: null,
+
+  // Phone Hotspot / LAN Live Sync
+  lanSync: {
+    status: "disconnected",
+    phoneUrl: "",
+    pairingCode: "",
+    autoSync: true,
+    deviceName: "",
+    lastSyncAt: null,
+    errorMessage: "",
+  },
 
   // Data synced with Android
   products: [],
@@ -156,8 +177,9 @@ const state = {
   posColor: "Toutes",
   posFinitions: [],
   posMotifOnly: false,
-  posFiltersOpen: true,
+  posFiltersOpen: false,
   posSort: "default",
+  stockSort: "default",
   stockSearch: "",
   stockSelectedFactory: null, // null = Usine categories grid; string = products inside factory
   stockUsine: "Toutes",
@@ -405,31 +427,42 @@ async function enterLocalPreviewMode() {
 function normalizeProductRecord(p) {
   const dim = String(p.dimension || "").trim();
   const isLargePiece = isLargeFormatPieceDimension(dim);
-  const dimClean = normalizeTextFr(dim).replace(/\s+/g, "");
-  const is80 = dimClean === "80/80" || /80\s*[×x\/]\s*80/i.test(dim);
-  const is120 = dimClean === "120/60" || dimClean === "60/120" || /120\s*[×x\/]\s*60|60\s*[×x\/]\s*120/i.test(dim);
-  const pieceOnly = isLargePiece || isPieceOnlyProduct(p);
+  const dimKey = normalizeDimensionKey(dim);
+  const is80 = dimKey === "80×80";
+  const is120 = dimKey === "120×60" || dimKey === "60×120";
+  const isAcc = isAccessoryProduct(p);
+  const pieceOnly = isLargePiece || isAcc || isPieceOnlyProduct(p);
   const finArr = parseProductFinitions(p);
   const safeFinArr = finArr.length > 0 ? finArr : ["Brillant"];
-  const m2Val = is120
-    ? 1.44
-    : is80
-    ? 1.28
-    : Math.max(0.01, Number(p.m2_carton ?? p.m2Carton) || 1.44);
-  const pcsVal = is120 || is80 ? 2 : Math.max(1, Math.trunc(Number(p.pcs) || 1));
+
+  // CRITICAL FIX: Always prefer camelCase `m2Carton` (user-edited) over legacy seed `m2_carton`!
+  // Only fall back to default 1.44 / 1.28 when the value is missing or <= 0.
+  const explicitM2 = parseFrNumber(p.m2Carton, 0);
+  const legacyM2 = parseFrNumber(p.m2_carton, 0);
+  const defaultM2 = is120 ? 1.44 : is80 ? 1.28 : 1.44;
+  const m2Val = explicitM2 > 0 ? round2(explicitM2) : legacyM2 > 0 ? round2(legacyM2) : defaultM2;
+
+  const explicitPcs = Math.trunc(parseFrNumber(p.pcs, 0));
+  const pcsVal = explicitPcs > 0 ? explicitPcs : is120 || is80 ? 2 : 1;
   const noStock = isNoStockTrackedProduct(p);
+  const cleanImage = isSafeImageDataUrl(p.image) ? String(p.image).trim() : "";
 
   return {
     ...p,
+    usine: isAcc ? "" : String(p.usine || "").trim(),
     m2Carton: m2Val,
+    m2_carton: m2Val,
     pcs: pcsVal,
-    stock: noStock ? 0 : Math.max(0, Math.trunc(Number(p.stock) || 0)),
-    prix: Math.max(0, Number(p.prix) || 0),
-    prixAchat: Math.max(0, Number(p.prixAchat) || 0),
+    stock: noStock ? 0 : Math.max(0, Math.trunc(parseFrNumber(p.stock, 0))),
+    prix: Math.max(0, parseFrNumber(p.prix, 0)),
+    prixAchat: Math.max(0, parseFrNumber(p.prixAchat, 0)),
     finitions: safeFinArr,
     finition: safeFinArr.join(", "),
-    pricingUnit: isLargePiece ? "piece" : p.pricingUnit || (pieceOnly ? "piece" : "carton"),
-    prixPiece: Number(p.prixPiece) || (pieceOnly ? Number(p.prix) || 0 : 0),
+    pricingUnit: pieceOnly ? "piece" : p.pricingUnit || "carton",
+    prixPiece: Math.max(0, parseFrNumber(p.prixPiece, 0)) || (pieceOnly ? Math.max(0, parseFrNumber(p.prix, 0)) : 0),
+    image: cleanImage,
+    updatedAt: p.updatedAt || null,
+    stockUpdatedAt: p.stockUpdatedAt || p.updatedAt || null,
   };
 }
 
@@ -483,6 +516,10 @@ function runOneTimeDataMigrations() {
   if (!state.migrations.largeFormatPieceV1) {
     state.products = state.products.map(normalizeProductRecord);
     state.migrations.largeFormatPieceV1 = true;
+  }
+  if (!state.migrations.normalizeAccessoriesV1) {
+    state.products = state.products.map(normalizeProductRecord);
+    state.migrations.normalizeAccessoriesV1 = true;
   }
   state.customers = (state.customers || []).map((c) => ({
     ...c,
@@ -548,54 +585,186 @@ function applySnapshotToState(data) {
   return true;
 }
 
+const WEB_LOCAL_DB_KEY = "casaceram_pos_web_db_v1";
+
+const lanSyncClient = new LanSyncClient({
+  onStatusChange: (snap) => {
+    state.lanSync = snap;
+    const pill = document.getElementById("top-lan-sync-pill");
+    if (pill) {
+      pill.className = `sync-pill ${snap.status}`;
+      const lbl = pill.querySelector(".sync-pill-text");
+      if (lbl) {
+        lbl.textContent =
+          snap.status === "connected"
+            ? `SYNCHRO • ${snap.deviceName || "Téléphone"}`
+            : snap.status === "connecting"
+            ? "CONNEXION TÉLÉPHONE..."
+            : snap.status === "error"
+            ? "TÉLÉPHONE HORS LIGNE"
+            : "SYNCHRO TÉLÉPHONE";
+      }
+    }
+    if (state.modal?.type === "lan_sync") renderModal();
+  },
+  getLocalPayload: () => ({
+    products: state.products.map((p) => ({
+      id: p.id,
+      name: p.name,
+      usine: p.usine,
+      dimension: p.dimension,
+      m2Carton: p.m2Carton,
+      pcs: p.pcs,
+      prix: p.prix,
+      prixAchat: p.prixAchat,
+      prixPiece: p.prixPiece,
+      pricingUnit: p.pricingUnit,
+      stock: p.stock,
+      color: p.color,
+      colorName: p.colorName,
+      finition: p.finition,
+      finitions: p.finitions,
+      choix: p.choix,
+      categorie: p.categorie,
+      description: p.description,
+      updatedAt: p.updatedAt,
+      stockUpdatedAt: p.stockUpdatedAt,
+    })),
+    customers: state.customers,
+    invoices: state.invoices.slice(0, 200),
+    caisseMovements: state.caisseMovements.slice(0, 200),
+  }),
+  onRemoteData: (remoteData) => {
+    const merged = mergeLanSyncState(state, remoteData, { preferRemoteStock: true });
+    if (merged.hasChanges) {
+      state.products = merged.products.map(normalizeProductRecord);
+      state.customers = merged.customers;
+      state.invoices = merged.invoices;
+      state.caisseMovements = merged.caisseMovements;
+      scheduleDesktopSave(true, { skipLanPush: true });
+      const parts = [];
+      if (merged.changedProducts > 0) parts.push(`${merged.changedProducts} article(s)`);
+      if (merged.changedInvoices > 0) parts.push(`${merged.changedInvoices} facture(s)`);
+      if (merged.changedCustomers > 0) parts.push(`${merged.changedCustomers} client(s)`);
+      showToast(`📡 Synchronisé depuis le Téléphone : ${parts.join(", ")}`);
+      render();
+    }
+  },
+});
+state.lanSync = lanSyncClient.getStatusSnapshot();
+
 let desktopSaveTimer = null;
-function scheduleDesktopSave(immediate = false) {
-  if (!isDesktopApp || !state.desktopBooted || state.mode !== "local_preview") return;
+function scheduleDesktopSave(immediate = false, { skipLanPush = false } = {}) {
+  if (!state.desktopBooted || state.mode !== "local_preview") return;
   const persist = async () => {
+    const snapshot = buildDesktopDbSnapshot();
     try {
-      const res = await desktopApi.saveDatabase(buildDesktopDbSnapshot());
-      if (res?.ok) {
-        state.desktopLastSavedAt = nowIso();
+      if (isDesktopApp) {
+        const res = await desktopApi.saveDatabase(snapshot);
+        if (res?.ok) state.desktopLastSavedAt = nowIso();
+      } else if (state.webServerAvailable) {
+        const res = await fetch("/api/local-db", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(snapshot),
+        });
+        if (res.ok) state.desktopLastSavedAt = nowIso();
+      } else {
+        // Strip heavy images only if localStorage quota is tight
+        try {
+          localStorage.setItem(WEB_LOCAL_DB_KEY, JSON.stringify(snapshot));
+          state.desktopLastSavedAt = nowIso();
+        } catch {
+          const slim = {
+            ...snapshot,
+            products: snapshot.products.map((p) => ({ ...p, image: "" })),
+          };
+          localStorage.setItem(WEB_LOCAL_DB_KEY, JSON.stringify(slim));
+          state.desktopLastSavedAt = nowIso();
+        }
       }
     } catch {
-      // ignore transient disk errors
+      // ignore transient errors
     }
   };
   clearTimeout(desktopSaveTimer);
   if (immediate) {
     persist();
   } else {
-    desktopSaveTimer = setTimeout(persist, 250);
+    desktopSaveTimer = setTimeout(persist, 260);
+  }
+  if (!skipLanPush) {
+    lanSyncClient.schedulePush();
   }
 }
 
-async function bootDesktopApp() {
+async function bootUniversalApp() {
   state.mode = "local_preview";
   state.isPinLocked = false;
   state.staffUsers = [...DEFAULT_USERS];
   state.currentUserId = "u_kader";
-  try {
-    state.desktopInfo = await desktopApi.getInfo();
-  } catch {
-    state.desktopInfo = null;
-  }
-  try {
-    const saved = await desktopApi.loadDatabase();
-    if (saved && Array.isArray(saved.products) && saved.products.length > 0) {
-      applySnapshotToState(saved);
-      await mergeMissingSeedProductsIntoState();
-    } else {
-      await loadSeedProductsIntoState();
-      state.suppliers = [];
+
+  let saved = null;
+  if (isDesktopApp) {
+    try {
+      state.desktopInfo = await desktopApi.getInfo();
+    } catch {
+      state.desktopInfo = null;
     }
-  } catch {
+    try {
+      saved = await desktopApi.loadDatabase();
+    } catch {
+      saved = null;
+    }
+  } else if (window.location.protocol !== "file:") {
+    try {
+      const infoRes = await fetch("/api/lan-info");
+      if (infoRes.ok) {
+        const info = await infoRes.json();
+        state.webServerAvailable = Boolean(info?.ok);
+        state.lanUrls = Array.isArray(info?.lanUrls) ? info.lanUrls : [];
+      }
+    } catch {
+      state.webServerAvailable = false;
+    }
+    if (state.webServerAvailable) {
+      try {
+        const dbRes = await fetch("/api/local-db");
+        if (dbRes.ok) {
+          const parsed = await dbRes.json();
+          if (parsed?.data) saved = parsed.data;
+        }
+      } catch {
+        saved = null;
+      }
+    }
+    if (!saved) {
+      try {
+        const raw = localStorage.getItem(WEB_LOCAL_DB_KEY);
+        if (raw) saved = JSON.parse(raw);
+      } catch {
+        saved = null;
+      }
+    }
+  }
+
+  if (saved && Array.isArray(saved.products) && saved.products.length > 0) {
+    applySnapshotToState(saved);
+    await mergeMissingSeedProductsIntoState();
+  } else {
     await loadSeedProductsIntoState();
     state.suppliers = [];
   }
+
   runOneTimeDataMigrations();
   state.desktopBooted = true;
-  scheduleDesktopSave(true);
+  scheduleDesktopSave(true, { skipLanPush: true });
   render();
+
+  // Auto-reconnect to Phone Hotspot/LAN server if previously configured
+  if (lanSyncClient.autoSync && lanSyncClient.phoneUrl && lanSyncClient.pairingCode) {
+    lanSyncClient.connectAndSync(lanSyncClient.phoneUrl, lanSyncClient.pairingCode);
+  }
 }
 
 async function importJsonBackupDesktop() {
@@ -841,11 +1010,12 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
   if (state.mode === "local_preview") {
     // Update product stock — NEVER goes negative (< 0), Plinthes & Frises untouched, selling at 0 always allowed
     if (plan.stockDeltas && Object.keys(plan.stockDeltas).length > 0) {
+      const stamp = nowIso();
       state.products = state.products.map((p) => {
         const delta = plan.stockDeltas[p.id];
         if (!delta || isNoStockTrackedProduct(p)) return p;
         const nextStock = Math.max(0, Math.trunc(Number(p.stock) || 0) + delta);
-        return { ...p, stock: nextStock };
+        return { ...p, stock: nextStock, updatedAt: stamp, stockUpdatedAt: stamp };
       });
     }
     if (plan.isEdit) {
@@ -1038,7 +1208,8 @@ function renderInvoicePhotoBlob(invoice, store, printMode = "complet") {
       title: formatCleanInvoiceDesignation(a),
       m2Ctn: f.pieceOnly ? "" : `${formatM2(f.m2Ctn)}`,
       qty: f.pieceOnly ? `${f.pieces} pc` : `${f.cartons} crt`,
-      surface: f.pieceOnly ? `${f.pieces} pc` : `${formatM2(f.m2Main)} m²`,
+      surface: f.pieceOnly ? "" : `${formatM2(f.m2Main)} m²`,
+      simpleQty: f.pieceOnly ? `${f.pieces} pc` : `${formatM2(f.m2Main)} m²`,
       pu: f.pieceOnly ? `${formatDa(f.prixPc)}/pc` : `${formatDa(f.prixM2)}/m²`,
       total: formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa),
     });
@@ -1048,19 +1219,22 @@ function renderInvoicePhotoBlob(invoice, store, printMode = "complet") {
         title: `↳ + ${f.pieces} pc (pièces détachées)`,
         m2Ctn: "",
         qty: `${f.pieces} pc`,
-        surface: `${f.pieces} pc`,
+        surface: "",
+        simpleQty: `${f.pieces} pc`,
         pu: `${formatDa(f.prixPc)}/pc`,
         total: formatDa(f.piecesTotalDa),
       });
     }
   }
   for (const l of libres) {
+    const hasCartons = Number(l.cartons) > 0 && Number(l.m2Carton) > 0;
     rows.push({
       isBranch: false,
       title: l.designation,
-      m2Ctn: "",
-      qty: `${l.quantite} ${l.unite || ""}`,
-      surface: `${l.quantite} ${l.unite || ""}`,
+      m2Ctn: hasCartons ? formatM2(l.m2Carton) : "",
+      qty: hasCartons ? `${l.cartons} crt` : `${l.quantite} ${l.unite || ""}`,
+      surface: hasCartons ? `${formatM2(l.quantite)} m²` : "",
+      simpleQty: hasCartons ? `${formatM2(l.quantite)} m²` : `${l.quantite} ${l.unite || ""}`,
       pu: formatDa(l.prixUnitaire),
       total: formatDa(l.sousTotal),
     });
@@ -1168,7 +1342,7 @@ function renderInvoicePhotoBlob(invoice, store, printMode = "complet") {
     } else {
       ctx.textAlign = "right";
       ctx.font = "900 17px monospace";
-      ctx.fillText(r.surface, width - 40, y + 30);
+      ctx.fillText(r.simpleQty || r.surface || r.qty, width - 40, y + 30);
       ctx.textAlign = "left";
     }
     ctx.strokeStyle = "#CBD5E1";
@@ -1320,61 +1494,44 @@ function render() {
   const perms = getEffectivePermissions();
   const unreadNotifs = state.notifications.filter((n) => !n.read).length;
 
+  const lan = state.lanSync || {};
+  const lanLabel =
+    lan.status === "connected"
+      ? `SYNCHRO • ${lan.deviceName || "Téléphone"}`
+      : lan.status === "connecting"
+      ? "CONNEXION TÉLÉPHONE..."
+      : lan.status === "error"
+      ? "TÉLÉPHONE HORS LIGNE"
+      : "SYNCHRO TÉLÉPHONE";
+
   root.innerHTML = `
-    <div class="app-shell">
+    <div class="app-shell ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}">
       <header class="topbar">
-        <div class="brand">
+        <div class="topbar-brand">
+          <button id="toggle-sidebar-btn" class="btn btn-secondary btn-sm" title="Réduire / Agrandir le menu" style="min-width:34px;padding:0 8px">☰</button>
           <div class="brand-mark">
             <img src="./assets/casaceram-logo.png" alt="Casaceram" style="width:100%;height:100%;object-fit:contain;border-radius:8px" onerror="this.remove();this.parentElement.textContent='CC'" />
           </div>
           <div>
-            <div class="brand-title">${esc(state.storeInfo.nom || "CASACERAM")} <span style="font-weight:500;opacity:0.75;font-size:12px">${isDesktopApp ? "• Windows 10" : "• PC Browser"}</span></div>
-            <div class="brand-sub">${esc(isDesktopApp ? "Bureau Windows 10 • Sauvegarde Auto Disque" : state.googleUser?.email || "Mode Aperçu Local")}</div>
+            <div class="brand-title">${esc(state.storeInfo.nom || "CASACERAM")} <span style="font-weight:700;color:#00d29a;font-size:11.5px">POS PRO</span></div>
+            <div class="brand-sub">${esc(isDesktopApp ? "Bureau & Réseau Local • Sauvegarde Auto" : state.webServerAvailable ? "Mode Web / Réseau Local (LAN) • Sauvegarde Auto" : "Mode Web Universel • Synchro Hotspot")}</div>
           </div>
         </div>
 
-        <div class="topbar-right">
-          <div class="topbar-btn" style="cursor:default">
-            🏪 <span>Depot</span>
-          </div>
-
-          <button id="top-cloud-pill" class="cloud-pill" title="${isDesktopApp ? "Base de données enregistrée dans Documents\\Casaceram" : "État de synchronisation Android & Cloud"}">
-            <span class="dot ${
-              isDesktopApp && state.mode === "local_preview"
-                ? "online"
-                : state.mode === "local_preview"
-                ? "offline"
-                : state.cloudError
-                ? "error"
-                : state.isSyncing
-                ? "syncing"
-                : state.isOnline
-                ? "online"
-                : "offline"
-            }"></span>
-            <span>${
-              isDesktopApp && state.mode === "local_preview"
-                ? "WINDOWS 10 • DISQUE"
-                : state.mode === "local_preview"
-                ? "MODE LOCAL"
-                : state.cloudError
-                ? "ERREUR SYNC"
-                : state.isSyncing
-                ? "SYNCHRO..."
-                : state.isOnline
-                ? "EN LIGNE • SYNC"
-                : "HORS-LIGNE"
-            }</span>
+        <div class="topbar-actions">
+          <button id="top-lan-sync-pill" class="sync-pill ${esc(lan.status || "disconnected")}" title="Synchroniser en direct avec votre téléphone via Hotspot / Wi-Fi local">
+            <span class="sync-dot"></span>
+            <span class="sync-pill-text">📡 ${esc(lanLabel)}</span>
           </button>
 
-          <button id="top-notif-btn" class="topbar-btn" title="Alertes Dépôt en direct">
-            🔔 <span class="hidden-sm">Alertes</span>
-            ${unreadNotifs > 0 ? `<span class="badge-count">${unreadNotifs}</span>` : ""}
+          <button id="top-fullscreen-btn" class="btn btn-secondary btn-sm" title="Basculer Plein Écran (F11)">⛶ Plein écran</button>
+
+          <button id="top-notif-btn" class="btn btn-secondary btn-sm" title="Alertes Dépôt">
+            🔔${unreadNotifs > 0 ? ` <span class="nav-badge" style="margin-left:2px">${unreadNotifs}</span>` : ""}
           </button>
 
-          <div class="topbar-btn" style="cursor:default;border-color:rgba(16,185,129,0.5);background:rgba(16,185,129,0.16)">
-            👤 <span>Kader</span>
-            <span class="chip chip-ok" style="padding:2px 7px;font-size:10.5px">ADMIN • FULL</span>
+          <div class="chip chip-ok" style="padding:6px 11px;font-size:12px">
+            👤 Kader • ADMIN
           </div>
         </div>
       </header>
@@ -1383,40 +1540,36 @@ function render() {
         ${TAB_META.filter((t) => perms.allowedTabs.includes(t.id))
           .map(
             (t) => `
-          <button class="nav-item ${state.activeTab === t.id ? "active" : ""}" data-tab="${t.id}">
-            <span class="nav-icon">${t.icon}</span>
-            <span class="nav-label">${esc(t.label)}</span>
+          <button class="nav-btn ${state.activeTab === t.id ? "active" : ""}" data-tab="${t.id}" title="${esc(t.label)}">
+            <span style="font-size:16px">${t.icon}</span>
+            <span class="nav-btn-label">${esc(t.label)}</span>
           </button>`
           )
           .join("")}
 
         <div class="sidebar-footer">
-          <div>📦 ${state.products.length} références</div>
-          <div>🧾 ${state.invoices.length} factures</div>
+          <div class="sidebar-footer-text" style="font-size:12px;color:var(--ink-muted)">
+            <div>📦 ${state.products.length} articles • 🧾 ${state.invoices.length} fact.</div>
+          </div>
+          <button id="sidebar-lan-sync-btn" class="btn btn-primary btn-sm" title="Synchronisation Téléphone Hotspot/LAN">
+            <span>📡</span><span class="sidebar-footer-text">Synchro Téléphone</span>
+          </button>
           ${
-            state.mode === "ready"
-              ? `<button id="sidebar-signout-btn" class="btn btn-secondary btn-sm" style="margin-top:4px">Déconnexion Google</button>`
-              : isDesktopApp
-              ? `<button id="sidebar-open-folder-btn" class="btn btn-secondary btn-sm" style="margin-top:4px">📁 Dossier Données</button>`
-              : `<button id="sidebar-connect-cloud-btn" class="btn btn-primary btn-sm" style="margin-top:4px">Connecter Cloud</button>`
+            isDesktopApp
+              ? `<button id="sidebar-open-folder-btn" class="btn btn-secondary btn-sm" title="Dossier Données">
+                  <span>📁</span><span class="sidebar-footer-text">Dossier Données</span>
+                </button>`
+              : ""
           }
         </div>
       </aside>
 
-      <main class="main-content">
+      <main class="main-area">
         ${
           state.cloudError
             ? `<div class="alert-banner error">
                 <span>⚠️ ${esc(state.cloudError)}</span>
                 <button id="dismiss-cloud-err" class="btn btn-secondary btn-sm">Fermer</button>
-              </div>`
-            : ""
-        }
-        ${
-          state.mode === "local_preview" && !isDesktopApp
-            ? `<div class="alert-banner warn">
-                <span>Mode Aperçu Local (non synchronisé avec Android). Configurez Firebase Web pour activer la synchro temps réel.</span>
-                <button id="banner-setup-cloud" class="btn btn-accent btn-sm">Connecter Firebase</button>
               </div>`
             : ""
         }
@@ -1430,7 +1583,7 @@ function render() {
   renderModal();
   renderDrawer();
   renderToast();
-  scheduleDesktopSave();
+  scheduleDesktopSave(false, { skipLanPush: true });
 }
 
 function renderFirebaseSetupScreen() {
@@ -1580,6 +1733,40 @@ function renderActiveTab() {
 
 // --- Tab 1: POS (Vente & Panier) ---
 
+function sortProductsList(list, sortKey) {
+  const arr = [...list];
+  const priceOf = (p) => (isPieceOnlyProduct(p) ? Number(p.prixPiece) || Number(p.prix) || 0 : Number(p.prix) || 0);
+  if (sortKey === "usine") {
+    arr.sort(
+      (a, b) =>
+        (isAccessoryProduct(a) ? "ZZZ" : canonicalDesktopUsine(a.usine) || "ZZY").localeCompare(
+          isAccessoryProduct(b) ? "ZZZ" : canonicalDesktopUsine(b.usine) || "ZZY",
+          "fr"
+        ) || String(a.name || "").localeCompare(String(b.name || ""), "fr")
+    );
+  } else if (sortKey === "dimension") {
+    arr.sort(
+      (a, b) =>
+        normalizeDimensionKey(a.dimension || "ZZZ").localeCompare(normalizeDimensionKey(b.dimension || "ZZZ"), "fr", {
+          numeric: true,
+        }) || String(a.name || "").localeCompare(String(b.name || ""), "fr")
+    );
+  } else if (sortKey === "color") {
+    arr.sort((a, b) => {
+      const sa = resolveDesktopTileColorSpec(a)?.sortOrder ?? 99;
+      const sb = resolveDesktopTileColorSpec(b)?.sortOrder ?? 99;
+      return sa !== sb ? sa - sb : String(a.name || "").localeCompare(String(b.name || ""), "fr");
+    });
+  } else if (sortKey === "price_asc") {
+    arr.sort((a, b) => priceOf(a) - priceOf(b));
+  } else if (sortKey === "price_desc") {
+    arr.sort((a, b) => priceOf(b) - priceOf(a));
+  } else if (sortKey === "name") {
+    arr.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "fr"));
+  }
+  return arr;
+}
+
 function renderPosTab() {
   const facets = computeDesktopCascadingFacets(state.products, {
     search: state.posSearch,
@@ -1590,21 +1777,8 @@ function renderPosTab() {
     motifOnly: state.posMotifOnly,
   });
 
-  const { usines, dims, colors, finitions } = facets;
-  const filtered = [...facets.filtered];
-  if (state.posSort === "color") {
-    filtered.sort((a, b) => {
-      const sa = resolveDesktopTileColorSpec(a)?.sortOrder ?? 99;
-      const sb = resolveDesktopTileColorSpec(b)?.sortOrder ?? 99;
-      return sa !== sb ? sa - sb : String(a.name || "").localeCompare(String(b.name || ""));
-    });
-  } else if (state.posSort === "price_asc") {
-    filtered.sort((a, b) => (Number(a.prix) || 0) - (Number(b.prix) || 0));
-  } else if (state.posSort === "price_desc") {
-    filtered.sort((a, b) => (Number(b.prix) || 0) - (Number(a.prix) || 0));
-  } else if (state.posSort === "name") {
-    filtered.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
-  }
+  const { usines, dims, colors, finitions, smartChips } = facets;
+  const filtered = sortProductsList(facets.filtered, state.posSort);
 
   const hasActiveFilter =
     Boolean(state.posSearch.trim()) ||
@@ -1625,27 +1799,40 @@ function renderPosTab() {
   return `
     <div class="pos-layout">
       <div style="display:flex;flex-direction:column;gap:12px">
-        <div class="card" style="padding:12px 14px">
+        <div class="pos-sticky-bar">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <input id="pos-search-input" class="input" style="flex:1;min-width:210px" placeholder="🔍 Rechercher modèle, usine, format, couleur, finition (Ctrl+K)..." value="${esc(state.posSearch)}" />
-            <button id="pos-motif-only-btn" class="pill-tab ${state.posMotifOnly ? "motif-active" : ""}" title="Afficher uniquement les articles Motif">
+            <input id="pos-search-input" class="input" style="flex:1;min-width:210px" placeholder="🔍 Tapez ex: bati, arbero, 30/60, beige... (jetons prioritaires en haut)" value="${esc(state.posSearch)}" />
+            <button id="pos-motif-only-btn" class="pill-tab ${state.posMotifOnly ? "motif-active" : ""}" title="Afficher uniquement les Motifs (combinable avec Dimension &amp; Usine)">
               ✨ Motifs ${state.posMotifOnly ? "✓" : ""}
             </button>
-            <select id="pos-sort-select" class="select" style="width:142px">
-              <option value="default" ${state.posSort === "default" ? "selected" : ""}>Tri: Défaut</option>
-              <option value="color" ${state.posSort === "color" ? "selected" : ""}>Tri: Couleur</option>
-              <option value="price_asc" ${state.posSort === "price_asc" ? "selected" : ""}>Tri: Prix ↑</option>
-              <option value="price_desc" ${state.posSort === "price_desc" ? "selected" : ""}>Tri: Prix ↓</option>
-              <option value="name" ${state.posSort === "name" ? "selected" : ""}>Tri: A → Z</option>
+            <select id="pos-sort-select" class="select" style="width:155px" title="Trier le catalogue">
+              <option value="default" ${state.posSort === "default" ? "selected" : ""}>Tri : Défaut</option>
+              <option value="usine" ${state.posSort === "usine" ? "selected" : ""}>Tri : Usine</option>
+              <option value="price_asc" ${state.posSort === "price_asc" ? "selected" : ""}>Tri : Prix ↑</option>
+              <option value="price_desc" ${state.posSort === "price_desc" ? "selected" : ""}>Tri : Prix ↓</option>
+              <option value="dimension" ${state.posSort === "dimension" ? "selected" : ""}>Tri : Dimension</option>
+              <option value="color" ${state.posSort === "color" ? "selected" : ""}>Tri : Couleur</option>
+              <option value="name" ${state.posSort === "name" ? "selected" : ""}>Tri : Nom A → Z</option>
             </select>
             <button id="pos-toggle-filters-btn" class="btn btn-secondary btn-sm">
-              ${state.posFiltersOpen ? "▲ Cacher filtres" : "▼ Afficher filtres"}
+              ${state.posFiltersOpen ? "▲ Fermer filtres" : "🎛️ Tous filtres"}
             </button>
             ${
               hasActiveFilter
                 ? `<button id="pos-reset-filters-btn" class="btn btn-danger btn-sm">✕ Réinit. (${filtered.length})</button>`
-                : `<span class="chip chip-teal mono">${filtered.length} articles</span>`
+                : `<span class="chip chip-ok mono">${filtered.length} articles</span>`
             }
+          </div>
+
+          <div class="smart-chips-row" title="Jetons rapides épinglés en haut — vos recherches apparaissent toujours en 1er">
+            ${smartChips
+              .slice(0, 26)
+              .map((ch) => {
+                const cls = `smart-chip${ch.active ? " active" : ch.matched ? " matched" : ""}`;
+                const dotHtml = ch.dot ? `<span class="filter-color-dot" style="background:${esc(ch.dot)}"></span>` : "";
+                return `<button type="button" class="${cls}" data-smart-chip="${esc(ch.kind)}:${esc(ch.value)}">${dotHtml}${ch.icon} ${esc(ch.label)}${ch.count ? ` <span class="chip-count">${ch.count}</span>` : ""}</button>`;
+              })
+              .join("")}
           </div>
 
           ${
@@ -1656,7 +1843,7 @@ function renderPosTab() {
                     <div class="filter-band-chips">
                       ${usines
                         .map(
-                          (u) => `<button class="filter-chip ${u === state.posUsine ? "active" : ""}" data-pos-usine="${esc(u)}">${esc(u)}</button>`
+                          (u) => `<button class="filter-chip ${u === state.posUsine ? "active" : ""}" data-pos-usine="${esc(u)}">${u === "ACCESSOIRES" ? "🧰 Accessoires" : esc(u)}</button>`
                         )
                         .join("")}
                     </div>
@@ -1666,13 +1853,13 @@ function renderPosTab() {
                     <div class="filter-band-chips">
                       ${dims
                         .map(
-                          (d) => `<button class="filter-chip ${d === state.posDimension ? "active" : ""}" data-pos-dim="${esc(d)}">${esc(d)}</button>`
+                          (d) => `<button class="filter-chip ${normalizeDimensionKey(d) === normalizeDimensionKey(state.posDimension) && d === state.posDimension ? "active" : ""}" data-pos-dim="${esc(d)}">${esc(d)}</button>`
                         )
                         .join("")}
                     </div>
                   </div>
                   <div class="filter-band-row">
-                    <span class="filter-band-label">✨ Finition<br><span style="font-size:9.5px;color:#94a3b8;font-weight:700">(Multi-choix)</span></span>
+                    <span class="filter-band-label">✨ Finition</span>
                     <div class="filter-band-chips">
                       <button class="filter-chip ${state.posFinitions.length === 0 ? "fin-active" : ""}" data-pos-fin="Toutes">Toutes</button>
                       ${finitions
@@ -1705,7 +1892,7 @@ function renderPosTab() {
           ${
             filtered.length === 0
               ? `<div class="card" style="grid-column:1/-1;text-align:center;color:var(--ink-muted);padding:32px">
-                  <div style="margin-bottom:10px">Aucun produit ne correspond à ces filtres.</div>
+                  <div style="margin-bottom:10px">Aucun produit ne correspond à ces filtres. Cliquez un jeton ci-dessus ou réinitialisez.</div>
                   <button id="pos-empty-reset-btn" class="btn btn-primary btn-sm">Afficher tout le catalogue</button>
                 </div>`
               : filtered
@@ -1716,19 +1903,22 @@ function renderPosTab() {
                     const cardStyle = spec
                       ? `background:${spec.cardBg};border-color:${spec.cardBorder};border-left-color:${spec.railColor};`
                       : "";
-                    const usineBadge = canonicalDesktopUsine(p.usine) || p.usine || "";
+                    const isAcc = isAccessoryProduct(p);
+                    const usineBadge = isAcc ? "" : canonicalDesktopUsine(p.usine) || p.usine || "";
                     const finList = parseProductFinitions(p);
                     const pieceOnly = isPieceOnlyProduct(p);
                     const noStock = isNoStockTrackedProduct(p);
                     const dispPrice = pieceOnly ? Number(p.prixPiece) || Number(p.prix) || 0 : Number(p.prix) || 0;
                     const unitLbl = pieceOnly ? "/pc" : "/m²";
                     const stockVal = Math.max(0, Math.trunc(Number(p.stock) || 0));
+                    const hasPhoto = isSafeImageDataUrl(p.image);
                     return `
               <button class="product-card ${toneClass}" style="${cardStyle}" data-open-calc="${esc(p.id)}">
+                ${hasPhoto ? `<img class="product-card-photo" src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy" />` : ""}
                 <div class="swatch-row">
                   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
                     <span class="swatch" style="background:${esc(spec?.railColor || p.color || "#94a3b8")}"></span>
-                    ${usineBadge ? `<span class="chip chip-neutral">${esc(usineBadge)}</span>` : ""}
+                    ${isAcc ? `<span class="chip chip-warn" style="font-size:10px;padding:2px 7px">🧰 Accessoire</span>` : usineBadge ? `<span class="chip chip-neutral">${esc(usineBadge)}</span>` : ""}
                     ${spec ? `<span class="chip chip-neutral">${esc(spec.label)}</span>` : ""}
                   </div>
                   <div style="display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end">
@@ -1761,7 +1951,7 @@ function renderPosTab() {
         <div class="card-header" style="margin-bottom:0">
           <div>
             <h2 class="card-title">${state.editingInvoice ? `Modif. #${esc(state.editingInvoice.reference)}` : "Panier Vente"}</h2>
-            <div style="font-size:12.5px;color:#67e8f9;font-weight:800" class="mono">
+            <div id="cart-totals-sub" style="font-size:12.5px;color:#38bdf8;font-weight:800" class="mono">
               ${totalCtn} crt • ${formatM2(totalM2)} m²${totalPcs > 0 ? ` • +${totalPcs} pc` : ""}
             </div>
           </div>
@@ -1780,8 +1970,8 @@ function renderPosTab() {
           </div>
         </div>
 
-        <div style="background:#1c2e4f;border:1px solid var(--border-strong);border-radius:10px;padding:7px 9px">
-          <div style="font-size:10.5px;font-weight:900;color:#67e8f9;margin-bottom:5px;text-transform:uppercase">📍 Site / Magasin</div>
+        <div style="background:#101720;border:1px solid var(--border-strong);border-radius:10px;padding:7px 9px">
+          <div style="font-size:10.5px;font-weight:900;color:#8ee5cc;margin-bottom:5px;text-transform:uppercase">📍 Site / Magasin</div>
           <div style="display:flex;gap:5px;flex-wrap:nowrap">
             ${SITES.map(
               (site) => `<button class="filter-chip ${state.activeSaleSite === site ? "active" : ""}" data-pos-site="${esc(site)}" style="flex:1;justify-content:center">${site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site.replace("Magasin ", ""))}`}</button>`
@@ -1795,14 +1985,14 @@ function renderPosTab() {
           return `
         <div class="fav-clients-bar">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
-            <span style="font-size:10.5px;font-weight:900;color:#fde68a;text-transform:uppercase">⭐ Clients Favoris ${activeClient ? `• ${esc(activeClient.nom)}` : ""}</span>
-            <button id="cart-manage-fav-clients-btn" style="font-size:11px;font-weight:800;color:#67e8f9;text-decoration:underline">+ Gérer favoris</button>
+            <span style="font-size:10.5px;font-weight:900;color:#ffd099;text-transform:uppercase">⭐ Clients Favoris ${activeClient ? `• ${esc(activeClient.nom)}` : ""}</span>
+            <button id="cart-manage-fav-clients-btn" style="font-size:11px;font-weight:800;color:#38bdf8;text-decoration:underline">+ Gérer favoris</button>
           </div>
           <div class="fav-clients-scroll">
             <button class="fav-client-chip ${!activeClient ? "active" : ""}" data-cart-fav-client="">👤 Comptoir</button>
             ${
               favClients.length === 0
-                ? `<span style="font-size:11.5px;color:#94a3b8;padding:4px 6px">Étoilez vos clients (⭐) dans Clients pour les choisir ici en 1 clic</span>`
+                ? `<span style="font-size:11.5px;color:#93a6bc;padding:4px 6px">Étoilez vos clients (⭐) dans Clients pour les choisir ici en 1 clic</span>`
                 : favClients
                     .map(
                       (c) => `<button class="fav-client-chip ${state.selectedCartClientId === c.id ? "active" : ""}" data-cart-fav-client="${esc(c.id)}" title="Solde : ${formatDa(c.dette)}">⭐ ${esc(c.nom)}${Number(c.dette) > 0.01 ? ` <span class="mono" style="opacity:0.9;font-size:10.5px">(${formatDa(c.dette)})</span>` : ""}</button>`
@@ -1816,14 +2006,14 @@ function renderPosTab() {
         ${
           state.heldCarts.length > 0
             ? `<div class="held-carts-bar">
-                <div style="font-size:11.5px;font-weight:800;color:#d8b4fe">⏸ PANIERS EN ATTENTE (${state.heldCarts.length})</div>
+                <div style="font-size:11.5px;font-weight:800;color:#ddd6fe">⏸ PANIERS EN ATTENTE (${state.heldCarts.length})</div>
                 ${state.heldCarts
                   .map(
                     (h) => `
                   <div class="held-cart-item">
                     <div style="min-width:0;flex:1">
                       <div style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.label)}</div>
-                      <div class="mono" style="font-size:11px;color:#67e8f9">${formatDa(h.totalBrut)} • ${esc(formatDateTimeFr(h.createdAt).slice(11))}</div>
+                      <div class="mono" style="font-size:11px;color:#38bdf8">${formatDa(h.totalBrut)} • ${esc(formatDateTimeFr(h.createdAt).slice(11))}</div>
                     </div>
                     <button class="btn btn-emerald btn-sm" data-resume-hold="${esc(h.id)}">Reprendre</button>
                     <button class="btn btn-danger btn-sm" data-del-hold="${esc(h.id)}" style="padding:0 7px">✕</button>
@@ -1854,7 +2044,7 @@ function renderPosTab() {
                   ${
                     f.pieceOnly
                       ? `<strong class="mono" style="font-size:14px">${f.pieces} pc</strong>`
-                      : `<strong class="mono" style="font-size:14px">${f.cartons} crt</strong> <span style="color:#67e8f9;font-weight:800">(${formatM2(f.m2Main)} m²)</span>`
+                      : `<strong class="mono" style="font-size:14px">${f.cartons} crt</strong> <span data-cart-line-m2="${esc(c.id)}" style="color:#38bdf8;font-weight:800">(${formatM2(f.m2Main)} m²)</span>`
                   }
                 </span>
                 <div class="price-adjust-group" title="Saisissez le prix librement ou ajustez ±10 DA">
@@ -1863,7 +2053,7 @@ function renderPosTab() {
                   <button type="button" class="price-step-btn" data-cart-price-step="${esc(c.id)}:main:10">+10</button>
                   <span style="font-size:11px;color:#cbd5e1;font-weight:700">${f.pieceOnly ? "/pc" : "/m²"}</span>
                 </div>
-                <strong class="mono" data-cart-line-total="${esc(c.id)}:main" style="color:#34d399;font-size:14.5px">${formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa)}</strong>
+                <strong class="mono" data-cart-line-total="${esc(c.id)}:main" style="color:#00d29a;font-size:14.5px">${formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa)}</strong>
               </div>
               ${
                 f.hasPieceBranch
@@ -1878,8 +2068,15 @@ function renderPosTab() {
                     </div>`
                   : ""
               }
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px">
-                <span style="font-size:11.5px;color:var(--ink-muted)">${f.pieceOnly ? "Article pièce (pc)" : `${formatM2(f.m2Ctn)} m²/crt`}</span>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px;flex-wrap:wrap">
+                ${
+                  f.pieceOnly
+                    ? `<span style="font-size:11.5px;color:var(--ink-muted)">Article pièce (pc)</span>`
+                    : `<label class="cart-m2-inline" title="Modifier le métrage par carton directement dans le panier">
+                        <span style="font-size:11px;color:#93a6bc;font-weight:800">m²/crt:</span>
+                        <input type="text" inputmode="decimal" class="cart-m2-input mono" data-cart-m2-input="${esc(c.id)}" value="${f.m2Ctn}" />
+                      </label>`
+                }
                 <div style="display:flex;gap:6px">
                   <button class="btn btn-secondary btn-sm" data-cart-delta="${esc(c.id)}:-1">${f.pieceOnly ? "−1 pc" : "−1 crt"}</button>
                   <button class="btn btn-secondary btn-sm" data-cart-delta="${esc(c.id)}:+1">${f.pieceOnly ? "+1 pc" : "+1 crt"}</button>
@@ -1891,9 +2088,9 @@ function renderPosTab() {
           ${state.freeLines
             .map(
               (l) => `
-            <div class="cart-line" style="border-color:rgba(168,85,247,0.6)">
+            <div class="cart-line" style="border-color:rgba(167,139,250,0.6)">
               <div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start">
-                <strong style="font-size:13.5px;color:#e9d5ff;line-height:1.3">${esc(l.designation)}</strong>
+                <strong style="font-size:13.5px;color:#ede9fe;line-height:1.3">${esc(l.designation)}</strong>
                 <div style="display:flex;gap:4px;align-items:center;flex-shrink:0">
                   <span class="chip chip-violet" style="font-size:10px;padding:1px 6px">HORS STOCK/CAISSE</span>
                   <button class="btn btn-danger btn-sm" data-remove-free="${esc(l.id)}" style="min-height:24px;padding:0 7px">✕</button>
@@ -1906,7 +2103,7 @@ function renderPosTab() {
                   <input type="text" inputmode="decimal" class="price-inline-input mono" data-free-price-input="${esc(l.id)}" value="${l.prixUnitaire}" />
                   <button type="button" class="price-step-btn" data-free-price-step="${esc(l.id)}:10">+10</button>
                 </div>
-                <strong class="mono" data-free-line-total="${esc(l.id)}" style="color:#34d399;font-size:14.5px">${formatDa(l.sousTotal)}</strong>
+                <strong class="mono" data-free-line-total="${esc(l.id)}" style="color:#00d29a;font-size:14.5px">${formatDa(l.sousTotal)}</strong>
               </div>
             </div>`
             )
@@ -1915,8 +2112,8 @@ function renderPosTab() {
 
         <div style="border-top:1.5px solid var(--border-strong);padding-top:12px;display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;justify-content:space-between;align-items:baseline">
-            <span style="font-weight:800;color:#cbd5e1;font-size:14px">Total Brut (${esc(state.activeSaleSite)})</span>
-            <span id="cart-brut-live" class="mono" style="font-size:24px;font-weight:900;color:#34d399">${formatDa(cartBrut)}</span>
+            <span style="font-weight:800;color:#d5e0ec;font-size:14px">Total Brut (${esc(state.activeSaleSite)})</span>
+            <span id="cart-brut-live" class="mono" style="font-size:24px;font-weight:900;color:#00d29a">${formatDa(cartBrut)}</span>
           </div>
           <button id="open-checkout-btn" class="btn btn-primary" style="width:100%;min-height:48px;font-size:15.5px" ${
             state.cart.length === 0 && state.freeLines.length === 0 ? "disabled" : ""
@@ -1932,6 +2129,7 @@ function renderPosTab() {
 // --- Tab 2: Stock & Catalogue (Catégories d'Usines -> Carreaux Produits façon Vente + Saisie Qté Réelle) ---
 
 function renderStockTab() {
+  const ACCESSORY_CAT_LABEL = "ACCESSOIRES (Plinthes, Frises, Courdons)";
   const activeFactory = state.stockSelectedFactory;
   const hasSearchOrSubfilter =
     Boolean(state.stockSearch.trim()) ||
@@ -1946,12 +2144,28 @@ function renderStockTab() {
   const countedItemsCount = trackedProducts.filter((p) => (Number(p.stock) || 0) > 0).length;
   const noStockCount = state.products.length - trackedProducts.length;
 
-  // Build Factory Categories summary map from ALL products
+  // Build Factory Categories summary map from ALL products (Accessories separated with no factory)
   const factoryMap = new Map();
+  let accessoryEntry = null;
   for (const p of state.products) {
+    if (isAccessoryProduct(p)) {
+      if (!accessoryEntry) {
+        accessoryEntry = {
+          name: ACCESSORY_CAT_LABEL,
+          isAccessory: true,
+          count: 0,
+          stockSum: 0,
+          counted: 0,
+          dims: new Set(),
+        };
+      }
+      accessoryEntry.count += 1;
+      if (p.dimension) accessoryEntry.dims.add(String(p.dimension).trim());
+      continue;
+    }
     const fac = canonicalDesktopUsine(p.usine) || "AUTRES / SANS USINE";
     if (!factoryMap.has(fac)) {
-      factoryMap.set(fac, { name: fac, count: 0, stockSum: 0, counted: 0, dims: new Set() });
+      factoryMap.set(fac, { name: fac, isAccessory: false, count: 0, stockSum: 0, counted: 0, dims: new Set() });
     }
     const entry = factoryMap.get(fac);
     entry.count += 1;
@@ -1963,26 +2177,30 @@ function renderStockTab() {
     }
   }
   const factoryList = Array.from(factoryMap.values()).sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  if (accessoryEntry) factoryList.push(accessoryEntry);
+
+  const facetUsine =
+    activeFactory === ACCESSORY_CAT_LABEL
+      ? "ACCESSOIRES"
+      : activeFactory && activeFactory !== "AUTRES / SANS USINE"
+      ? activeFactory
+      : "Toutes";
 
   const facets = computeDesktopCascadingFacets(state.products, {
     search: state.stockSearch,
-    usine: activeFactory && activeFactory !== "AUTRES / SANS USINE" ? activeFactory : "Toutes",
+    usine: facetUsine,
     dimension: state.stockDimension,
     finitions: state.stockFinitions,
     motifOnly: state.stockMotifOnly,
   });
   let displayedProducts = facets.filtered;
   if (activeFactory === "AUTRES / SANS USINE") {
-    displayedProducts = displayedProducts.filter((p) => !canonicalDesktopUsine(p.usine));
+    displayedProducts = displayedProducts.filter((p) => !isAccessoryProduct(p) && !canonicalDesktopUsine(p.usine));
   }
-  displayedProducts = [...displayedProducts].sort(
-    (a, b) =>
-      (canonicalDesktopUsine(a.usine) || "ZZZ").localeCompare(canonicalDesktopUsine(b.usine) || "ZZZ", "fr") ||
-      String(a.name || "").localeCompare(String(b.name || ""), "fr")
-  );
+  displayedProducts = sortProductsList(displayedProducts, state.stockSort || "usine");
 
   const dimsForBar = activeFactory
-    ? ["Toutes", ...Array.from(new Set(displayedProducts.map((p) => String(p.dimension || "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, "fr", { numeric: true }))]
+    ? ["Toutes", ...Array.from(new Set(displayedProducts.map((p) => normalizeDimensionKey(p.dimension) || String(p.dimension || "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, "fr", { numeric: true }))]
     : facets.dims;
 
   return `
@@ -1990,22 +2208,22 @@ function renderStockTab() {
       <div class="kpi-card">
         <div class="kpi-label">Catalogue Total</div>
         <div class="kpi-value mono" style="color:var(--teal)">${state.products.length}</div>
-        <div class="kpi-sub">${factoryList.length} usines / catégories</div>
+        <div class="kpi-sub">${factoryList.length} usines &amp; accessoires</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Stock Saisi (Dépôt)</div>
-        <div id="stock-kpi-total" class="kpi-value mono" style="color:#34d399">${totalCartonsInStock}</div>
-        <div id="stock-kpi-counted" class="kpi-sub">${countedItemsCount} réf. comptées (ne descend jamais &lt; 0)</div>
+        <div id="stock-kpi-total" class="kpi-value mono" style="color:var(--emerald)">${totalCartonsInStock}</div>
+        <div id="stock-kpi-counted" class="kpi-sub">${countedItemsCount} réf. comptées (synchro téléphone)</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Plinthes &amp; Frises</div>
-        <div class="kpi-value mono" style="color:#d8b4fe">${noStockCount}</div>
-        <div class="kpi-sub">Sans besoin de gestion stock</div>
+        <div class="kpi-label">Accessoires (Plinthes, Frises, Courdons)</div>
+        <div class="kpi-value mono" style="color:var(--amber)">${noStockCount}</div>
+        <div class="kpi-sub">Sans usine • Vendus à la pièce (pc)</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Vente à Stock 0</div>
-        <div class="kpi-value" style="font-size:17px;color:#67e8f9">✓ Toujours Autorisée</div>
-        <div class="kpi-sub">120/60 &amp; 80/80 vendus à la pièce (pc)</div>
+        <div class="kpi-value" style="font-size:17px;color:var(--sky)">✓ Toujours Autorisée</div>
+        <div class="kpi-sub">120/60, 80/80, Motifs &amp; Accessoires en pièce (pc)</div>
       </div>
     </div>
 
@@ -2017,14 +2235,22 @@ function renderStockTab() {
               ? `<button id="stock-back-factories-btn" class="btn btn-secondary btn-sm">← Toutes les Usines</button>`
               : ""
           }
-          <input id="stock-search-input" class="input" style="flex:1;min-width:210px" placeholder="🔍 Rechercher un modèle ou une usine..." value="${esc(state.stockSearch)}" />
+          <input id="stock-search-input" class="input" style="flex:1;min-width:210px" placeholder="🔍 Rechercher un modèle, une usine ou un accessoire..." value="${esc(state.stockSearch)}" />
+          <select id="stock-sort-select" class="select" style="width:170px;min-height:36px" title="Trier le stock">
+            <option value="usine" ${(state.stockSort || "usine") === "usine" ? "selected" : ""}>Tri : Usine</option>
+            <option value="price_asc" ${state.stockSort === "price_asc" ? "selected" : ""}>Tri : Prix ↑</option>
+            <option value="price_desc" ${state.stockSort === "price_desc" ? "selected" : ""}>Tri : Prix ↓</option>
+            <option value="dimension" ${state.stockSort === "dimension" ? "selected" : ""}>Tri : Dimension</option>
+            <option value="color" ${state.stockSort === "color" ? "selected" : ""}>Tri : Couleur</option>
+            <option value="name" ${state.stockSort === "name" ? "selected" : ""}>Tri : Nom A→Z</option>
+          </select>
           <button id="stock-motif-only-btn" class="pill-tab ${state.stockMotifOnly ? "motif-active" : ""}">✨ Motifs</button>
           <button id="stock-toggle-filters-btn" class="btn btn-secondary btn-sm">
-            ${state.stockFiltersOpen ? "▲ Cacher filtres" : "▼ Afficher filtres"}
+            ${state.stockFiltersOpen ? "▲ Cacher filtres" : "▼ Filtres"}
           </button>
         </div>
         <div style="display:flex;gap:7px;flex-wrap:wrap">
-          <button id="open-eco-inventory-btn" class="btn btn-emerald btn-sm">📋 Fiche Inventaire PDF (Écono)</button>
+          <button id="open-eco-inventory-btn" class="btn btn-emerald btn-sm">📋 Inventaire PDF (Écono)</button>
           <button id="reset-all-stock-zero-btn" class="btn btn-secondary btn-sm" title="Remettre toutes les quantités stock à 0">↺ Stock à 0</button>
           <button id="new-product-btn" class="btn btn-primary btn-sm">+ Nouvel Article</button>
         </div>
@@ -2061,24 +2287,24 @@ function renderStockTab() {
         showFactoryCategories
           ? `
         <div style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div style="font-size:14px;font-weight:800;color:#67e8f9">🏭 Choisissez une Usine pour afficher ses carreaux (${factoryList.length} usines)</div>
-          <span style="font-size:12px;color:var(--ink-muted)">Cliquez sur une usine pour voir ses modèles en carreaux et saisir le stock</span>
+          <div style="font-size:14px;font-weight:800;color:var(--teal)">🏭 Choisissez une Usine ou la catégorie Accessoires (${factoryList.length})</div>
+          <span style="font-size:12px;color:var(--ink-muted)">Cliquez pour voir les carreaux avec photos et saisir les quantités réelles</span>
         </div>
         <div class="factory-cards-grid">
           ${factoryList
             .map(
               (fac) => `
-            <button class="factory-cat-card" data-open-stock-factory="${esc(fac.name)}">
+            <button class="factory-cat-card ${fac.isAccessory ? "accessory-cat" : ""}" data-open-stock-factory="${esc(fac.name)}">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-                <span style="font-size:16px;font-weight:900;color:#ffffff">🏭 ${esc(fac.name)}</span>
-                <span class="chip chip-teal mono">${fac.count}</span>
+                <span style="font-size:15.5px;font-weight:900;color:#ffffff">${fac.isAccessory ? "🧰" : "🏭"} ${esc(fac.name)}</span>
+                <span class="chip ${fac.isAccessory ? "chip-amber" : "chip-teal"} mono">${fac.count}</span>
               </div>
-              <div style="font-size:12px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-                ${Array.from(fac.dims).slice(0, 4).join(" • ") || "Formats divers"}
+              <div style="font-size:12px;color:var(--ink-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                ${fac.isAccessory ? "Plinthes, Frises &amp; Courdons (désignation &amp; couleur, sans usine)" : Array.from(fac.dims).slice(0, 4).join(" • ") || "Formats divers"}
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:6px;border-top:1px solid rgba(148,163,184,0.22);font-size:12px">
-                <span style="color:#94a3b8">${fac.counted} comptés</span>
-                <span class="mono" style="font-weight:900;color:${fac.stockSum > 0 ? "#34d399" : "#94a3b8"}">${fac.stockSum} crt/pc</span>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:6px;border-top:1px solid var(--border);font-size:12px">
+                <span style="color:var(--ink-muted)">${fac.isAccessory ? "Sans stock" : `${fac.counted} comptés`}</span>
+                <span class="mono" style="font-weight:900;color:${fac.isAccessory ? "var(--amber)" : fac.stockSum > 0 ? "var(--emerald)" : "var(--ink-muted)"}">${fac.isAccessory ? "Pièce (pc)" : `${fac.stockSum} crt/pc`}</span>
               </div>
             </button>`
             )
@@ -2087,10 +2313,10 @@ function renderStockTab() {
           : `
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
           <div style="font-size:16px;font-weight:900;color:#ffffff">
-            ${activeFactory ? `🏭 USINE : ${esc(activeFactory)}` : "🔎 Résultats Recherche Stock"}
+            ${activeFactory === ACCESSORY_CAT_LABEL ? `🧰 ${esc(ACCESSORY_CAT_LABEL)}` : activeFactory ? `🏭 USINE : ${esc(activeFactory)}` : "🔎 Résultats Recherche Stock"}
             <span class="chip chip-teal mono" style="margin-left:8px">${displayedProducts.length} articles</span>
           </div>
-          <span style="font-size:12px;color:#67e8f9">Tapez directement la quantité réelle comptée sur chaque carreau (Entrée → suivant)</span>
+          <span style="font-size:12px;color:var(--sky)">Tapez directement la quantité réelle comptée (Entrée → suivant • Synchro auto)</span>
         </div>
         <div class="product-grid">
           ${
@@ -2104,19 +2330,22 @@ function renderStockTab() {
                     const cardStyle = spec
                       ? `background:${spec.cardBg};border-color:${spec.cardBorder};border-left-color:${spec.railColor};`
                       : "";
-                    const usineBadge = canonicalDesktopUsine(p.usine) || p.usine || "";
+                    const accessory = isAccessoryProduct(p);
+                    const usineBadge = accessory ? "" : canonicalDesktopUsine(p.usine) || p.usine || "";
                     const finList = parseProductFinitions(p);
                     const pieceOnly = isPieceOnlyProduct(p);
                     const noStock = isNoStockTrackedProduct(p);
                     const dispPrice = pieceOnly ? Number(p.prixPiece) || Number(p.prix) || 0 : Number(p.prix) || 0;
                     const unitLbl = pieceOnly ? "/pc" : "/m²";
                     const stockVal = Math.max(0, Math.trunc(Number(p.stock) || 0));
+                    const hasPhoto = isSafeImageDataUrl(p.image);
                     return `
               <div class="product-card stock-tile-card ${toneClass}" style="${cardStyle}">
+                ${hasPhoto ? `<img class="product-card-photo" src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy" />` : ""}
                 <div class="swatch-row">
                   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
                     <span class="swatch" style="background:${esc(spec?.railColor || p.color || "#94a3b8")}"></span>
-                    ${!activeFactory && usineBadge ? `<span class="chip chip-neutral">${esc(usineBadge)}</span>` : ""}
+                    ${accessory ? `<span class="chip chip-amber" style="font-size:10px;padding:2px 7px">🧰 ACCESSOIRE</span>` : !activeFactory && usineBadge ? `<span class="chip chip-neutral">${esc(usineBadge)}</span>` : ""}
                     ${spec ? `<span class="chip chip-neutral">${esc(spec.label)}</span>` : ""}
                   </div>
                   <div style="display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end">
@@ -2148,7 +2377,7 @@ function renderStockTab() {
                 </div>
                 <div style="display:flex;gap:5px;margin-top:auto">
                   <button type="button" class="btn btn-primary btn-sm" style="flex:1" data-stock-add-pos="${esc(p.id)}">+ Panier</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-edit-product="${esc(p.id)}" title="Modifier article">✏️</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-edit-product="${esc(p.id)}" title="Modifier article &amp; photo">✏️</button>
                   <button type="button" class="btn btn-danger btn-sm" data-delete-product="${esc(p.id)}" title="Supprimer article">🗑️</button>
                 </div>
               </div>`;
@@ -2655,6 +2884,7 @@ function renderCustomersTab() {
                   <div style="display:flex;gap:6px">
                     ${hasDebt ? `<button class="btn btn-emerald btn-sm" data-pay-debt="${esc(c.id)}">💵 Encaisser</button>` : ""}
                     <button class="btn btn-secondary btn-sm" data-edit-cust="${esc(c.id)}">Modifier</button>
+                    <button class="btn btn-danger btn-sm" data-delete-cust="${esc(c.id)}" title="Supprimer client">🗑️</button>
                   </div>
                 </div>
               </div>`;
@@ -2701,6 +2931,7 @@ function renderCustomersTab() {
                 : ""
             }
             <button class="btn btn-secondary" data-edit-cust="${esc(selected.id)}">✏️ Modifier Fiche Client</button>
+            <button class="btn btn-danger" data-delete-cust="${esc(selected.id)}">🗑️ Supprimer Client</button>
           </div>
 
           <h3 class="card-title" style="font-size:14px;margin-bottom:8px">Factures du Client (${custInvoices.length})</h3>
@@ -3113,11 +3344,44 @@ function renderSettingsTab() {
     </div>
 
     <div class="card">
-      <h2 class="card-title" style="margin-bottom:10px">${isDesktopApp ? "Stockage Windows 10 &amp; Sauvegardes Automatiques" : "Outils Cloud &amp; Sauvegarde PC"}</h2>
+      <div class="card-header" style="flex-wrap:wrap">
+        <div>
+          <h2 class="card-title">📡 Synchronisation Téléphone ↔ PC (Hotspot / Réseau Local)</h2>
+          <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">
+            Modifiez un stock sur votre téléphone Android : votre PC se met à jour automatiquement via votre partage de connexion (Hotspot) ou Wi-Fi local.
+          </div>
+        </div>
+        <button id="open-lan-sync-modal-btn" class="btn btn-primary">📡 Configurer / Synchroniser</button>
+      </div>
+      <div class="alert-banner info" style="margin-bottom:10px">
+        <span>
+          Statut : <strong>${esc(state.lanSync?.status === "connected" ? "Connecté en direct" : state.lanSync?.status === "syncing" ? "Synchronisation..." : "Non connecté")}</strong>
+          ${state.lanSync?.phoneUrl ? ` • Téléphone : <strong class="mono">${esc(state.lanSync.phoneUrl)}</strong>` : ""}
+          ${state.lanSync?.lastSyncAt ? ` • Dernière synchro : ${esc(formatDateTimeFr(state.lanSync.lastSyncAt))}` : ""}
+        </span>
+      </div>
+      ${
+        state.lanUrls && state.lanUrls.length > 0
+          ? `<div style="font-size:12.5px;color:var(--ink-secondary)">
+              🌐 Accès Navigateur Réseau Local (Web / Tablette / Autre PC) :
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+                ${state.lanUrls.map((u) => `<span class="chip chip-teal mono">${esc(u)}</span>`).join("")}
+              </div>
+            </div>`
+          : ""
+      }
+    </div>
+
+    <div class="card">
+      <h2 class="card-title" style="margin-bottom:10px">Stockage Local &amp; Sauvegardes Automatiques</h2>
       ${
         isDesktopApp && state.desktopInfo
           ? `<div class="alert-banner info" style="margin-bottom:12px">
               <span>💾 Base active : <strong class="mono">${esc(state.desktopInfo.dbFile)}</strong> • ${state.desktopInfo.backupCount} sauvegardes journalières auto</span>
+            </div>`
+          : state.webServerAvailable
+          ? `<div class="alert-banner info" style="margin-bottom:12px">
+              <span>🌐 Mode Serveur Local Universel actif — base enregistrée sur le disque du serveur (compatible Windows, Linux, macOS, tablette &amp; navigateur).</span>
             </div>`
           : ""
       }
@@ -3128,9 +3392,9 @@ function renderSettingsTab() {
           isDesktopApp
             ? `<button id="open-data-folder-btn" class="btn btn-secondary">📁 Ouvrir Dossier Casaceram</button>
                <button id="desktop-pdf-btn" class="btn btn-secondary">📄 Enregistrer Écran en PDF A4</button>`
-            : `<button id="req-browser-notif-btn" class="btn btn-secondary">Activer Notifications Bureau Windows</button>`
+            : `<button id="req-browser-notif-btn" class="btn btn-secondary">🔔 Activer Notifications Navigateur</button>`
         }
-        <button id="reset-fb-config-btn" class="btn btn-danger">Configurer Synchro Cloud (Optionnel)</button>
+        <button id="reset-fb-config-btn" class="btn btn-secondary">☁️ Synchro Cloud Optionnelle</button>
       </div>
     </div>
   `;
@@ -3871,7 +4135,15 @@ function renderModal() {
                             : `<td class="mono" style="text-align:center">${f.pieceOnly ? "" : formatM2(f.m2Ctn)}</td>
                                <td class="mono" style="text-align:center;font-size:15.5px">${f.pieceOnly ? `${f.pieces} pc` : `${f.cartons} crt`}</td>`
                         }
-                        <td class="mono" style="text-align:${simpleClient ? "right" : "center"};font-size:15.5px">${f.pieceOnly ? `${f.pieces} pc` : `${formatM2(f.m2Main)} m²`}</td>
+                        <td class="mono" style="text-align:${simpleClient ? "right" : "center"};font-size:15.5px">${
+                          simpleClient
+                            ? f.pieceOnly
+                              ? `${f.pieces} pc`
+                              : `${formatM2(f.m2Main)} m²`
+                            : f.pieceOnly
+                            ? ""
+                            : `${formatM2(f.m2Main)} m²`
+                        }</td>
                         ${
                           showLinePrices
                             ? `<td class="mono" style="text-align:right">${f.pieceOnly ? `${formatDa(f.prixPc)}/pc` : `${formatDa(f.prixM2)}`}</td>
@@ -3883,7 +4155,7 @@ function renderModal() {
                       ? `<tr class="inv-branch-row">
                           <td class="inv-branch-label">↳ + ${f.pieces} pc (pièces détachées)</td>
                           ${simpleClient ? "" : `<td></td><td class="mono" style="text-align:center">${f.pieces} pc</td>`}
-                          <td class="mono" style="text-align:${simpleClient ? "right" : "center"}">${f.pieces} pc</td>
+                          <td class="mono" style="text-align:${simpleClient ? "right" : "center"}">${simpleClient ? `${f.pieces} pc` : ""}</td>
                           ${
                             showLinePrices
                               ? `<td class="mono" style="text-align:right">${formatDa(f.prixPc)}/pc</td>
@@ -3908,7 +4180,15 @@ function renderModal() {
                         ? `<td class="mono" style="text-align:center">${formatM2(l.m2Carton)}</td><td class="mono" style="text-align:center;font-size:15.5px">${l.cartons} crt</td>`
                         : `<td></td><td class="mono" style="text-align:center">${l.quantite} ${esc(l.unite)}</td>`
                     }
-                    <td class="mono" style="text-align:${simpleClient ? "right" : "center"}">${hasCartons ? `${formatM2(l.quantite)} m²` : `${l.quantite} ${esc(l.unite)}`}</td>
+                    <td class="mono" style="text-align:${simpleClient ? "right" : "center"}">${
+                      simpleClient
+                        ? hasCartons
+                          ? `${formatM2(l.quantite)} m²`
+                          : `${l.quantite} ${esc(l.unite)}`
+                        : hasCartons
+                        ? `${formatM2(l.quantite)} m²`
+                        : ""
+                    }</td>
                     ${showLinePrices ? `<td class="mono" style="text-align:right">${formatDa(l.prixUnitaire)}</td><td class="mono" style="text-align:right">${formatDa(l.sousTotal)}</td>` : ""}
                   </tr>`;
                   })
@@ -3938,7 +4218,9 @@ function renderModal() {
       </div>`;
   } else if (m.type === "product_edit") {
     const defaultNewUsine =
-      state.stockSelectedFactory && state.stockSelectedFactory !== "AUTRES / SANS USINE"
+      state.stockSelectedFactory &&
+      state.stockSelectedFactory !== "AUTRES / SANS USINE" &&
+      !state.stockSelectedFactory.startsWith("ACCESSOIRES")
         ? state.stockSelectedFactory
         : "";
     const p = m.product || {
@@ -3960,10 +4242,16 @@ function renderModal() {
       description: "",
       pricingUnit: "carton",
       prixPiece: 0,
+      image: "",
     };
     const isNew = !m.product;
     const selectedFins = m.selectedFinitions || parseProductFinitions(p);
     m.selectedFinitions = [...selectedFins];
+    if (m.draftImage === undefined) {
+      m.draftImage = isSafeImageDataUrl(p.image) ? p.image : "";
+    }
+    const isAccCat = isAccessoryProduct(p) || ["plinthe", "frise", "courdon"].includes(String(p.categorie || "").toLowerCase());
+    const isPieceBannerShown = isPieceOnlyProduct(p) || isLargeFormatPieceDimension(p.dimension);
 
     const allFinChoices = new Set(FINISH_OPTIONS.map((f) => f.label));
     for (const prod of state.products) {
@@ -3971,45 +4259,71 @@ function renderModal() {
     }
     for (const fl of selectedFins) allFinChoices.add(fl);
 
-    const existingUsines = Array.from(new Set(state.products.map((x) => canonicalDesktopUsine(x.usine)).filter(Boolean))).sort();
+    const existingUsines = Array.from(new Set(state.products.filter((x) => !isAccessoryProduct(x)).map((x) => canonicalDesktopUsine(x.usine)).filter(Boolean))).sort();
     const existingDims = Array.from(new Set(state.products.map((x) => String(x.dimension || "").trim()).filter(Boolean))).sort();
 
     html = `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-box">
           <div class="card-header">
-            <h2 class="card-title">${isNew ? "Nouvel Article Catalogue (Tout Type)" : "Modifier Produit"}</h2>
+            <h2 class="card-title">${isNew ? "Nouvel Article Catalogue" : "Modifier Produit"}</h2>
             <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button>
           </div>
           <div id="pe-dds-banner" class="alert-banner info" style="margin-bottom:12px;display:${isNew && p.categorie === "sol" ? "flex" : "none"}">
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;margin:0">
               <input type="checkbox" id="pe-auto-plinthe" checked />
-              <span>✨ Dalle de Sol (DDS) : créer automatiquement la <strong>PLINTHE associée avec le même nom</strong></span>
+              <span>✨ Dalle de Sol (DDS) : créer automatiquement la <strong>PLINTHE associée (accessoire sans usine)</strong></span>
             </label>
           </div>
-          <div id="pe-piece-dim-banner" class="alert-banner info" style="margin-bottom:12px;display:${isLargeFormatPieceDimension(p.dimension) ? "flex" : "none"}">
-            <span>📐 Format 120×60 / 80×80 : vendu automatiquement à la <strong>Pièce (pc)</strong>.</span>
+          <div id="pe-acc-banner" class="alert-banner info" style="margin-bottom:12px;display:${isAccCat ? "flex" : "none"}">
+            <span>🧰 Accessoire (Plinthe / Frise / Courdon) : <strong>pas d'usine</strong> — uniquement désignation, couleur &amp; vente à la pièce (pc).</span>
           </div>
+          <div id="pe-piece-dim-banner" class="alert-banner info" style="margin-bottom:12px;display:${isPieceBannerShown ? "flex" : "none"}">
+            <span>📐 Article vendu automatiquement à la <strong>Pièce (pc)</strong> (120×60, 80×80, Plinthe, Motif, Frise, Courdon).</span>
+          </div>
+
+          <div class="photo-upload-box" style="margin-bottom:14px">
+            <div id="pe-photo-preview-wrap">
+              ${
+                m.draftImage
+                  ? `<img id="pe-photo-preview" class="photo-preview-thumb" src="${esc(m.draftImage)}" alt="Photo article" />`
+                  : `<div id="pe-photo-preview" class="photo-preview-thumb" style="display:grid;place-items:center;font-size:26px;color:var(--ink-muted)">📷</div>`
+              }
+            </div>
+            <div style="flex:1;min-width:180px">
+              <div style="font-size:13px;font-weight:800;color:#ffffff">Photo de l'article (affichée sur le carreau)</div>
+              <div style="font-size:11.5px;color:var(--ink-muted);margin:3px 0 8px">Compressée automatiquement pour une fluidité maximale</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <label class="btn btn-secondary btn-sm" style="cursor:pointer">
+                  📁 Choisir Photo
+                  <input type="file" id="pe-photo-file" accept="image/*" style="display:none" />
+                </label>
+                <button type="button" id="pe-photo-clear-btn" class="btn btn-danger btn-sm" style="${m.draftImage ? "" : "display:none"}">✕ Retirer</button>
+              </div>
+            </div>
+          </div>
+
           <div class="form-grid">
             <div style="grid-column:1/-1">
-              <label class="field-label" style="color:#67e8f9">Type / Catégorie d'Article (choisissez n'importe quel type)</label>
+              <label class="field-label" style="color:var(--teal)">Type / Catégorie d'Article</label>
               <select id="pe-cat" class="select" style="font-weight:900">
                 ${[
                   ["faience", "🧱 Faïence Murale"],
                   ["sol", "⬜ Dalle de Sol (DDS — crée Plinthe auto)"],
-                  ["motif", "🎨 Motif / Décor"],
-                  ["plinthe", "📏 Plinthe (sans stock)"],
-                  ["frise", "〰️ Frise / Listel (sans stock)"],
-                  ["divers", "🧰 Divers / Colle / Accessoire"],
+                  ["motif", "🎨 Motif / Décor (pièce pc)"],
+                  ["plinthe", "📏 Plinthe (Accessoire — sans usine, sans stock)"],
+                  ["frise", "〰️ Frise (Accessoire — sans usine, sans stock)"],
+                  ["courdon", "➰ Courdon / Listel (Accessoire — sans usine, sans stock)"],
+                  ["divers", "🧰 Divers / Colle"],
                 ]
                   .map(([v, lbl]) => `<option value="${v}" ${p.categorie === v ? "selected" : ""}>${lbl}</option>`)
                   .join("")}
               </select>
             </div>
-            <div style="grid-column:1/-1"><label class="field-label">Nom / Référence</label><input id="pe-name" class="input" value="${esc(p.name)}" placeholder="Ex: 30/60 ARBERO, 60/60 MARBRE..." autofocus /></div>
-            <div>
+            <div style="grid-column:1/-1"><label class="field-label">Nom / Désignation</label><input id="pe-name" class="input" value="${esc(p.name)}" placeholder="Ex: 30/60 ARBERO, Plinthe Marbre, Courdon Or..." autofocus /></div>
+            <div id="pe-usine-wrap" style="display:${isAccCat ? "none" : "block"}">
               <label class="field-label">Usine / Marque (ex: BATI, CEVICO, CERAM...)</label>
-              <input id="pe-usine" list="pe-usines-list" class="input" value="${esc(p.usine)}" placeholder="Saisir ou choisir une usine..." />
+              <input id="pe-usine" list="pe-usines-list" class="input" value="${esc(isAccCat ? "" : p.usine)}" placeholder="Saisir ou choisir une usine..." />
               <datalist id="pe-usines-list">${existingUsines.map((u) => `<option value="${esc(u)}"></option>`).join("")}</datalist>
             </div>
             <div>
@@ -4041,12 +4355,12 @@ function renderModal() {
             <div>
               <label class="field-label">Unité de Vente</label>
               <select id="pe-unit" class="select">
-                <option value="carton" ${p.pricingUnit !== "piece" ? "selected" : ""}>Carton (m² / crt)</option>
-                <option value="piece" ${p.pricingUnit === "piece" ? "selected" : ""}>Pièce (pc)</option>
+                <option value="carton" ${!isPieceOnlyProduct(p) && p.pricingUnit !== "piece" ? "selected" : ""}>Carton (m² / crt)</option>
+                <option value="piece" ${isPieceOnlyProduct(p) || p.pricingUnit === "piece" ? "selected" : ""}>Pièce (pc)</option>
               </select>
             </div>
             <div><label class="field-label">Choix</label><input id="pe-choix" class="input" value="${esc(p.choix)}" /></div>
-            <div><label class="field-label">m² / crt</label><input id="pe-m2" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${p.m2Carton}" /></div>
+            <div><label class="field-label">m² / crt (Métrage)</label><input id="pe-m2" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${p.m2Carton}" /></div>
             <div><label class="field-label">pc / crt</label><input id="pe-pcs" type="text" inputmode="numeric" autocomplete="off" class="input mono" value="${p.pcs}" /></div>
             <div><label class="field-label">Prix Vente / m² (DA)</label><input id="pe-prix" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${p.prix}" /></div>
             <div><label class="field-label">Prix Vente / pc (DA)</label><input id="pe-prix-pc" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${p.prixPiece || 0}" /></div>
@@ -4513,6 +4827,62 @@ function renderModal() {
           </div>
         </div>
       </div>`;
+  } else if (m.type === "lan_sync") {
+    const lan = lanSyncClient.getStatusSnapshot();
+    const isConn = lan.status === "connected" || lan.status === "syncing";
+    html = `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-box">
+          <div class="card-header">
+            <h2 class="card-title">📡 Synchro Téléphone ↔ PC (Hotspot / Réseau Local)</h2>
+            <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button>
+          </div>
+          <div class="alert-banner ${isConn ? "info" : "warning"}" style="margin-bottom:14px">
+            <span>
+              ${
+                isConn
+                  ? `✅ Connecté à <strong>${esc(lan.deviceName || "Téléphone Android")}</strong> • Synchro auto toutes les 2.5 sec`
+                  : lan.lastError
+                  ? `⚠️ ${esc(lan.lastError)}`
+                  : "📱 Ouvrez l'app Android Casaceram → icône 📡 Synchro PC en haut, puis recopiez l'adresse IP et le code à 4 chiffres."
+              }
+            </span>
+          </div>
+
+          <div class="form-grid" style="margin-bottom:14px">
+            <div>
+              <label class="field-label">Adresse IP du Téléphone (Hotspot / Wi-Fi)</label>
+              <input id="ls-phone-url" class="input mono" value="${esc(lan.phoneUrl || "192.168.43.1:8787")}" placeholder="Ex: 192.168.43.1:8787" />
+            </div>
+            <div>
+              <label class="field-label">Code d'appairage (4 chiffres sur Android)</label>
+              <input id="ls-code" class="input mono" maxlength="6" value="${esc(lan.pairingCode || "")}" placeholder="Ex: 4829" style="font-size:18px;font-weight:900;letter-spacing:3px;text-align:center" />
+            </div>
+          </div>
+
+          <div id="ls-feedback" style="font-size:12.5px;color:var(--sky);min-height:18px;margin-bottom:10px"></div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+            <button type="button" id="ls-connect-btn" class="btn btn-primary" style="flex:1">🔗 Connecter &amp; Synchroniser</button>
+            <button type="button" id="ls-autodetect-btn" class="btn btn-secondary">🔍 Auto-détecter Hotspot</button>
+            ${
+              isConn
+                ? `<button type="button" id="ls-sync-now-btn" class="btn btn-emerald">🔄 Synchro Maintenant</button>
+                   <button type="button" id="ls-disconnect-btn" class="btn btn-danger">Déconnecter</button>`
+                : ""
+            }
+          </div>
+
+          <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:12px;padding:12px;font-size:12.5px;color:var(--ink-secondary);line-height:1.5">
+            <strong style="color:#ffffff">Comment ça marche avec votre partage de connexion (Hotspot) :</strong>
+            <ol style="margin:6px 0 0 18px;padding:0">
+              <li>Activez le <strong>Point d'accès mobile (Hotspot)</strong> sur votre téléphone et connectez votre PC dessus.</li>
+              <li>Sur l'application téléphone Casaceram, appuyez sur <strong>📡 Synchro PC</strong> en haut à droite pour voir l'IP et le code 4 chiffres.</li>
+              <li>Entrez-les ci-dessus (ou cliquez sur <strong>Auto-détecter</strong>). Chaque changement de stock sur le téléphone met immédiatement à jour le PC !</li>
+            </ol>
+          </div>
+        </div>
+      </div>`;
   }
 
   mRoot.innerHTML = html;
@@ -4663,6 +5033,34 @@ function bindAppShellHandlers() {
     });
   });
 
+  document.getElementById("toggle-sidebar-btn")?.addEventListener("click", () => {
+    state.sidebarCollapsed = !state.sidebarCollapsed;
+    render();
+  });
+
+  const openLanSync = () => {
+    state.modal = { type: "lan_sync" };
+    renderModal();
+  };
+  document.getElementById("top-lan-sync-pill")?.addEventListener("click", openLanSync);
+  document.getElementById("sidebar-lan-sync-btn")?.addEventListener("click", openLanSync);
+
+  document.getElementById("top-fullscreen-btn")?.addEventListener("click", async () => {
+    if (isDesktopApp && typeof desktopApi?.toggleFullscreen === "function") {
+      await desktopApi.toggleFullscreen();
+      return;
+    }
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      showToast("Appuyez sur F11 pour basculer le mode plein écran.");
+    }
+  });
+
   document.getElementById("top-store-select")?.addEventListener("change", (e) => {
     const nextSettings = { ...state.settings, activeStore: e.target.value };
     state.settings = nextSettings;
@@ -4680,11 +5078,11 @@ function bindAppShellHandlers() {
       return;
     }
     if (state.mode === "local_preview") {
-      state.mode = state.firebaseConfig ? "auth" : "setup";
-      render();
+      scheduleDesktopSave(true);
+      showToast(state.webServerAvailable ? "Sauvegardé sur le serveur local !" : "Sauvegardé localement dans le navigateur !");
       return;
     }
-    await runCloudWrite(() => syncClient.awaitPendingSync(10000), "Synchronisation à jour avec Android !");
+    await runCloudWrite(() => syncClient.awaitPendingSync(10000), "Synchronisation à jour !");
   });
 
   document.getElementById("top-notif-btn")?.addEventListener("click", () => {
@@ -4739,6 +5137,37 @@ function bindActiveTabHandlers() {
     document.getElementById("pos-motif-only-btn")?.addEventListener("click", () => {
       state.posMotifOnly = !state.posMotifOnly;
       render();
+    });
+    document.querySelectorAll("[data-smart-chip]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const raw = btn.dataset.smartChip || "";
+        const colonIdx = raw.indexOf(":");
+        if (colonIdx <= 0) return;
+        const kind = raw.slice(0, colonIdx);
+        const val = raw.slice(colonIdx + 1);
+        if (kind === "usine") {
+          const isToggleOff = state.posUsine === val;
+          state.posUsine = isToggleOff ? "Toutes" : val;
+          if (!isToggleOff && state.posSearch.trim()) {
+            const qNorm = normalizeTextFr(state.posSearch);
+            const vNorm = normalizeTextFr(val);
+            if (vNorm.includes(qNorm) || qNorm === vNorm) {
+              state.posSearch = "";
+            }
+          }
+        } else if (kind === "dim") {
+          state.posDimension = state.posDimension === val ? "Toutes" : val;
+        } else if (kind === "fin") {
+          if (state.posFinitions.includes(val)) {
+            state.posFinitions = state.posFinitions.filter((f) => f !== val);
+          } else {
+            state.posFinitions = [...state.posFinitions, val];
+          }
+        } else if (kind === "color") {
+          state.posColor = state.posColor === val ? "Toutes" : val;
+        }
+        render();
+      });
     });
     document.querySelectorAll("[data-pos-usine]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -4898,6 +5327,53 @@ function bindActiveTabHandlers() {
         }
       });
     });
+    document.querySelectorAll("[data-cart-m2-input]").forEach((inp) => {
+      const id = inp.dataset.cartM2Input;
+      const syncCartM2 = (raw, normalizeField = false) => {
+        const parsed = parseFrNumber(raw, NaN);
+        if (!Number.isFinite(parsed) || parsed <= 0) return;
+        const nextM2 = Math.max(0.01, round2(parsed));
+        if (normalizeField) inp.value = String(nextM2);
+        let updatedItem = null;
+        state.cart = state.cart.map((c) => {
+          if (c.id !== id) return c;
+          const t = TileCalculatorMath.calculateCartItemTotals(
+            c.cartons,
+            c.pieces,
+            nextM2,
+            c.pcs,
+            c.prixUnitaire,
+            c.prixPiece
+          );
+          updatedItem = {
+            ...c,
+            m2Carton: nextM2,
+            m2_carton: nextM2,
+            m2Total: t.m2Total,
+            cartonsTotalDa: t.cartonsTotalDa,
+            piecesTotalDa: t.piecesTotalDa,
+            sousTotal: t.sousTotal,
+          };
+          return updatedItem;
+        });
+        if (updatedItem) {
+          const f = resolveArticleFinancials(updatedItem);
+          const m2El = document.querySelector(`[data-cart-line-m2="${id}"]`);
+          if (m2El) m2El.textContent = `(${formatM2(f.m2Main)} m²)`;
+          const lineEl = document.querySelector(`[data-cart-line-total="${id}:main"]`);
+          if (lineEl) lineEl.textContent = formatDa(f.cartonsTotalDa);
+          refreshCartBrutLive();
+        }
+      };
+      inp.addEventListener("input", (e) => syncCartM2(e.target.value, false));
+      inp.addEventListener("blur", (e) => syncCartM2(e.target.value, true));
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          inp.blur();
+        }
+      });
+    });
     document.querySelectorAll("[data-free-price-step]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const [id, dStr] = btn.dataset.freePriceStep.split(":");
@@ -5047,6 +5523,10 @@ function bindActiveTabHandlers() {
         render();
       });
     });
+    document.getElementById("stock-sort-select")?.addEventListener("change", (e) => {
+      state.stockSort = e.target.value;
+      render();
+    });
     document.getElementById("stock-motif-only-btn")?.addEventListener("click", () => {
       state.stockMotifOnly = !state.stockMotifOnly;
       render();
@@ -5057,7 +5537,8 @@ function bindActiveTabHandlers() {
     });
     document.getElementById("reset-all-stock-zero-btn")?.addEventListener("click", () => {
       if (!confirm("Remettre toutes les quantités de stock à 0 pour repartir sur un inventaire propre ?")) return;
-      state.products = state.products.map((p) => ({ ...p, stock: 0 }));
+      const stamp = nowIso();
+      state.products = state.products.map((p) => ({ ...p, stock: 0, updatedAt: stamp, stockUpdatedAt: stamp }));
       scheduleDesktopSave(true);
       showToast("Tous les stocks ont été remis à 0.");
       render();
@@ -5073,7 +5554,7 @@ function bindActiveTabHandlers() {
       const totEl = document.getElementById("stock-kpi-total");
       const cntEl = document.getElementById("stock-kpi-counted");
       if (totEl) totEl.textContent = String(totalCrt);
-      if (cntEl) cntEl.textContent = `${counted} réf. comptées (ne descend jamais < 0)`;
+      if (cntEl) cntEl.textContent = `${counted} réf. comptées (synchro téléphone)`;
     };
     const qtyInputs = Array.from(document.querySelectorAll("[data-stock-qty-input]"));
     qtyInputs.forEach((inp, idx) => {
@@ -5084,7 +5565,8 @@ function bindActiveTabHandlers() {
         if (normalizeField) inp.value = String(nextQty);
         const target = state.products.find((x) => x.id === pid);
         if (!target || target.stock === nextQty) return;
-        const updated = { ...target, stock: nextQty };
+        const stamp = nowIso();
+        const updated = { ...target, stock: nextQty, updatedAt: stamp, stockUpdatedAt: stamp };
         state.products = state.products.map((x) => (x.id === pid ? updated : x));
         refreshStockKpisLive();
         if (state.mode === "local_preview") {
@@ -5301,6 +5783,22 @@ function bindActiveTabHandlers() {
         }
       });
     });
+    document.querySelectorAll("[data-delete-cust]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const cid = btn.dataset.deleteCust;
+        const c = state.customers.find((x) => x.id === cid);
+        if (!c) return;
+        const debtWarn = Number(c.dette) > 0.01 ? `\nAttention : ce client a un solde de ${formatDa(c.dette)}.` : "";
+        if (!confirm(`Supprimer définitivement le client « ${c.nom} » ?${debtWarn}`)) return;
+        state.customers = state.customers.filter((x) => x.id !== cid);
+        if (state.selectedCustomerId === cid) state.selectedCustomerId = state.customers[0]?.id || null;
+        if (state.selectedCartClientId === cid) state.selectedCartClientId = null;
+        scheduleDesktopSave(true);
+        showToast(`Client « ${c.nom} » supprimé.`);
+        render();
+      });
+    });
     document.querySelectorAll("[data-pay-debt]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const c = state.customers.find((x) => x.id === btn.dataset.payDebt);
@@ -5486,6 +5984,10 @@ function bindActiveTabHandlers() {
       }
       await runCloudWrite(() => syncClient.saveAppSettings(next), "Préférences enregistrées");
     });
+    document.getElementById("open-lan-sync-modal-btn")?.addEventListener("click", () => {
+      state.modal = { type: "lan_sync" };
+      renderModal();
+    });
     document.getElementById("req-browser-notif-btn")?.addEventListener("click", async () => {
       if (!("Notification" in window)) return showToast("Notifications non supportées par ce navigateur.");
       const perm = await Notification.requestPermission();
@@ -5502,7 +6004,7 @@ function bindActiveTabHandlers() {
       if (res?.ok) showToast("Document PDF A4 enregistré !");
     });
     document.getElementById("reset-fb-config-btn")?.addEventListener("click", () => {
-      if (confirm("Modifier / réinitialiser la configuration Firebase Web ?")) {
+      if (confirm("Modifier / réinitialiser la configuration Cloud optionnelle ?")) {
         clearFirebaseConfig();
         state.mode = "setup";
         render();
@@ -6244,24 +6746,39 @@ function bindModalHandlers() {
     });
   } else if (m.type === "product_edit") {
     const isNew = !m.product;
-    const nameEl = document.getElementById("pe-name");
     const usineEl = document.getElementById("pe-usine");
+    const usineWrap = document.getElementById("pe-usine-wrap");
     const dimEl = document.getElementById("pe-dim");
     const catEl = document.getElementById("pe-cat");
     const unitEl = document.getElementById("pe-unit");
     const m2El = document.getElementById("pe-m2");
     const pcsEl = document.getElementById("pe-pcs");
     const ddsBanner = document.getElementById("pe-dds-banner");
+    const accBanner = document.getElementById("pe-acc-banner");
     const pieceDimBanner = document.getElementById("pe-piece-dim-banner");
 
-    const refreshDdsHint = () => {
-      if (!ddsBanner || !isNew) return;
-      ddsBanner.style.display = catEl?.value === "sol" ? "flex" : "none";
+    const isAccessoryCat = (catVal) => ["plinthe", "frise", "courdon"].includes(String(catVal || "").toLowerCase());
+    const isPieceCat = (catVal, dimVal) =>
+      isAccessoryCat(catVal) ||
+      String(catVal || "").toLowerCase() === "motif" ||
+      isLargeFormatPieceDimension(dimVal);
+
+    const refreshCategoryUi = () => {
+      const c = catEl?.value || "faience";
+      const acc = isAccessoryCat(c);
+      if (ddsBanner && isNew) ddsBanner.style.display = c === "sol" ? "flex" : "none";
+      if (accBanner) accBanner.style.display = acc ? "flex" : "none";
+      if (usineWrap) usineWrap.style.display = acc ? "none" : "block";
+      if (acc && usineEl) usineEl.value = "";
+      const pieceForced = isPieceCat(c, dimEl?.value || "");
+      if (pieceDimBanner) pieceDimBanner.style.display = pieceForced ? "flex" : "none";
+      if (pieceForced && unitEl) unitEl.value = "piece";
     };
+
     const refreshDimHint = () => {
       const dimVal = dimEl?.value || "";
       const isLarge = isLargeFormatPieceDimension(dimVal);
-      if (pieceDimBanner) pieceDimBanner.style.display = isLarge ? "flex" : "none";
+      refreshCategoryUi();
       if (isLarge && unitEl) {
         unitEl.value = "piece";
         if (isNew) {
@@ -6276,11 +6793,12 @@ function bindModalHandlers() {
         }
       }
     };
+
     catEl?.addEventListener("change", () => {
-      refreshDdsHint();
+      refreshCategoryUi();
       if (isNew && unitEl) {
         const c = catEl.value;
-        if (c === "plinthe" || c === "frise" || c === "motif" || c === "divers" || isLargeFormatPieceDimension(dimEl?.value)) {
+        if (isPieceCat(c, dimEl?.value || "") || c === "divers") {
           unitEl.value = "piece";
         } else {
           unitEl.value = "carton";
@@ -6295,7 +6813,48 @@ function bindModalHandlers() {
       }
     });
     dimEl?.addEventListener("input", refreshDimHint);
-    refreshDdsHint();
+    refreshCategoryUi();
+
+    // Photo file upload & automatic canvas compression (max 420px JPEG)
+    const photoInput = document.getElementById("pe-photo-file");
+    const photoClearBtn = document.getElementById("pe-photo-clear-btn");
+    const updatePhotoPreview = (dataUrl) => {
+      m.draftImage = isSafeImageDataUrl(dataUrl) ? dataUrl : "";
+      const wrap = document.getElementById("pe-photo-preview-wrap");
+      if (wrap) {
+        wrap.innerHTML = m.draftImage
+          ? `<img id="pe-photo-preview" class="photo-preview-thumb" src="${esc(m.draftImage)}" alt="Photo article" />`
+          : `<div id="pe-photo-preview" class="photo-preview-thumb" style="display:grid;place-items:center;font-size:26px;color:var(--ink-muted)">📷</div>`;
+      }
+      if (photoClearBtn) photoClearBtn.style.display = m.draftImage ? "" : "none";
+    };
+    photoInput?.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxSide = 420;
+          const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round((img.width || 1) * scale));
+          const h = Math.max(1, Math.round((img.height || 1) * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          const compressed = canvas.toDataURL("image/jpeg", 0.78);
+          updatePhotoPreview(compressed);
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+    photoClearBtn?.addEventListener("click", () => {
+      if (photoInput) photoInput.value = "";
+      updatePhotoPreview("");
+    });
 
     const bindFinChip = (btn) => {
       btn.addEventListener("click", () => {
@@ -6365,11 +6924,15 @@ function bindModalHandlers() {
         Array.isArray(m.selectedFinitions) && m.selectedFinitions.length > 0 ? m.selectedFinitions : ["Brillant"];
       const dimVal = document.getElementById("pe-dim").value.trim();
       const catVal = document.getElementById("pe-cat")?.value || "faience";
-      const unitVal = isLargeFormatPieceDimension(dimVal) ? "piece" : document.getElementById("pe-unit")?.value || "carton";
+      const acc = isAccessoryCat(catVal);
+      const unitVal = isPieceCat(catVal, dimVal) ? "piece" : document.getElementById("pe-unit")?.value || "carton";
+      const m2Val = Math.max(0.01, round2(parseFrNumber(document.getElementById("pe-m2").value, 1)));
+      const pcsVal = Math.max(1, Math.trunc(parseFrNumber(document.getElementById("pe-pcs").value, 1)));
+      const stamp = nowIso();
       const prod = normalizeProductRecord({
         ...base,
         name: document.getElementById("pe-name").value.trim(),
-        usine: document.getElementById("pe-usine").value.trim(),
+        usine: acc ? "" : document.getElementById("pe-usine").value.trim(),
         dimension: dimVal,
         finitions: chosenFins,
         finition: chosenFins.join(", "),
@@ -6377,13 +6940,17 @@ function bindModalHandlers() {
         color: spec?.railColor || base.color || "#94a3b8",
         categorie: catVal,
         pricingUnit: unitVal,
-        m2Carton: Math.max(0.01, parseFrNumber(document.getElementById("pe-m2").value, 1)),
-        pcs: Math.max(1, Math.trunc(parseFrNumber(document.getElementById("pe-pcs").value, 1))),
+        m2Carton: m2Val,
+        m2_carton: m2Val,
+        pcs: pcsVal,
         prix: Math.max(0, parseFrNumber(document.getElementById("pe-prix").value, 0)),
         prixPiece: Math.max(0, parseFrNumber(document.getElementById("pe-prix-pc")?.value, 0)),
         prixAchat: Math.max(0, parseFrNumber(document.getElementById("pe-achat").value, 0)),
         stock: Math.max(0, Math.trunc(parseFrNumber(document.getElementById("pe-stock")?.value, 0))),
         choix: document.getElementById("pe-choix").value.trim() || "1er Choix",
+        image: m.draftImage !== undefined ? m.draftImage : base.image || "",
+        updatedAt: stamp,
+        stockUpdatedAt: stamp,
       });
       if (!prod.name) return showToast("Le nom de l'article est obligatoire.");
 
@@ -6399,7 +6966,7 @@ function bindModalHandlers() {
           state.products.unshift(prod);
         }
         scheduleDesktopSave(true);
-        showToast(autoPlinthe ? `Article DDS + « ${autoPlinthe.name} » créés automatiquement !` : "Article enregistré !");
+        showToast(autoPlinthe ? `Article DDS + « ${autoPlinthe.name} » créés !` : `Article enregistré (${formatM2(prod.m2Carton)} m²/crt) !`);
         close();
         render();
         return;
@@ -6683,6 +7250,72 @@ function bindModalHandlers() {
       const ok = await runCloudWrite(() => syncClient.upsertRolePolicy(next), "Politique mise à jour");
       if (ok) close();
     });
+  } else if (m.type === "lan_sync") {
+    const fb = document.getElementById("ls-feedback");
+    const setFb = (txt, isErr = false) => {
+      if (!fb) return;
+      fb.textContent = txt;
+      fb.style.color = isErr ? "#fb7185" : "#38bdf8";
+    };
+    document.getElementById("ls-connect-btn")?.addEventListener("click", async () => {
+      const urlVal = document.getElementById("ls-phone-url")?.value?.trim() || "";
+      const codeVal = document.getElementById("ls-code")?.value?.trim() || "";
+      if (!urlVal) return setFb("Entrez l'adresse IP affichée sur votre téléphone.", true);
+      if (!codeVal) return setFb("Entrez le code d'appairage à 4 chiffres affiché sur votre téléphone.", true);
+      setFb("Connexion au téléphone en cours...");
+      const res = await lanSyncClient.connectAndSync(urlVal, codeVal);
+      if (res.ok) {
+        showToast("📡 Téléphone connecté & synchronisé en direct !");
+        renderModal();
+        render();
+      } else {
+        setFb(res.error || "Connexion impossible. Vérifiez que le Hotspot est actif.", true);
+      }
+    });
+    document.getElementById("ls-autodetect-btn")?.addEventListener("click", async () => {
+      const codeVal = document.getElementById("ls-code")?.value?.trim() || "";
+      if (!codeVal) return setFb("Entrez d'abord le code à 4 chiffres affiché sur votre téléphone.", true);
+      setFb("🔍 Recherche automatique du téléphone sur votre Hotspot / Wi-Fi...");
+      let gateways = [];
+      try {
+        if (isDesktopApp && typeof desktopApi?.getNetworkInfo === "function") {
+          const info = await desktopApi.getNetworkInfo();
+          if (Array.isArray(info?.gateways)) gateways = info.gateways;
+        }
+      } catch {}
+      const found = await lanSyncClient.autoDetectPhone(codeVal, gateways);
+      if (found.ok && found.url) {
+        const inp = document.getElementById("ls-phone-url");
+        if (inp) inp.value = found.url;
+        setFb(`✅ Téléphone détecté sur ${found.url} ! Synchronisation...`);
+        const res = await lanSyncClient.connectAndSync(found.url, codeVal);
+        if (res.ok) {
+          showToast(`📡 Connecté automatiquement (${found.url}) !`);
+          renderModal();
+          render();
+        } else {
+          setFb(res.error || "Détecté mais échec de synchro.", true);
+        }
+      } else {
+        setFb("Aucun téléphone détecté automatiquement. Recopiez l'IP affichée sur Android (ex: 192.168.43.1:8787).", true);
+      }
+    });
+    document.getElementById("ls-sync-now-btn")?.addEventListener("click", async () => {
+      setFb("🔄 Synchronisation en cours...");
+      const res = await lanSyncClient.pushNow();
+      if (res.ok) {
+        setFb("✅ Stock & données synchronisés avec le téléphone !");
+        showToast("Synchronisation Téléphone ↔ PC terminée !");
+      } else {
+        setFb(res.error || "Échec de synchronisation.", true);
+      }
+    });
+    document.getElementById("ls-disconnect-btn")?.addEventListener("click", () => {
+      lanSyncClient.disconnect();
+      showToast("Synchronisation téléphone déconnectée.");
+      renderModal();
+      render();
+    });
   }
 }
 
@@ -6718,12 +7351,6 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-if (isDesktopApp) {
-  bootDesktopApp();
-} else if (window.location.protocol !== "file:") {
-  if (state.firebaseConfig) {
-    bootFirebase(state.firebaseConfig);
-  } else {
-    render();
-  }
+if (isDesktopApp || window.location.protocol !== "file:") {
+  bootUniversalApp();
 }

@@ -38,11 +38,24 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import android.os.Build
+import java.security.SecureRandom
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+data class LanSyncMergeSummary(
+    val updatedProducts: Int = 0,
+    val addedProducts: Int = 0,
+    val addedCustomers: Int = 0,
+    val addedInvoices: Int = 0
+) {
+    val totalChanges: Int get() = updatedProducts + addedProducts + addedCustomers + addedInvoices
+}
 
 data class SaleCommitResult(
     val invoice: Invoice,
@@ -66,6 +79,10 @@ class PosRepository(
     private val db: AppDatabase
 ) {
     private val dao = db.posDao()
+    private val syncRevisionCounter = AtomicLong(1L)
+    val currentSyncRevision: Long get() = syncRevisionCounter.get()
+
+    fun bumpSyncRevision(): Long = syncRevisionCounter.incrementAndGet()
 
     companion object {
         private const val KV_CART = "active_cart"
@@ -86,6 +103,8 @@ class PosRepository(
         private const val KV_HELD_CARTS = "held_carts_v1"
         private const val KV_INVOICE_SEQ_COUNTER = "invoice_seq_counter_v1"
         private const val KV_LAST_BACKUP_TS = "last_backup_ts_v1"
+        private const val KV_LAN_PAIRING_CODE = "lan_sync_pairing_code_v1"
+        private const val KV_LAN_PRODUCT_TS = "lan_sync_product_ts_v1"
     }
 
     val productsFlow: Flow<List<TileProduct>> =
@@ -743,26 +762,36 @@ class PosRepository(
     // Products
     suspend fun adjustProductStock(productId: String, delta: Int): Int? = withContext(Dispatchers.IO) {
         dao.adjustProductStock(productId, delta)
+        markProductsTouchedLocked(listOf(productId))
+        bumpSyncRevision()
         dao.getProductsSnapshot().find { it.id == productId }?.stock
     }
 
     suspend fun setProductStock(productId: String, stock: Int): Int = withContext(Dispatchers.IO) {
-        dao.setProductStock(productId, stock)
-        stock
+        val safeStock = stock.coerceAtLeast(0)
+        dao.setProductStock(productId, safeStock)
+        markProductsTouchedLocked(listOf(productId))
+        bumpSyncRevision()
+        safeStock
     }
 
     suspend fun upsertProduct(product: TileProduct) = withContext(Dispatchers.IO) {
         dao.upsertProduct(product.toEntity())
+        markProductsTouchedLocked(listOf(product.id))
+        bumpSyncRevision()
     }
 
     suspend fun updateProductPhoto(productId: String, imagePath: String): Boolean = withContext(Dispatchers.IO) {
         val current = dao.getProductsSnapshot().find { it.id == productId } ?: return@withContext false
         dao.upsertProduct(current.copy(image = imagePath.trim()))
+        markProductsTouchedLocked(listOf(productId))
+        bumpSyncRevision()
         true
     }
 
     suspend fun deleteProduct(productId: String) = withContext(Dispatchers.IO) {
         dao.deleteProductById(productId)
+        bumpSyncRevision()
     }
 
     // Invoices
@@ -840,6 +869,7 @@ class PosRepository(
             dao.putKv(AppKvEntity(KV_CART, "[]"))
             dao.putKv(AppKvEntity(KV_FREE_LINES, "[]"))
         }
+        bumpSyncRevision()
         SaleCommitResult(
             invoice = invoice,
             caisseMovement = createdCaisse,
@@ -1376,6 +1406,7 @@ class PosRepository(
     // Customers
     suspend fun upsertCustomer(customer: Customer) = withContext(Dispatchers.IO) {
         dao.upsertCustomer(customer.toEntity())
+        bumpSyncRevision()
     }
 
     suspend fun payCustomerDebt(
@@ -1740,6 +1771,7 @@ class PosRepository(
         var adjusted = 0
         var netDelta = 0
         var netValue = 0.0
+        val touchedIds = mutableListOf<String>()
         db.withTransaction {
             val all = dao.getProductsSnapshot().associateBy { it.id }
             countedStocks.forEach { (prodId, newCount) ->
@@ -1748,12 +1780,17 @@ class PosRepository(
                 val delta = safeCount - entity.stock
                 if (delta != 0) {
                     dao.upsertProduct(entity.copy(stock = safeCount))
+                    touchedIds.add(prodId)
                     adjusted += 1
                     netDelta += delta
                     val unitCost = if (entity.prixAchat > 0.0) entity.prixAchat else entity.prix
                     netValue += delta * entity.m2Carton.coerceAtLeast(1.0) * unitCost
                 }
             }
+        }
+        if (touchedIds.isNotEmpty()) {
+            markProductsTouchedLocked(touchedIds)
+            bumpSyncRevision()
         }
         InventoryAuditSummary(
             adjustedProducts = adjusted,
@@ -2190,6 +2227,344 @@ class PosRepository(
             }
             true
         }.getOrDefault(false)
+    }
+
+    // --- Local Hotspot / Wi-Fi LAN Sync ---
+
+    suspend fun getOrCreateLanPairingCode(): String = withContext(Dispatchers.IO) {
+        val existing = dao.getKv(KV_LAN_PAIRING_CODE)?.jsonValue?.trim().orEmpty()
+        if (existing.length == 4 && existing.all { it.isDigit() }) {
+            return@withContext existing
+        }
+        regenerateLanPairingCode()
+    }
+
+    suspend fun regenerateLanPairingCode(): String = withContext(Dispatchers.IO) {
+        val code = (1000 + SecureRandom().nextInt(9000)).toString()
+        dao.putKv(AppKvEntity(KV_LAN_PAIRING_CODE, code))
+        code
+    }
+
+    private suspend fun loadProductTimestampMap(): MutableMap<String, String> {
+        val raw = dao.getKv(KV_LAN_PRODUCT_TS)?.jsonValue.orEmpty()
+        val map = mutableMapOf<String, String>()
+        if (raw.isNotBlank()) {
+            runCatching {
+                val obj = JSONObject(raw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k)
+                    if (v.isNotBlank()) map[k] = v
+                }
+            }
+        }
+        return map
+    }
+
+    private suspend fun saveProductTimestampMap(map: Map<String, String>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        dao.putKv(AppKvEntity(KV_LAN_PRODUCT_TS, obj.toString()))
+    }
+
+    private suspend fun markProductsTouchedLocked(ids: Collection<String>, isoStamp: String = nowIso()) {
+        if (ids.isEmpty()) return
+        val map = loadProductTimestampMap()
+        ids.forEach { id -> if (id.isNotBlank()) map[id] = isoStamp }
+        saveProductTimestampMap(map)
+    }
+
+    private fun parseIsoToEpochMs(raw: String?): Long {
+        if (raw.isNullOrBlank()) return 0L
+        val patterns = arrayOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        )
+        for (pat in patterns) {
+            runCatching {
+                val sdf = SimpleDateFormat(pat, Locale.US)
+                sdf.timeZone = TimeZone.getTimeZone("UTC")
+                val dt = sdf.parse(raw)
+                if (dt != null) return dt.time
+            }
+        }
+        return 0L
+    }
+
+    private fun normalizeMatchKey(name: String, dimension: String): String {
+        val raw = "$name|$dimension".lowercase(Locale.ROOT)
+        val norm = Normalizer.normalize(raw, Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace('×', 'x')
+            .replace('/', 'x')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return norm
+    }
+
+    suspend fun exportLanSyncJson(): String = withContext(Dispatchers.IO) {
+        val tsMap = loadProductTimestampMap()
+        val productsArr = JSONArray().apply {
+            dao.getProductsSnapshot().map { it.toModel() }.forEach { p ->
+                val stamp = tsMap[p.id]
+                put(JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("usine", p.usine)
+                    put("dimension", p.dimension)
+                    put("m2Carton", p.m2Carton)
+                    put("m2_carton", p.m2Carton)
+                    put("pcs", p.pcs)
+                    put("prix", p.prix)
+                    put("prixAchat", p.prixAchat)
+                    put("stock", p.stock)
+                    put("color", p.color)
+                    put("colorName", p.colorName)
+                    put("image", p.image)
+                    put("finition", p.finition)
+                    put("choix", p.choix)
+                    put("categorie", p.categorie)
+                    put("description", p.description)
+                    put("pricingUnit", p.pricingUnit)
+                    put("prixPiece", p.prixPiece)
+                    if (!stamp.isNullOrBlank()) {
+                        put("updatedAt", stamp)
+                        put("stockUpdatedAt", stamp)
+                    }
+                })
+            }
+        }
+
+        val customersArr = JSONArray().apply {
+            dao.getCustomersSnapshot().forEach { c ->
+                put(JSONObject().apply {
+                    put("id", c.id)
+                    put("nom", c.nom)
+                    put("tel", c.tel)
+                    put("adresse", c.adresse)
+                    put("dette", c.dette)
+                    put("totalAchats", c.totalAchats)
+                })
+            }
+        }
+
+        val invoicesArr = JSONArray().apply {
+            dao.getInvoicesSnapshot().take(250).forEach { inv ->
+                put(JSONObject().apply {
+                    put("id", inv.id)
+                    put("reference", inv.reference)
+                    put("date", inv.date)
+                    put("vendeur", inv.vendeur)
+                    put("vendeurTel", inv.vendeurTel)
+                    put("magasin", inv.magasin)
+                    put("client", runCatching { JSONObject(inv.clientJson) }.getOrElse { JSONObject() })
+                    put("articles", runCatching { JSONArray(inv.articlesJson) }.getOrElse { JSONArray() })
+                    put("lignesLibres", runCatching { JSONArray(inv.lignesLibresJson) }.getOrElse { JSONArray() })
+                    put("totalBrut", inv.totalBrut)
+                    put("remise", inv.remise)
+                    put("totalNet", inv.totalNet)
+                    put("montantPaye", inv.montantPaye)
+                    put("resteAPayer", inv.resteAPayer)
+                    put("modePaiement", inv.modePaiement)
+                    put("statut", inv.statut)
+                    put("notes", inv.notes)
+                    put("hidePrices", inv.hidePrices)
+                    put("hideDetails", inv.hideDetails)
+                    put("whatsappSentBeforePrint", inv.whatsappSentBeforePrint)
+                })
+            }
+        }
+
+        val caisseArr = JSONArray().apply {
+            dao.getCaisseSnapshot().take(250).forEach { m ->
+                put(JSONObject().apply {
+                    put("id", m.id)
+                    put("date", m.date)
+                    put("type", m.type)
+                    put("motif", m.motif)
+                    put("montant", m.montant)
+                    put("auteur", m.auteur)
+                    put("referenceFacture", m.referenceFacture ?: JSONObject.NULL)
+                })
+            }
+        }
+
+        JSONObject().apply {
+            put("ok", true)
+            put("app", "casaceram-pos")
+            put("rev", currentSyncRevision)
+            put("device", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+            put("updatedAt", nowIso())
+            put("products", productsArr)
+            put("customers", customersArr)
+            put("invoices", invoicesArr)
+            put("caisseMovements", caisseArr)
+        }.toString()
+    }
+
+    suspend fun mergeLanSyncJson(rawJson: String): LanSyncMergeSummary = withContext(Dispatchers.IO) {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return@withContext LanSyncMergeSummary()
+        var updatedProducts = 0
+        var addedProducts = 0
+        var addedCustomers = 0
+        var addedInvoices = 0
+
+        val tsMap = loadProductTimestampMap()
+        val existingProducts = dao.getProductsSnapshot()
+        val byId = existingProducts.associateBy { it.id }.toMutableMap()
+        val byKey = existingProducts.associateBy { normalizeMatchKey(it.name, it.dimension) }.toMutableMap()
+
+        db.withTransaction {
+            root.optJSONArray("products")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val incomingId = o.optString("id").trim()
+                    val incomingName = o.optString("name").trim()
+                    if (incomingId.isBlank() || incomingName.isBlank()) continue
+                    val incomingDim = o.optString("dimension").trim()
+                    val remoteTsStr = o.optString("stockUpdatedAt")
+                        .ifBlank { o.optString("updatedAt") }
+                        .trim()
+                    val remoteTsMs = parseIsoToEpochMs(remoteTsStr)
+
+                    val existing = byId[incomingId] ?: byKey[normalizeMatchKey(incomingName, incomingDim)]
+                    val incomingStock = o.optInt("stock", existing?.stock ?: 0).coerceAtLeast(0)
+                    val incomingM2 = when {
+                        o.has("m2Carton") && !o.isNull("m2Carton") -> o.optDouble("m2Carton", existing?.m2Carton ?: 1.0)
+                        o.has("m2_carton") && !o.isNull("m2_carton") -> o.optDouble("m2_carton", existing?.m2Carton ?: 1.0)
+                        else -> existing?.m2Carton ?: 1.0
+                    }.coerceAtLeast(0.01)
+
+                    if (existing != null) {
+                        val localTsMs = parseIsoToEpochMs(tsMap[existing.id])
+                        val incomingIsNewer = remoteTsMs > 0L && (localTsMs == 0L || remoteTsMs > localTsMs)
+                        if (incomingIsNewer) {
+                            val nextPrix = o.optDouble("prix", existing.prix).coerceAtLeast(0.0)
+                            val nextPrixPiece = o.optDouble("prixPiece", existing.prixPiece).coerceAtLeast(0.0)
+                            val nextImage = o.optString("image", "").trim().ifBlank { existing.image }
+                            val updated = existing.copy(
+                                stock = incomingStock,
+                                m2Carton = incomingM2,
+                                prix = nextPrix,
+                                prixPiece = nextPrixPiece,
+                                image = nextImage
+                            )
+                            if (updated != existing) {
+                                dao.upsertProduct(updated)
+                                byId[existing.id] = updated
+                                updatedProducts += 1
+                            }
+                            if (remoteTsStr.isNotBlank()) {
+                                tsMap[existing.id] = remoteTsStr
+                            }
+                        }
+                    } else if (remoteTsMs > 0L) {
+                        // Only insert newly created PC products that have an explicit timestamp
+                        val newProd = TileProduct(
+                            id = incomingId,
+                            name = incomingName,
+                            usine = o.optString("usine", "").trim(),
+                            dimension = incomingDim,
+                            m2Carton = incomingM2,
+                            pcs = o.optInt("pcs", 1).coerceAtLeast(1),
+                            prix = o.optDouble("prix", 0.0).coerceAtLeast(0.0),
+                            prixAchat = o.optDouble("prixAchat", 0.0).coerceAtLeast(0.0),
+                            stock = incomingStock,
+                            color = o.optString("color", "#94a3b8"),
+                            colorName = o.optString("colorName", "Gris"),
+                            image = o.optString("image", "").trim(),
+                            finition = o.optString("finition", "Brillant"),
+                            choix = o.optString("choix", "1er Choix"),
+                            categorie = o.optString("categorie", "faience"),
+                            description = o.optString("description", ""),
+                            pricingUnit = o.optString("pricingUnit", "carton"),
+                            prixPiece = o.optDouble("prixPiece", 0.0).coerceAtLeast(0.0)
+                        ).toEntity()
+                        dao.upsertProduct(newProd)
+                        byId[newProd.id] = newProd
+                        byKey[normalizeMatchKey(newProd.name, newProd.dimension)] = newProd
+                        tsMap[newProd.id] = remoteTsStr
+                        addedProducts += 1
+                    }
+                }
+            }
+
+            root.optJSONArray("customers")?.let { arr ->
+                val existingCustIds = dao.getCustomersSnapshot().map { it.id }.toHashSet()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val cid = o.optString("id").trim()
+                    val cnom = o.optString("nom").trim()
+                    if (cid.isBlank() || cnom.isBlank() || existingCustIds.contains(cid)) continue
+                    dao.upsertCustomer(
+                        Customer(
+                            id = cid,
+                            nom = cnom,
+                            tel = o.optString("tel", ""),
+                            adresse = o.optString("adresse", ""),
+                            dette = o.optDouble("dette", 0.0).coerceAtLeast(0.0),
+                            totalAchats = o.optDouble("totalAchats", 0.0).coerceAtLeast(0.0)
+                        ).toEntity()
+                    )
+                    existingCustIds.add(cid)
+                    addedCustomers += 1
+                }
+            }
+
+            root.optJSONArray("invoices")?.let { arr ->
+                val existingInvIds = dao.getInvoicesSnapshot().map { it.id }.toHashSet()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val invId = o.optString("id").trim()
+                    val ref = o.optString("reference").trim()
+                    if (invId.isBlank() || ref.isBlank() || existingInvIds.contains(invId)) continue
+                    val clientObj = o.optJSONObject("client") ?: JSONObject().put("nom", "Client Comptoir")
+                    val articlesArr = o.optJSONArray("articles") ?: JSONArray()
+                    val freeArr = o.optJSONArray("lignesLibres") ?: JSONArray()
+                    dao.upsertInvoice(
+                        com.example.data.local.InvoiceEntity(
+                            id = invId,
+                            reference = ref,
+                            date = o.optString("date", nowIso()),
+                            vendeur = o.optString("vendeur", "Kader"),
+                            magasin = o.optString("magasin", "Depot"),
+                            clientJson = clientObj.toString(),
+                            articlesJson = articlesArr.toString(),
+                            lignesLibresJson = freeArr.toString(),
+                            totalBrut = o.optDouble("totalBrut", 0.0).coerceAtLeast(0.0),
+                            remise = o.optDouble("remise", 0.0).coerceAtLeast(0.0),
+                            totalNet = o.optDouble("totalNet", 0.0).coerceAtLeast(0.0),
+                            montantPaye = o.optDouble("montantPaye", 0.0).coerceAtLeast(0.0),
+                            resteAPayer = o.optDouble("resteAPayer", 0.0).coerceAtLeast(0.0),
+                            modePaiement = o.optString("modePaiement", "Espèces"),
+                            statut = o.optString("statut", "Payée"),
+                            notes = o.optString("notes", ""),
+                            vendeurTel = o.optString("vendeurTel", ""),
+                            hidePrices = o.optBoolean("hidePrices", false),
+                            hideDetails = o.optBoolean("hideDetails", false),
+                            whatsappSentBeforePrint = o.optBoolean("whatsappSentBeforePrint", false)
+                        )
+                    )
+                    existingInvIds.add(invId)
+                    addedInvoices += 1
+                }
+            }
+        }
+
+        if (updatedProducts > 0 || addedProducts > 0) {
+            saveProductTimestampMap(tsMap)
+        }
+        val summary = LanSyncMergeSummary(
+            updatedProducts = updatedProducts,
+            addedProducts = addedProducts,
+            addedCustomers = addedCustomers,
+            addedInvoices = addedInvoices
+        )
+        if (summary.totalChanges > 0) {
+            bumpSyncRevision()
+        }
+        summary
     }
 
     private fun nowIso(): String {

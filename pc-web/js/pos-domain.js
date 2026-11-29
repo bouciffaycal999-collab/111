@@ -1148,20 +1148,46 @@ export function parseProductFinitions(product) {
   return out;
 }
 
+export function normalizeDimensionKey(dimension) {
+  const raw = String(dimension || "").trim();
+  if (!raw) return "";
+  const m = raw.match(/(\d+(?:[.,]\d+)?)\s*[×xX*\/]\s*(\d+(?:[.,]\d+)?)/);
+  if (m) {
+    return `${m[1].replace(",", ".")}×${m[2].replace(",", ".")}`;
+  }
+  return normalizeTextFr(raw).replace(/\s+/g, "");
+}
+
+export function isSafeImageDataUrl(src) {
+  const s = String(src || "").trim();
+  if (!s) return false;
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(s)) return true;
+  if (/^(\.\/|\/)?assets\/[A-Za-z0-9._/-]+\.(png|jpg|jpeg|webp)$/i.test(s)) return true;
+  return false;
+}
+
 export function isMotifProduct(product) {
-  const n = normalizeTextFr(`${product?.name || ""} ${product?.categorie || ""}`);
-  return n.includes("motif") || n.includes("decor") || n.includes("listel");
+  if (!product) return false;
+  const n = normalizeTextFr(`${product.name || ""} ${product.categorie || ""} ${product.description || ""}`);
+  return n.includes("motif") || n.includes("decor");
 }
 
 export function isLargeFormatPieceDimension(dimension) {
-  const d = normalizeTextFr(dimension).replace(/\s+/g, "");
-  return d === "120/60" || d === "60/120" || d === "80/80" || /120\s*[×x\/]\s*60|60\s*[×x\/]\s*120|80\s*[×x\/]\s*80/i.test(String(dimension || ""));
+  const d = normalizeDimensionKey(dimension);
+  return (
+    d === "120×60" ||
+    d === "60×120" ||
+    d === "80×80" ||
+    /120\s*[×x\/]\s*60|60\s*[×x\/]\s*120|80\s*[×x\/]\s*80/i.test(String(dimension || ""))
+  );
 }
 
-export function isNoStockTrackedProduct(product) {
+export function isAccessoryProduct(product) {
   if (!product) return false;
+  const cat = normalizeTextFr(product.categorie || "");
+  if (cat === "plinthe" || cat === "frise" || cat === "courdon" || cat === "listel") return true;
   const n = normalizeTextFr(`${product.name || ""} ${product.categorie || ""} ${product.dimension || ""}`);
-  const dim = normalizeTextFr(product.dimension || "").replace(/\s+/g, "");
+  const dim = normalizeDimensionKey(product.dimension || "");
   return (
     n.includes("plinthe") ||
     n.includes("pleinthe") ||
@@ -1172,32 +1198,29 @@ export function isNoStockTrackedProduct(product) {
     n.includes("cordon") ||
     n.includes("listel") ||
     n.includes("baguette") ||
-    dim === "8/60" ||
-    dim === "8/45" ||
-    dim === "8/33" ||
-    dim === "9/45" ||
-    dim === "10/60" ||
-    dim === "2/60" ||
-    dim === "3/60" ||
-    dim === "2/30"
+    dim === "8×60" ||
+    dim === "8×45" ||
+    dim === "8×33" ||
+    dim === "9×45" ||
+    dim === "10×60" ||
+    dim === "2×60" ||
+    dim === "3×60" ||
+    dim === "2×30"
   );
+}
+
+export function isNoStockTrackedProduct(product) {
+  return isAccessoryProduct(product);
 }
 
 export function isPieceOnlyProduct(product) {
   if (!product) return false;
   if (String(product.pricingUnit || "").toLowerCase() === "piece") return true;
   if (isLargeFormatPieceDimension(product.dimension)) return true;
+  if (isAccessoryProduct(product)) return true;
+  if (isMotifProduct(product)) return true;
   const n = normalizeTextFr(`${product.name || ""} ${product.categorie || ""}`);
   return (
-    n.includes("motif") ||
-    n.includes("plinthe") ||
-    n.includes("pleinthe") ||
-    n.includes("frise") ||
-    n.includes("frize") ||
-    n.includes("friza") ||
-    n.includes("courdon") ||
-    n.includes("cordon") ||
-    n.includes("baguette") ||
     n.includes("marche") ||
     n.includes("contre marche")
   );
@@ -1211,6 +1234,9 @@ export function canonicalDesktopUsine(raw) {
     norm === "divers" ||
     norm.includes("plinthe") ||
     norm.includes("pleinthe") ||
+    norm.includes("frise") ||
+    norm.includes("courdon") ||
+    norm.includes("accessoire") ||
     norm === "n/a" ||
     norm === "autre"
   ) {
@@ -1275,6 +1301,8 @@ export function computeDesktopCascadingFacets(
   { search = "", usine = "Toutes", dimension = "Toutes", color = "Toutes", finitions = [], finition = "Toutes", motifOnly = false }
 ) {
   const q = normalizeTextFr(search);
+  const qTokens = q ? q.split(" ").filter(Boolean) : [];
+  const targetDimKey = dimension !== "Toutes" ? normalizeDimensionKey(dimension) : "";
   const selectedFins = Array.isArray(finitions) && finitions.length > 0
     ? finitions.map((f) => normalizeFinitionLabel(f)).filter(Boolean)
     : finition && finition !== "Toutes"
@@ -1284,20 +1312,32 @@ export function computeDesktopCascadingFacets(
   const matchesBase = (p, skip) => {
     if (motifOnly && !isMotifProduct(p)) return false;
     const pFins = parseProductFinitions(p);
-    if (q) {
-      const hay = normalizeTextFr(`${p.name} ${p.usine} ${p.dimension} ${p.colorName || ""} ${pFins.join(" ")}`);
-      if (!q.split(" ").every((tok) => hay.includes(tok))) return false;
+    if (qTokens.length > 0) {
+      const dimSlash = String(p.dimension || "").replace(/[×xX]/g, "/");
+      const hay = normalizeTextFr(
+        `${p.name} ${p.usine} ${p.dimension} ${dimSlash} ${p.colorName || ""} ${p.categorie || ""} ${pFins.join(" ")}`
+      );
+      if (!qTokens.every((tok) => hay.includes(tok))) return false;
     }
-    const pUsine = canonicalDesktopUsine(p.usine);
-    if (skip !== "usine" && usine !== "Toutes" && pUsine !== canonicalDesktopUsine(usine)) return false;
-    if (skip !== "dimension" && dimension !== "Toutes" && String(p.dimension || "").trim() !== dimension) return false;
+    const pUsine = isAccessoryProduct(p) ? "" : canonicalDesktopUsine(p.usine);
+    if (skip !== "usine" && usine !== "Toutes") {
+      if (usine === "ACCESSOIRES") {
+        if (!isAccessoryProduct(p)) return false;
+      } else if (pUsine !== canonicalDesktopUsine(usine)) {
+        return false;
+      }
+    }
+    if (skip !== "dimension" && targetDimKey) {
+      const pDimKey = normalizeDimensionKey(p.dimension);
+      const pNameDim = normalizeDimensionKey(p.name);
+      if (pDimKey !== targetDimKey && !pNameDim.includes(targetDimKey)) return false;
+    }
     if (skip !== "color" && color !== "Toutes") {
       const spec = resolveDesktopTileColorSpec(p);
       if (!spec || (spec.baseLabel !== color && spec.label !== color)) return false;
     }
     if (skip !== "finition" && selectedFins.length > 0) {
       const pFinKeys = new Set(pFins.map((f) => normalizeTextFr(f)));
-      // Support matching "Rectifié Poli" if both Rectifié & Poli are selected or vice versa
       const matchesAll = selectedFins.every((req) => {
         const rk = normalizeTextFr(req);
         if (pFinKeys.has(rk)) return true;
@@ -1310,9 +1350,43 @@ export function computeDesktopCascadingFacets(
     return true;
   };
 
-  // Always include all existing factories, dimensions, and finishes dynamically from catalog
-  const allUsinesSet = new Set(products.map((p) => canonicalDesktopUsine(p.usine)).filter(Boolean));
-  const allDimsSet = new Set(products.map((p) => String(p.dimension || "").trim()).filter(Boolean));
+  // Canonical sets (deduplicating 30/60 vs 30×60)
+  const usineCounts = new Map();
+  const dimByKey = new Map();
+  const dimCounts = new Map();
+  let accessoryCount = 0;
+
+  const baseForFacets = products.filter((p) => {
+    if (motifOnly && !isMotifProduct(p)) return false;
+    return true;
+  });
+
+  for (const p of baseForFacets) {
+    if (isAccessoryProduct(p)) {
+      accessoryCount += 1;
+    } else {
+      const u = canonicalDesktopUsine(p.usine);
+      if (u) usineCounts.set(u, (usineCounts.get(u) || 0) + 1);
+    }
+    const dk = normalizeDimensionKey(p.dimension);
+    if (dk) {
+      if (!dimByKey.has(dk)) dimByKey.set(dk, dk);
+      dimCounts.set(dk, (dimCounts.get(dk) || 0) + 1);
+    }
+  }
+  // Also include all catalog usines/dims so newly added items appear immediately
+  for (const p of products) {
+    if (!isAccessoryProduct(p)) {
+      const u = canonicalDesktopUsine(p.usine);
+      if (u && !usineCounts.has(u)) usineCounts.set(u, 0);
+    }
+    const dk = normalizeDimensionKey(p.dimension);
+    if (dk && !dimByKey.has(dk)) {
+      dimByKey.set(dk, dk);
+      dimCounts.set(dk, 0);
+    }
+  }
+
   const allFinsOrdered = [...FINISH_OPTIONS.map((f) => f.label)];
   const allFinsSeen = new Set(allFinsOrdered.map((f) => normalizeTextFr(f)));
   for (const p of products) {
@@ -1325,15 +1399,124 @@ export function computeDesktopCascadingFacets(
     }
   }
 
+  const matchesQueryText = (label) => {
+    if (qTokens.length === 0) return false;
+    const normLbl = normalizeTextFr(String(label || "").replace(/[×xX]/g, "/"));
+    const normLblRaw = normalizeTextFr(String(label || ""));
+    return qTokens.some(
+      (tok) =>
+        tok.length >= 2 &&
+        (normLbl.includes(tok) || normLblRaw.includes(tok) || tok.includes(normLblRaw))
+    );
+  };
+
+  const rawUsines = Array.from(usineCounts.keys()).sort((a, b) => {
+    const am = matchesQueryText(a) ? 0 : 1;
+    const bm = matchesQueryText(b) ? 0 : 1;
+    if (am !== bm) return am - bm;
+    return a.localeCompare(b, "fr");
+  });
+  const usines = ["Toutes", ...rawUsines, ...(accessoryCount > 0 ? ["ACCESSOIRES"] : [])];
+
+  const rawDims = Array.from(dimByKey.values()).sort((a, b) => {
+    const am = matchesQueryText(a) ? 0 : 1;
+    const bm = matchesQueryText(b) ? 0 : 1;
+    if (am !== bm) return am - bm;
+    return a.localeCompare(b, "fr", { numeric: true });
+  });
+  const dims = ["Toutes", ...rawDims];
+
   const colorPool = products.filter((p) => matchesBase(p, "color"));
-  const usines = ["Toutes", ...Array.from(allUsinesSet).sort((a, b) => a.localeCompare(b, "fr"))];
-  const dims = ["Toutes", ...Array.from(allDimsSet).sort((a, b) => a.localeCompare(b, "fr", { numeric: true }))];
   const colorLabelsPresent = new Set(colorPool.map((p) => resolveDesktopTileColorSpec(p)?.baseLabel).filter(Boolean));
-  const colors = ["Toutes", ...CASACERAM_COLOR_SPECS.map((s) => s.label).filter((lbl) => colorLabelsPresent.has(lbl))];
-  const availableFinitions = allFinsOrdered;
+  const rawColors = CASACERAM_COLOR_SPECS.map((s) => s.label)
+    .filter((lbl) => colorLabelsPresent.has(lbl))
+    .sort((a, b) => {
+      const am = matchesQueryText(a) ? 0 : 1;
+      const bm = matchesQueryText(b) ? 0 : 1;
+      return am - bm;
+    });
+  const colors = ["Toutes", ...rawColors];
+
+  const availableFinitions = [...allFinsOrdered].sort((a, b) => {
+    const am = matchesQueryText(a) ? 0 : 1;
+    const bm = matchesQueryText(b) ? 0 : 1;
+    return am - bm;
+  });
+
   const filtered = products.filter((p) => matchesBase(p, null));
 
-  return { usines, dims, colors, finitions: availableFinitions, filtered };
+  // Build unified Smart Jetons bar (sticky single row) where search matches ALWAYS jump to index 0!
+  const smartChips = [];
+  const pushChip = (chip) => {
+    if (!smartChips.some((c) => c.kind === chip.kind && c.value === chip.value)) {
+      smartChips.push(chip);
+    }
+  };
+
+  // 1) Matched chips from search (e.g. typing "bati" pins 🏭 BATI right at position 0!)
+  if (qTokens.length > 0) {
+    for (const u of rawUsines) {
+      if (matchesQueryText(u)) {
+        pushChip({ kind: "usine", value: u, label: u, icon: "🏭", matched: true, active: usine === u, count: usineCounts.get(u) || 0 });
+      }
+    }
+    if (matchesQueryText("plinthe frise courdon accessoire") && accessoryCount > 0) {
+      pushChip({ kind: "usine", value: "ACCESSOIRES", label: "Accessoires", icon: "🧰", matched: true, active: usine === "ACCESSOIRES", count: accessoryCount });
+    }
+    for (const d of rawDims) {
+      if (matchesQueryText(d)) {
+        pushChip({ kind: "dim", value: d, label: d, icon: "📐", matched: true, active: targetDimKey === normalizeDimensionKey(d), count: dimCounts.get(d) || 0 });
+      }
+    }
+    for (const f of availableFinitions) {
+      if (matchesQueryText(f)) {
+        pushChip({ kind: "fin", value: f, label: f, icon: "✨", matched: true, active: selectedFins.includes(f) });
+      }
+    }
+    for (const c of rawColors) {
+      if (matchesQueryText(c)) {
+        const cSpec = CASACERAM_COLOR_SPECS.find((s) => s.label === c);
+        pushChip({ kind: "color", value: c, label: c, icon: "🎨", dot: cSpec?.cardBg, matched: true, active: color === c });
+      }
+    }
+  }
+
+  // 2) Active filter chips stay pinned right after matched chips
+  if (usine !== "Toutes") {
+    pushChip({
+      kind: "usine",
+      value: usine,
+      label: usine === "ACCESSOIRES" ? "Accessoires" : usine,
+      icon: usine === "ACCESSOIRES" ? "🧰" : "🏭",
+      matched: false,
+      active: true,
+    });
+  }
+  if (dimension !== "Toutes") {
+    pushChip({ kind: "dim", value: dimension, label: dimension, icon: "📐", matched: false, active: true });
+  }
+  for (const f of selectedFins) {
+    pushChip({ kind: "fin", value: f, label: f, icon: "✨", matched: false, active: true });
+  }
+  if (color !== "Toutes") {
+    const cSpec = CASACERAM_COLOR_SPECS.find((s) => s.label === color);
+    pushChip({ kind: "color", value: color, label: color, icon: "🎨", dot: cSpec?.cardBg, matched: false, active: true });
+  }
+
+  // 3) Top frequent Usines & Dimensions for instant 1-tap access
+  const topUsines = [...rawUsines].sort((a, b) => (usineCounts.get(b) || 0) - (usineCounts.get(a) || 0));
+  for (const u of topUsines) {
+    pushChip({ kind: "usine", value: u, label: u, icon: "🏭", matched: false, active: usine === u, count: usineCounts.get(u) || 0 });
+  }
+  if (accessoryCount > 0) {
+    pushChip({ kind: "usine", value: "ACCESSOIRES", label: "Accessoires", icon: "🧰", matched: false, active: usine === "ACCESSOIRES", count: accessoryCount });
+  }
+  const topDims = [...rawDims].sort((a, b) => (dimCounts.get(b) || 0) - (dimCounts.get(a) || 0));
+  for (const d of topDims.slice(0, 10)) {
+    pushChip({ kind: "dim", value: d, label: d, icon: "📐", matched: false, active: targetDimKey === normalizeDimensionKey(d), count: dimCounts.get(d) || 0 });
+  }
+
+  return { usines, dims, colors, finitions: availableFinitions, smartChips, filtered };
 }
 
 // --- Robust French/Decimal Number Parser & Guided Article Libre Designation ---
@@ -1367,7 +1550,7 @@ export function buildGuidedFreeDesignation({ dimension = "", usine = "", modelNa
   return parts.join(" • ").trim();
 }
 
-// --- DDS Auto-Plinthe Generator (ONLY when category is Dalle de Sol / DDS) ---
+// --- DDS Auto-Plinthe Generator (ONLY when category is Dalle de Sol / DDS — Accessoire SANS USINE) ---
 
 export function buildAssociatedDdsPlinthe(product) {
   if (!product) return null;
@@ -1381,11 +1564,13 @@ export function buildAssociatedDdsPlinthe(product) {
     cat === "motif" ||
     cat === "plinthe" ||
     cat === "frise" ||
+    cat === "courdon" ||
     cat === "divers" ||
     normName.includes("plinthe") ||
     normName.includes("pleinthe") ||
     normName.includes("frise") ||
     normName.includes("frize") ||
+    normName.includes("courdon") ||
     normName.includes("motif");
 
   if (isExplicitNonDds) return null;
@@ -1407,7 +1592,7 @@ export function buildAssociatedDdsPlinthe(product) {
   return {
     id: makeId("p_plinthe"),
     name: `PLINTHE ${baseName}`,
-    usine: product.usine || "DDS",
+    usine: "",
     dimension: `8×${lengthCm}`,
     m2Carton: 1,
     pcs: 1,
@@ -1424,6 +1609,7 @@ export function buildAssociatedDdsPlinthe(product) {
     description: `Plinthe associée automatiquement à ${baseName}`,
     pricingUnit: "piece",
     prixPiece: 120,
+    updatedAt: nowIso(),
   };
 }
 
@@ -1433,7 +1619,8 @@ export function formatCleanInvoiceDesignation(article) {
   const name = String(article?.name || "").trim();
   const normName = normalizeTextFr(name);
   const parts = [name];
-  const usine = canonicalDesktopUsine(article?.usine);
+  const isAcc = isAccessoryProduct(article);
+  const usine = isAcc ? "" : canonicalDesktopUsine(article?.usine);
   const dim = String(article?.dimension || "").trim();
   const normDimSlash = normalizeTextFr(dim.replace(/[×xX]/g, "/"));
   const normDimSpace = normalizeTextFr(dim.replace(/[×xX/]/g, " "));

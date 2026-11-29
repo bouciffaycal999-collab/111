@@ -59,6 +59,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SquareFoot
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Summarize
+import androidx.compose.material.icons.filled.WifiTethering
+import com.example.ui.components.LanSyncDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CardDefaults
@@ -255,8 +257,10 @@ private fun KaderPosSignedInContent(
     onConsumeNotificationTarget: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val lanSyncState by viewModel.lanSyncState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showMoreTabsSheet by remember { mutableStateOf(false) }
+    var showLanSyncDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(pendingNotificationTarget, state.isLoading, state.isLocked) {
         val (shouldOpen, invoiceId) = pendingNotificationTarget
@@ -397,6 +401,26 @@ private fun KaderPosSignedInContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 FilledTonalIconButton(
+                                    onClick = {
+                                        viewModel.refreshLanSyncEndpoints()
+                                        showLanSyncDialog = true
+                                    },
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = if (lanSyncState.isRunning) Emerald950 else Slate800,
+                                        contentColor = if (lanSyncState.isRunning) Emerald300 else Slate400
+                                    ),
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("topbar_lan_sync_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.WifiTethering,
+                                        contentDescription = "Synchronisation PC (Hotspot / Réseau Local)",
+                                        tint = if (lanSyncState.isRunning) Emerald300 else Slate400,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                FilledTonalIconButton(
                                     onClick = { viewModel.lockSession() },
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = if (isAdmin) Amber500 else BannerGold,
@@ -507,7 +531,8 @@ private fun KaderPosSignedInContent(
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     ActiveTabContent(
                         state = state,
-                        viewModel = viewModel
+                        viewModel = viewModel,
+                        onOpenLanSyncDialog = { showLanSyncDialog = true }
                     )
                 }
             }
@@ -659,13 +684,24 @@ private fun KaderPosSignedInContent(
                 onDismiss = { viewModel.closeNotificationsSheet() }
             )
         }
+
+        if (showLanSyncDialog) {
+            LanSyncDialog(
+                lanState = lanSyncState,
+                onToggleEnabled = { viewModel.setLanSyncEnabled(it) },
+                onRefreshIps = { viewModel.refreshLanSyncEndpoints() },
+                onRegenerateCode = { viewModel.regenerateLanPairingCode() },
+                onDismiss = { showLanSyncDialog = false }
+            )
+        }
     }
 }
 
 @Composable
 private fun ActiveTabContent(
     state: PosUiState,
-    viewModel: PosViewModel
+    viewModel: PosViewModel,
+    onOpenLanSyncDialog: () -> Unit
 ) {
     val perms = state.effectivePermissions
     val canViewPrixAchat = perms.canViewPrixAchat
@@ -873,7 +909,12 @@ private fun ActiveTabContent(
                 onExportArchivedCatalog = { onLoaded -> viewModel.loadArchivedCatalog(onLoaded) },
                 onImportSpreadsheetCatalog = { products, replaceAll -> viewModel.importSpreadsheetCatalog(products, replaceAll) },
                 onExportFullBackup = { viewModel.exportAndShareFullBackup(settingsCtx) },
-                onRestoreFullBackup = { raw -> viewModel.restoreFullBackupJson(raw) }
+                onRestoreFullBackup = { raw -> viewModel.restoreFullBackupJson(raw) },
+                lanSyncState = viewModel.lanSyncState.collectAsStateWithLifecycle().value,
+                onOpenLanSync = {
+                    viewModel.refreshLanSyncEndpoints()
+                    onOpenLanSyncDialog()
+                }
             )
         }
     }

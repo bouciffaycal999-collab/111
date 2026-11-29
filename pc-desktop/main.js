@@ -2,11 +2,12 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require("electron")
 const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
+const os = require("node:os");
 
 const APP_DATA_DIR = path.join(app.getPath("documents"), "Casaceram");
 const DB_FILE = path.join(APP_DATA_DIR, "casaceram-db.json");
 const BACKUPS_DIR = path.join(APP_DATA_DIR, "backups");
-const UI_ROOT = path.join(__dirname, "app-ui");
+const UI_ROOT = path.resolve(__dirname, "app-ui");
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -17,6 +18,7 @@ const MIME_TYPES = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
@@ -30,6 +32,24 @@ let lastBackupDateKey = "";
 function ensureDataDirs() {
   fs.mkdirSync(APP_DATA_DIR, { recursive: true });
   fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+}
+
+function getLocalNetworkInfo() {
+  const localIps = [];
+  const gatewayCandidates = new Set();
+  const ifaces = os.networkInterfaces();
+  for (const list of Object.values(ifaces)) {
+    for (const addr of list || []) {
+      if (addr.family === "IPv4" && !addr.internal && addr.address) {
+        localIps.push(addr.address);
+        const parts = addr.address.split(".");
+        if (parts.length === 4) {
+          gatewayCandidates.add(`${parts[0]}.${parts[1]}.${parts[2]}.1`);
+        }
+      }
+    }
+  }
+  return { localIps, gatewayCandidates: Array.from(gatewayCandidates) };
 }
 
 function readLocalDatabase() {
@@ -51,7 +71,7 @@ function writeLocalDatabase(snapshot) {
       ...snapshot,
       savedAt: new Date().toISOString(),
       appVersion: app.getVersion(),
-      platform: "windows-desktop",
+      platform: "desktop",
     },
     null,
     2
@@ -95,12 +115,15 @@ function startLocalUiServer() {
     const server = http.createServer((req, res) => {
       try {
         const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
-        let relPath = decodeURIComponent(reqUrl.pathname);
-        if (relPath === "/" || relPath === "") relPath = "/index.html";
-        const normalized = path.normalize(relPath).replace(/^(\.\.[/\\])+/, "");
-        const fullPath = path.join(UI_ROOT, normalized);
+        let relPath = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, "");
+        if (!relPath) relPath = "index.html";
+        const fullPath = path.resolve(UI_ROOT, relPath);
 
-        if (!fullPath.startsWith(UI_ROOT) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+        if (
+          (fullPath !== UI_ROOT && !fullPath.startsWith(UI_ROOT + path.sep)) ||
+          !fs.existsSync(fullPath) ||
+          fs.statSync(fullPath).isDirectory()
+        ) {
           res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
           res.end("Not Found");
           return;
@@ -173,12 +196,12 @@ async function createMainWindow() {
   const iconPath = path.join(__dirname, "assets", "icon.png");
 
   mainWindow = new BrowserWindow({
-    width: 1366,
-    height: 840,
+    width: 1400,
+    height: 860,
     minWidth: 1024,
     minHeight: 680,
-    title: "Casaceram POS — Windows 10",
-    backgroundColor: "#192742",
+    title: "Casaceram POS Pro",
+    backgroundColor: "#0c1015",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -221,7 +244,19 @@ ipcMain.handle("desktop:getInfo", () => {
     dataDir: APP_DATA_DIR,
     dbFile: DB_FILE,
     backupCount,
+    network: getLocalNetworkInfo(),
   };
+});
+
+ipcMain.handle("desktop:getNetworkInfo", () => {
+  return getLocalNetworkInfo();
+});
+
+ipcMain.handle("desktop:toggleFullscreen", () => {
+  if (!mainWindow) return { ok: false };
+  const next = !mainWindow.isFullScreen();
+  mainWindow.setFullScreen(next);
+  return { ok: true, isFullScreen: next };
 });
 
 ipcMain.handle("desktop:loadDb", () => {

@@ -1,7 +1,7 @@
 {
   "name": "casaceram-pos-desktop",
   "version": "1.0.0",
-  "description": "Casaceram POS — Application Bureau Windows 10 (Vente, Stock, Factures A4, Clients, Caisse)",
+  "description": "Casaceram POS Pro — Tableau de Bord Bureau & Réseau Local (Vente, Stock, Factures A4, Clients, Caisse, Synchro Téléphone)",
   "main": "main.js",
   "author": "Casaceram",
   "license": "UNLICENSED",

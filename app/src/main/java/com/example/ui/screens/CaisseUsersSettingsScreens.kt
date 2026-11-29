@@ -53,6 +53,8 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Warehouse
+import androidx.compose.material.icons.filled.WifiTethering
+import com.example.ui.LanSyncUiState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -177,7 +179,9 @@ fun SettingsScreen(
     onExportArchivedCatalog: ((List<TileProduct>) -> Unit) -> Unit = { it(emptyList()) },
     onImportSpreadsheetCatalog: (List<TileProduct>, Boolean) -> Unit = { _, _ -> },
     onExportFullBackup: () -> Unit = {},
-    onRestoreFullBackup: (String) -> Unit = {}
+    onRestoreFullBackup: (String) -> Unit = {},
+    lanSyncState: LanSyncUiState = LanSyncUiState(),
+    onOpenLanSync: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -305,6 +309,52 @@ fun SettingsScreen(
         }
 
         Column(modifier = Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Synchronisation PC (Hotspot / Réseau Local)
+            ElevatedCard(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.elevatedCardColors(containerColor = Slate900),
+                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(
+                            Icons.Default.WifiTethering,
+                            contentDescription = null,
+                            tint = if (lanSyncState.isRunning) Emerald400 else Amber400,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            "Synchronisation PC en Direct (Hotspot / Wi-Fi)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (lanSyncState.isRunning) Emerald400 else Amber400,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                    Text(
+                        text = if (lanSyncState.isRunning) {
+                            val ip = lanSyncState.endpoints.firstOrNull()?.displayAddress ?: "Activez le Hotspot"
+                            "Actif • IP : $ip • Code PC : ${lanSyncState.pairingCode}"
+                        } else {
+                            "Synchronisez automatiquement les quantités de stock entre votre téléphone et votre PC sans Internet externe."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400
+                    )
+                    Button(
+                        onClick = onOpenLanSync,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_open_lan_sync_btn"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (lanSyncState.isRunning) Emerald500 else Amber500,
+                            contentColor = Navy950
+                        )
+                    ) {
+                        Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Ouvrir Synchro PC (IP & Code)", fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+
             if (isAdmin) {
                 // Code PIN Administrateur (Modifiable à tout moment)
                 ElevatedCard(

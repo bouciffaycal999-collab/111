@@ -3,51 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CASACERAM POS — Application Bureau Windows 10</title>
+  <title>CASACERAM POS Pro — Tableau de Bord Universel</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div id="file-protocol-warning" class="auth-screen hidden">
-    <div class="auth-card">
-      <div class="brand" style="margin-bottom:16px">
+  <div id="file-protocol-warning" class="app-boot-splash" style="display:none">
+    <div class="card" style="max-width:540px;width:100%">
+      <div class="topbar-brand" style="margin-bottom:14px">
         <div class="brand-mark">CC</div>
         <div>
-          <div class="brand-title" style="color:var(--ink-primary)">CASACERAM POS — Windows 10</div>
-          <div class="brand-sub" style="color:var(--ink-muted)">Utilisez Casaceram-PC-Setup.exe ou Casaceram-PC-Portable.exe</div>
+          <div class="brand-title">CASACERAM POS Pro</div>
+          <div class="brand-sub">Compatible Web, Réseau Local (LAN) &amp; Application Bureau</div>
         </div>
       </div>
-      <div class="alert-banner warn" style="margin-bottom:14px">
-        <span>Vous avez ouvert <code>index.html</code> directement (<code>file://</code>). Google Sign-In nécessite <code>http://localhost</code>.</span>
+      <div class="alert-banner info" style="margin-bottom:12px">
+        <span>Lancez le serveur local ou ouvrez l'application bureau pour activer la sauvegarde automatique et la synchronisation Téléphone.</span>
       </div>
       <p style="color:var(--ink-secondary);margin-top:0">
-        Double-cliquez simplement sur <strong><code>Start_CERAMICA_PC.bat</code></strong> (Windows) ou lancez <code>./start_pc.sh</code> (Mac/Linux) dans le dossier <code>pc-web</code>.
-      </p>
-      <p style="color:var(--ink-muted);font-size:12.5px;margin-bottom:0">
-        Ou exécutez dans un terminal : <code>python -m http.server 8173</code> puis ouvrez <strong>http://localhost:8173</strong>.
-      </p>
-    </div>
-  </div>
-
-  <div id="legacy-browser-warning" class="auth-screen hidden">
-    <div class="auth-card">
-      <div class="brand" style="margin-bottom:16px">
-        <div class="brand-mark">CR</div>
-        <div>
-          <div class="brand-title" style="color:var(--ink-primary)">CERAMICA POS — PC</div>
-          <div class="brand-sub" style="color:var(--ink-muted)">Navigateur trop ancien détecté</div>
-        </div>
-      </div>
-      <div class="alert-banner warn" style="margin-bottom:14px">
-        <span>L'ancien navigateur Microsoft Edge de Windows 10 ne supporte pas la synchronisation Firebase moderne.</span>
-      </div>
-      <p style="color:var(--ink-secondary);margin-top:0">
-        Ouvrez <strong>Google Chrome</strong>, <strong>Mozilla Firefox</strong> ou mettez à jour Microsoft Edge, puis allez à l'adresse :
-      </p>
-      <p style="font-family:monospace;font-size:15px;font-weight:bold;color:#0F766E;margin-bottom:0">
-        http://localhost:8173
+        Double-cliquez sur <strong><code>Start_Casaceram_Web_LAN.bat</code></strong> ou exécutez <code>node server.mjs</code> dans le dossier <code>pc-web</code>, puis ouvrez <strong class="mono" style="color:#00d29a">http://localhost:8173</strong>.
       </p>
     </div>
   </div>
@@ -59,9 +35,7 @@
 
   <script>
     if (window.location.protocol === "file:") {
-      document.getElementById("file-protocol-warning").classList.remove("hidden");
-    } else if (navigator.userAgent.indexOf("Edge/") !== -1 || navigator.userAgent.indexOf("MSIE") !== -1 || navigator.userAgent.indexOf("Trident/") !== -1) {
-      document.getElementById("legacy-browser-warning").classList.remove("hidden");
+      document.getElementById("file-protocol-warning").style.display = "grid";
     }
   </script>
   <script type="module" src="./js/app.js"></script>

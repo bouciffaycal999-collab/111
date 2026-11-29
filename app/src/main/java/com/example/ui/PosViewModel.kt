@@ -36,6 +36,8 @@ import com.example.data.repository.PosRepository
 import com.example.util.ClosingMergeResult
 import com.example.util.DailyClosingReportEngine
 import com.example.util.FullBackupEngine
+import com.example.util.LanSyncEndpointInfo
+import com.example.util.LocalLanSyncServer
 import com.example.util.SaleSystemNotifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -44,6 +46,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -62,6 +65,15 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 import kotlin.math.roundToInt
+
+data class LanSyncUiState(
+    val isRunning: Boolean = false,
+    val port: Int = LocalLanSyncServer.DEFAULT_PORT,
+    val pairingCode: String = "",
+    val endpoints: List<LanSyncEndpointInfo> = emptyList(),
+    val lastPeerSyncText: String? = null,
+    val errorMessage: String? = null
+)
 
 data class CalculatorTarget(
     val product: TileProduct? = null,
@@ -167,6 +179,25 @@ class PosViewModel(
     private val cartMutex = Mutex()
     private var invoiceSearchJob: Job? = null
 
+    private val _lanSyncState = MutableStateFlow(LanSyncUiState())
+    val lanSyncState: StateFlow<LanSyncUiState> = _lanSyncState.asStateFlow()
+
+    private val lanSyncServer = LocalLanSyncServer(
+        repository = repository,
+        onPeerSynced = { summary ->
+            val timeStr = SimpleDateFormat("HH:mm:ss", Locale.FRANCE).format(Date())
+            val detail = if (summary.totalChanges > 0) {
+                "PC synchronisé à $timeStr (${summary.updatedProducts + summary.addedProducts} art., ${summary.addedInvoices} fact.)"
+            } else {
+                "PC connecté & à jour à $timeStr"
+            }
+            _lanSyncState.update { it.copy(lastPeerSyncText = detail, errorMessage = null) }
+        },
+        onError = { msg ->
+            _lanSyncState.update { it.copy(isRunning = false, errorMessage = msg) }
+        }
+    )
+
     init {
         viewModelScope.launch {
             isNetworkConnectedFlow.distinctUntilChanged().collect { online ->
@@ -176,6 +207,16 @@ class PosViewModel(
         viewModelScope.launch {
             repository.ensureSeeded()
             repository.setCurrentUserId("u_vendeur")
+            val code = repository.getOrCreateLanPairingCode()
+            val started = lanSyncServer.start()
+            val eps = LocalLanSyncServer.getDeviceLanEndpoints(lanSyncServer.port)
+            _lanSyncState.update {
+                it.copy(
+                    isRunning = started,
+                    pairingCode = code,
+                    endpoints = eps
+                )
+            }
             navState.update {
                 it.copy(
                     isReady = true,
@@ -185,6 +226,46 @@ class PosViewModel(
                 )
             }
         }
+    }
+
+    fun setLanSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (enabled) {
+                val code = repository.getOrCreateLanPairingCode()
+                val ok = lanSyncServer.start()
+                val eps = LocalLanSyncServer.getDeviceLanEndpoints(lanSyncServer.port)
+                _lanSyncState.update {
+                    it.copy(
+                        isRunning = ok,
+                        pairingCode = code,
+                        endpoints = eps,
+                        errorMessage = if (ok) null else it.errorMessage
+                    )
+                }
+            } else {
+                lanSyncServer.stop()
+                _lanSyncState.update { it.copy(isRunning = false, errorMessage = null) }
+            }
+        }
+    }
+
+    fun refreshLanSyncEndpoints() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val eps = LocalLanSyncServer.getDeviceLanEndpoints(lanSyncServer.port)
+            _lanSyncState.update { it.copy(endpoints = eps) }
+        }
+    }
+
+    fun regenerateLanPairingCode() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val newCode = repository.regenerateLanPairingCode()
+            _lanSyncState.update { it.copy(pairingCode = newCode) }
+        }
+    }
+
+    override fun onCleared() {
+        lanSyncServer.stop()
+        super.onCleared()
     }
 
     fun loadMoreInvoices() {
