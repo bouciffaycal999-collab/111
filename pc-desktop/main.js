@@ -178,7 +178,7 @@ async function createMainWindow() {
     minWidth: 1024,
     minHeight: 680,
     title: "Casaceram POS — Windows 10",
-    backgroundColor: "#070C17",
+    backgroundColor: "#192742",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),

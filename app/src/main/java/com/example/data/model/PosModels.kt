@@ -2143,6 +2143,7 @@ fun resolveDefaultPricingUnitForDimension(dimension: String): String = when {
     isFrise10x60(dimension) -> "piece"
     isCordonDimension(dimension) -> "piece"
     isTile120x60(dimension) -> "piece"
+    normalizeDimensionKey(dimension) == "80/80" -> "piece"
     else -> "carton"
 }
 

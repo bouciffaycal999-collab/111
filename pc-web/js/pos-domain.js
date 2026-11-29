@@ -4,7 +4,7 @@
 export const FIREBASE_PROJECT_ID = "ace-project-498620";
 export const FIRESTORE_DATABASE_ID = "ai-studio-android-82d1216f-37fc-468a-a33f-aa7c2903aaec";
 
-export const SITES = ["Depot"];
+export const SITES = ["Depot", "Magasin Ihab", "Magasin Zohir"];
 
 export const ALL_TABS = [
   "pos",
@@ -26,7 +26,6 @@ export const FINISH_OPTIONS = [
   { key: "rectifie_poli", label: "Rectifié Poli" },
   { key: "extra_poli", label: "Extra Poli" },
   { key: "relief_3d", label: "Relief 3D" },
-  { key: "semi_mat", label: "Semi-Mat" },
 ];
 
 export const MANAGER_TABS = [...ALL_TABS];
@@ -143,13 +142,7 @@ export const DEFAULT_CUSTOMERS = [
   { id: "c4", nom: "Khaled Berrached", tel: "0555 90 80 70", adresse: "Ain Temouchent", dette: 62000, totalAchats: 750000 },
 ];
 
-export const DEFAULT_SUPPLIERS = [
-  { id: "f1", nom: "Sarl Usine BCRAM Céramique", contact: "Direction Commerciale", tel: "041 55 66 77", adresse: "Zone Industrielle Oran", usineRepresentee: "BCRAM", soldeDette: 320000, totalAchats: 1850000 },
-  { id: "f2", nom: "NOVA Céramique Oran", contact: "M. Kaddour", tel: "0550 77 88 99", adresse: "Es-Sénia, Oran", usineRepresentee: "NOVA", soldeDette: 150000, totalAchats: 1200000 },
-  { id: "f3", nom: "CEVICO Céramique Tlemcen", contact: "Service Vente Usine", tel: "043 22 33 44", adresse: "Zone Industrielle Remchi", usineRepresentee: "CEVICO", soldeDette: 0, totalAchats: 890000 },
-  { id: "f4", nom: "Comptoir National Céramique NCM", contact: "M. Boumediene", tel: "0662 11 22 33", adresse: "Sidi Bel Abbès", usineRepresentee: "NCM", soldeDette: 85000, totalAchats: 650000 },
-  { id: "f5", nom: "BATI Céramique Alger", contact: "Représentant Ouest", tel: "0771 33 44 55", adresse: "Rouiba, Alger", usineRepresentee: "BATI", soldeDette: 210000, totalAchats: 2400000 },
-];
+export const DEFAULT_SUPPLIERS = [];
 
 export const DIVERS_PRESETS = [
   { designation: "Colle Céramique C1 (25kg)", unite: "sac", prix: 750 },
@@ -811,16 +804,18 @@ export function computeSaleCommitPlan({
 }) {
   const articles = cart || [];
   const libres = freeLines || [];
-  const totalBrut = round2(
-    articles.reduce((s, a) => s + nonNegNum(a.sousTotal), 0) +
-      libres.reduce((s, l) => s + nonNegNum(l.sousTotal), 0)
-  );
+  const ceramicTotalBrut = round2(articles.reduce((s, a) => s + nonNegNum(a.sousTotal), 0));
+  const freeLinesTotal = round2(libres.reduce((s, l) => s + nonNegNum(l.sousTotal), 0));
+  const totalBrut = round2(ceramicTotalBrut + freeLinesTotal);
   const requestedRemise = canModifyPrices ? nonNegNum(remise) : nonNegNum(editingInvoice?.remise);
   const cleanRemise = Math.min(totalBrut, Math.max(0, requestedRemise));
   const totalNet = round2(Math.max(0, totalBrut - cleanRemise));
+  const isAutonomousFreeOnly = articles.length === 0 && libres.length > 0;
+  const ceramicNet = round2(Math.max(0, ceramicTotalBrut - Math.min(ceramicTotalBrut, cleanRemise)));
   const isCreditMode = modePaiement === "Crédit" || modePaiement === "À Terme";
   const cleanPaye =
     modePaiement === "Crédit" ? 0 : Math.min(totalNet, Math.max(0, nonNegNum(montantPaye)));
+  const ceramicPaid = isAutonomousFreeOnly ? 0 : round2(Math.min(cleanPaye, ceramicNet));
   const reste = round2(Math.max(0, totalNet - cleanPaye));
   const statut = reste <= 0.01 ? "Payé" : cleanPaye > 0 ? "Partiel" : isCreditMode ? "À Terme" : "Crédit";
 
@@ -883,10 +878,15 @@ export function computeSaleCommitPlan({
         ...editingInvoice,
         vendeur: editingInvoice.vendeur || sellerName,
         vendeurTel: editingInvoice.vendeurTel || sellerPhone,
+        magasin: magasin || editingInvoice.magasin || "Depot",
         client: resolvedClient,
         articles,
         lignesLibres: libres,
         totalBrut,
+        freeLinesTotal,
+        ceramicNet,
+        caisseImpactDa: ceramicPaid,
+        isAutonomousFreeOnly,
         remise: cleanRemise,
         totalNet,
         montantPaye: cleanPaye,
@@ -906,6 +906,10 @@ export function computeSaleCommitPlan({
         articles,
         lignesLibres: libres,
         totalBrut,
+        freeLinesTotal,
+        ceramicNet,
+        caisseImpactDa: ceramicPaid,
+        isAutonomousFreeOnly,
         remise: cleanRemise,
         totalNet,
         montantPaye: cleanPaye,
@@ -918,10 +922,13 @@ export function computeSaleCommitPlan({
         whatsappSentBeforePrint: false,
       };
 
-  // Compute stock deltas
+  // Compute stock deltas (Plinthes, Frises & Articles Libres NEVER deduct stock; stock never goes < 0)
   const stockDeltas = {};
+  const prodById = new Map((products || []).map((p) => [p.id, p]));
   if (editingInvoice) {
     for (const oldItem of editingInvoice.articles || []) {
+      const refProd = prodById.get(oldItem.productId) || oldItem;
+      if (isNoStockTrackedProduct(refProd)) continue;
       const c = itemStockCartons(oldItem);
       if (oldItem.productId && c > 0) {
         stockDeltas[oldItem.productId] = (stockDeltas[oldItem.productId] || 0) + c;
@@ -929,22 +936,32 @@ export function computeSaleCommitPlan({
     }
   }
   for (const newItem of articles) {
+    const refProd = prodById.get(newItem.productId) || newItem;
+    if (isNoStockTrackedProduct(refProd)) continue;
     const c = itemStockCartons(newItem);
     if (newItem.productId && c > 0) {
       stockDeltas[newItem.productId] = (stockDeltas[newItem.productId] || 0) - c;
     }
   }
 
-  // Caisse movement on new sale if paid > 0 (or delta payment on edit)
+  // Caisse movement ONLY for catalog articles (Articles Libres are autonomous & NEVER touch caisse)
   let caisseMovement = null;
-  const paymentDelta = editingInvoice
-    ? round2(invoice.montantPaye - nonNegNum(editingInvoice.montantPaye))
-    : invoice.montantPaye;
+  const prevCaisseImpact = editingInvoice
+    ? nonNegNum(
+        editingInvoice.caisseImpactDa !== undefined
+          ? editingInvoice.caisseImpactDa
+          : editingInvoice.isAutonomousFreeOnly
+          ? 0
+          : editingInvoice.montantPaye
+      )
+    : 0;
+  const paymentDelta = editingInvoice ? round2(ceramicPaid - prevCaisseImpact) : ceramicPaid;
   if (paymentDelta > 0) {
     caisseMovement = {
       id: makeId("caisse"),
       date: now,
       type: "entree",
+      magasin: invoice.magasin || "Depot",
       motif: editingInvoice
         ? `Complément Facture #${invoice.reference} (${invoice.client.nom})`
         : `Vente Facture #${invoice.reference} (${invoice.client.nom})`,
@@ -957,8 +974,8 @@ export function computeSaleCommitPlan({
   const m2Total = round2(articles.reduce((s, a) => s + nonNegNum(a.m2Total), 0));
   const cartonsTotal = articles.reduce((s, a) => s + Math.max(0, Math.trunc(Number(a.cartons) || 0)), 0);
   const summaryParts = [
-    ...articles.map((a) => `${a.name} (${a.cartons} ctn / ${formatM2(a.m2Total)} m²)`),
-    ...libres.map((l) => `${l.designation} (x${l.quantite})`),
+    ...articles.map((a) => `${a.name} (${a.cartons} crt / ${formatM2(a.m2Total)} m²)`),
+    ...libres.map((l) => `${l.designation} (x${l.quantite} — Libre)`),
   ];
 
   const mainNotification = {
@@ -978,35 +995,6 @@ export function computeSaleCommitPlan({
   };
 
   const extraNotifications = [];
-  for (const [prodId, delta] of Object.entries(stockDeltas)) {
-    if (delta < 0) {
-      const prod = products.find((p) => p.id === prodId);
-      if (prod) {
-        const nextStock = Math.trunc(Number(prod.stock) || 0) + delta;
-        if (nextStock <= 5) {
-          const statusText =
-            nextStock <= 0
-              ? `RUPTURE DE STOCK (${nextStock} ctn)`
-              : `STOCK CRITIQUE (${nextStock} ctn restants)`;
-          extraNotifications.push({
-            id: makeId("notif"),
-            invoiceId: sanitizeRuleId(prod.id, "alert_prod"),
-            reference: `[ALERTE] ${prod.name}`.slice(0, 60),
-            date: now,
-            vendeur: sellerName,
-            magasin,
-            client: `${prod.usine} • ${prod.dimension}`.slice(0, 120),
-            clientTel: "",
-            totalNet: nonNegNum(prod.prix),
-            m2Total: Math.max(0, nextStock) * Math.max(0.01, Number(prod.m2Carton) || 1),
-            cartonsTotal: Math.max(0, nextStock),
-            articlesSummary: `${statusText} — ${prod.name} (${prod.usine})`.slice(0, 980),
-            read: false,
-          });
-        }
-      }
-    }
-  }
 
   return {
     invoice,
@@ -1123,15 +1111,41 @@ export function normalizeTextFr(value) {
 export function normalizeFinitionLabel(raw) {
   const n = normalizeTextFr(raw);
   if (!n) return "";
+  // Strictly exclude Satinée and Rustique as requested
+  if (n.includes("satin") || n.includes("rustic") || n.includes("rustiq")) return "";
   if (n.includes("extra") && n.includes("poli")) return "Extra Poli";
   if (n.includes("relief") || n.includes("3d")) return "Relief 3D";
   if ((n.includes("rectif") && n.includes("poli")) || n === "rectifie_poli") return "Rectifié Poli";
-  if (n.includes("semi") && n.includes("mat")) return "Semi-Mat";
+  if (n.includes("semi") && n.includes("mat")) return "Mat";
   if (n.includes("rectif")) return "Rectifié";
   if (n.includes("brill")) return "Brillant";
   if (n.includes("poli")) return "Poli";
   if (n.includes("mat")) return "Mat";
-  return String(raw || "").trim();
+  const clean = String(raw || "").trim();
+  return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : "";
+}
+
+export function parseProductFinitions(product) {
+  if (!product) return [];
+  const rawTokens = [];
+  if (Array.isArray(product.finitions)) {
+    rawTokens.push(...product.finitions);
+  }
+  if (product.finition) {
+    rawTokens.push(...String(product.finition).split(/[,+&|;/]+/));
+  }
+  const out = [];
+  const seen = new Set();
+  for (const tok of rawTokens) {
+    const lbl = normalizeFinitionLabel(tok);
+    if (!lbl) continue;
+    const key = normalizeTextFr(lbl);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(lbl);
+    }
+  }
+  return out;
 }
 
 export function isMotifProduct(product) {
@@ -1139,14 +1153,48 @@ export function isMotifProduct(product) {
   return n.includes("motif") || n.includes("decor") || n.includes("listel");
 }
 
+export function isLargeFormatPieceDimension(dimension) {
+  const d = normalizeTextFr(dimension).replace(/\s+/g, "");
+  return d === "120/60" || d === "60/120" || d === "80/80" || /120\s*[×x\/]\s*60|60\s*[×x\/]\s*120|80\s*[×x\/]\s*80/i.test(String(dimension || ""));
+}
+
+export function isNoStockTrackedProduct(product) {
+  if (!product) return false;
+  const n = normalizeTextFr(`${product.name || ""} ${product.categorie || ""} ${product.dimension || ""}`);
+  const dim = normalizeTextFr(product.dimension || "").replace(/\s+/g, "");
+  return (
+    n.includes("plinthe") ||
+    n.includes("pleinthe") ||
+    n.includes("frise") ||
+    n.includes("frize") ||
+    n.includes("friza") ||
+    n.includes("courdon") ||
+    n.includes("cordon") ||
+    n.includes("listel") ||
+    n.includes("baguette") ||
+    dim === "8/60" ||
+    dim === "8/45" ||
+    dim === "8/33" ||
+    dim === "9/45" ||
+    dim === "10/60" ||
+    dim === "2/60" ||
+    dim === "3/60" ||
+    dim === "2/30"
+  );
+}
+
 export function isPieceOnlyProduct(product) {
   if (!product) return false;
   if (String(product.pricingUnit || "").toLowerCase() === "piece") return true;
+  if (isLargeFormatPieceDimension(product.dimension)) return true;
   const n = normalizeTextFr(`${product.name || ""} ${product.categorie || ""}`);
   return (
     n.includes("motif") ||
     n.includes("plinthe") ||
     n.includes("pleinthe") ||
+    n.includes("frise") ||
+    n.includes("frize") ||
+    n.includes("friza") ||
     n.includes("courdon") ||
     n.includes("cordon") ||
     n.includes("baguette") ||
@@ -1224,13 +1272,20 @@ export function resolveDesktopTileColorSpec(product) {
 
 export function computeDesktopCascadingFacets(
   products,
-  { search = "", usine = "Toutes", dimension = "Toutes", color = "Toutes", finition = "Toutes", motifOnly = false }
+  { search = "", usine = "Toutes", dimension = "Toutes", color = "Toutes", finitions = [], finition = "Toutes", motifOnly = false }
 ) {
   const q = normalizeTextFr(search);
+  const selectedFins = Array.isArray(finitions) && finitions.length > 0
+    ? finitions.map((f) => normalizeFinitionLabel(f)).filter(Boolean)
+    : finition && finition !== "Toutes"
+    ? [normalizeFinitionLabel(finition)].filter(Boolean)
+    : [];
+
   const matchesBase = (p, skip) => {
     if (motifOnly && !isMotifProduct(p)) return false;
+    const pFins = parseProductFinitions(p);
     if (q) {
-      const hay = normalizeTextFr(`${p.name} ${p.usine} ${p.dimension} ${p.colorName || ""} ${p.finition || ""}`);
+      const hay = normalizeTextFr(`${p.name} ${p.usine} ${p.dimension} ${p.colorName || ""} ${pFins.join(" ")}`);
       if (!q.split(" ").every((tok) => hay.includes(tok))) return false;
     }
     const pUsine = canonicalDesktopUsine(p.usine);
@@ -1240,26 +1295,45 @@ export function computeDesktopCascadingFacets(
       const spec = resolveDesktopTileColorSpec(p);
       if (!spec || (spec.baseLabel !== color && spec.label !== color)) return false;
     }
-    if (skip !== "finition" && finition !== "Toutes") {
-      const pFin = normalizeFinitionLabel(p.finition);
-      if (pFin !== finition) return false;
+    if (skip !== "finition" && selectedFins.length > 0) {
+      const pFinKeys = new Set(pFins.map((f) => normalizeTextFr(f)));
+      // Support matching "Rectifié Poli" if both Rectifié & Poli are selected or vice versa
+      const matchesAll = selectedFins.every((req) => {
+        const rk = normalizeTextFr(req);
+        if (pFinKeys.has(rk)) return true;
+        if (rk === "rectifie poli" && pFinKeys.has("rectifie") && pFinKeys.has("poli")) return true;
+        if ((rk === "rectifie" || rk === "poli") && pFinKeys.has("rectifie poli")) return true;
+        return false;
+      });
+      if (!matchesAll) return false;
     }
     return true;
   };
 
-  const usinePool = products.filter((p) => matchesBase(p, "usine"));
-  const dimPool = products.filter((p) => matchesBase(p, "dimension"));
-  const colorPool = products.filter((p) => matchesBase(p, "color"));
-  const finPool = products.filter((p) => matchesBase(p, "finition"));
+  // Always include all existing factories, dimensions, and finishes dynamically from catalog
+  const allUsinesSet = new Set(products.map((p) => canonicalDesktopUsine(p.usine)).filter(Boolean));
+  const allDimsSet = new Set(products.map((p) => String(p.dimension || "").trim()).filter(Boolean));
+  const allFinsOrdered = [...FINISH_OPTIONS.map((f) => f.label)];
+  const allFinsSeen = new Set(allFinsOrdered.map((f) => normalizeTextFr(f)));
+  for (const p of products) {
+    for (const f of parseProductFinitions(p)) {
+      const k = normalizeTextFr(f);
+      if (k && !allFinsSeen.has(k)) {
+        allFinsSeen.add(k);
+        allFinsOrdered.push(f);
+      }
+    }
+  }
 
-  const usines = ["Toutes", ...Array.from(new Set(usinePool.map((p) => canonicalDesktopUsine(p.usine)).filter(Boolean))).sort()];
-  const dims = ["Toutes", ...Array.from(new Set(dimPool.map((p) => String(p.dimension || "").trim()).filter(Boolean))).sort()];
+  const colorPool = products.filter((p) => matchesBase(p, "color"));
+  const usines = ["Toutes", ...Array.from(allUsinesSet).sort((a, b) => a.localeCompare(b, "fr"))];
+  const dims = ["Toutes", ...Array.from(allDimsSet).sort((a, b) => a.localeCompare(b, "fr", { numeric: true }))];
   const colorLabelsPresent = new Set(colorPool.map((p) => resolveDesktopTileColorSpec(p)?.baseLabel).filter(Boolean));
   const colors = ["Toutes", ...CASACERAM_COLOR_SPECS.map((s) => s.label).filter((lbl) => colorLabelsPresent.has(lbl))];
-  const finitions = ["Toutes", ...Array.from(new Set(finPool.map((p) => normalizeFinitionLabel(p.finition)).filter(Boolean))).sort()];
+  const availableFinitions = allFinsOrdered;
   const filtered = products.filter((p) => matchesBase(p, null));
 
-  return { usines, dims, colors, finitions, filtered };
+  return { usines, dims, colors, finitions: availableFinitions, filtered };
 }
 
 // --- DDS Auto-Plinthe Generator ---
