@@ -3,6 +3,7 @@ import {
   FIRESTORE_DATABASE_ID,
   SITES,
   ALL_TABS,
+  FINISH_OPTIONS,
   DEFAULT_ROLE_POLICIES,
   DEFAULT_USERS,
   DEFAULT_CUSTOMERS,
@@ -27,6 +28,14 @@ import {
   canonicalDesktopUsine,
   resolveDesktopTileColorSpec,
   computeDesktopCascadingFacets,
+  normalizeTextFr,
+  normalizeFinitionLabel,
+  isMotifProduct,
+  isPieceOnlyProduct,
+  buildAssociatedDdsPlinthe,
+  formatCleanInvoiceDesignation,
+  STANDARD_FAIENCE_FORMATS,
+  calculateFaienceMotifPlan,
 } from "./pos-domain.js";
 import {
   FirebasePosSyncClient,
@@ -39,15 +48,44 @@ import {
 
 const TAB_META = [
   { id: "pos", label: "Vente & Panier", icon: "🛒" },
-  { id: "stock", label: "Stock & Prix", icon: "📦" },
+  { id: "stock", label: "Catalogue & Prix", icon: "📦" },
   { id: "invoices", label: "Factures & Bons", icon: "🧾" },
-  { id: "dashboard", label: "Statistiques", icon: "📊" },
-  { id: "customers", label: "Clients & Crédits", icon: "👥" },
-  { id: "suppliers", label: "Usines & Achats", icon: "🏭" },
-  { id: "caisse", label: "Caisse & Clôture", icon: "💰" },
-  { id: "users", label: "Équipe & Droits", icon: "🔐" },
-  { id: "settings", label: "Réglages", icon: "⚙️" },
+  { id: "customers", label: "Clients & Soldes", icon: "👥" },
+  { id: "suppliers", label: "Fournisseurs", icon: "🏭" },
   { id: "calculator", label: "Calculateur m²", icon: "📐" },
+  { id: "caisse", label: "Caisse & Clôture", icon: "💰" },
+  { id: "dashboard", label: "Statistiques", icon: "📊" },
+  { id: "settings", label: "Réglages", icon: "⚙️" },
+];
+
+const COLOR_FORM_OPTIONS = [
+  "Blanc",
+  "Crème Clair",
+  "Crème",
+  "Crème Foncé",
+  "Beige Clair",
+  "Beige",
+  "Beige Foncé",
+  "Gris Clair",
+  "Gris",
+  "Gris Foncé",
+  "Marron Clair",
+  "Marron",
+  "Marron Foncé",
+  "Noir",
+  "Bleu Clair",
+  "Bleu",
+  "Bleu Foncé",
+  "Vert Clair",
+  "Vert",
+  "Vert Foncé",
+  "Rouge",
+  "Rose Clair",
+  "Rose Foncé",
+  "Mauve",
+  "Doré",
+  "Jaune",
+  "Moucheté",
 ];
 
 const esc = (s) =>
@@ -92,7 +130,7 @@ const state = {
   storeInfo: { ...DEFAULT_STORE_INFO },
   settings: { ...DEFAULT_SETTINGS },
 
-  // Active UI & POS session
+  // Active UI & POS session (Single Admin Kader • Depot)
   currentUserId: "u_kader",
   isPinLocked: false,
   selectedPinUserId: "u_kader",
@@ -100,6 +138,7 @@ const state = {
   activeTab: "pos",
   cart: [],
   freeLines: [],
+  heldCarts: [],
   editingInvoice: null,
 
   // Filters & Selection
@@ -107,14 +146,22 @@ const state = {
   posUsine: "Toutes",
   posDimension: "Toutes",
   posColor: "Toutes",
+  posFinition: "Toutes",
+  posMotifOnly: false,
+  posFiltersOpen: true,
   posSort: "default",
-  posInStockOnly: false,
   stockSearch: "",
   stockUsine: "Toutes",
-  stockOnlyAlerts: false,
+  stockFinition: "Toutes",
+  stockMotifOnly: false,
   invoiceSearch: "",
   invoiceStatusFilter: "Tous",
+  invoiceGroupBy: "day", // "day" | "month" | "all"
+  invoiceSortDir: "desc", // "desc" | "asc"
+  invoiceDateFilter: "",
+  invoiceMonthFilter: "",
   customerSearch: "",
+  selectedCustomerId: null,
   selectedSupplierId: null,
   statsPeriod: "all", // "today" | "month" | "all"
 
@@ -124,8 +171,22 @@ const state = {
   knownNotifIds: new Set(),
   initialNotifLoaded: false,
 
-  // Standalone Calculator State
+  // Standalone Calculator State (Android Faïence+Motif+Courdon & Sol)
   calcState: {
+    calcTab: "faience", // "faience" | "sol"
+    inputMode: "SURFACE_AND_HEIGHT", // "SURFACE_AND_HEIGHT" | "LINEAR_METER"
+    totalSurfaceM2: 20,
+    wallHeightM: 2.5,
+    linearMetersMl: 8,
+    formatId: "30_60",
+    motifHeightCm: 30,
+    motifLengthCm: 60,
+    motifRows: 1,
+    courdonsPerRow: 2,
+    courdonLengthMode: "STANDARD_60CM", // "STANDARD_60CM" | "MATCH_MOTIF"
+    linkedFaienceId: "",
+    linkedMotifId: "",
+    courdonPrice: 200,
     roomL: 5,
     roomW: 4,
     tileL: 60,
@@ -134,6 +195,7 @@ const state = {
     m2Carton: 1.44,
     pcsCarton: 4,
     marginPct: 10,
+    solCartonDelta: 0,
     linkedProductId: "",
   },
 };
@@ -324,20 +386,51 @@ async function enterLocalPreviewMode() {
   render();
 }
 
-async function loadSeedProductsIntoState() {
+function normalizeProductRecord(p) {
+  const pieceOnly = isPieceOnlyProduct(p);
+  return {
+    ...p,
+    m2Carton: Math.max(0.01, Number(p.m2_carton ?? p.m2Carton) || 1.44),
+    pcs: Math.max(1, Math.trunc(Number(p.pcs) || 1)),
+    prix: Math.max(0, Number(p.prix) || 0),
+    prixAchat: Math.max(0, Number(p.prixAchat) || 0),
+    finition: p.finition || "brillant",
+    pricingUnit: p.pricingUnit || (pieceOnly ? "piece" : "carton"),
+    prixPiece: Number(p.prixPiece) || (pieceOnly ? Number(p.prix) || 0 : 0),
+  };
+}
+
+async function fetchSeedProducts() {
   try {
     const resp = await fetch("./data/catalog_seed.json");
     if (resp.ok) {
       const seed = await resp.json();
-      state.products = seed.map((p) => ({
-        ...p,
-        m2Carton: p.m2_carton ?? p.m2Carton ?? 1.44,
-        pricingUnit: p.pricingUnit || "carton",
-        prixPiece: p.prixPiece || 0,
-      }));
+      if (Array.isArray(seed)) return seed.map(normalizeProductRecord);
     }
   } catch {
     // ignore
+  }
+  return [];
+}
+
+async function loadSeedProductsIntoState() {
+  const seed = await fetchSeedProducts();
+  if (seed.length > 0) {
+    state.products = seed;
+  }
+}
+
+async function mergeMissingSeedProductsIntoState() {
+  const seed = await fetchSeedProducts();
+  if (!seed.length) return;
+  if (state.products.length === 0) {
+    state.products = seed;
+    return;
+  }
+  const existingIds = new Set(state.products.map((p) => String(p.id)));
+  const missing = seed.filter((p) => !existingIds.has(String(p.id)));
+  if (missing.length > 0) {
+    state.products = [...state.products, ...missing];
   }
 }
 
@@ -351,23 +444,19 @@ function buildDesktopDbSnapshot() {
     supplierMovements: state.supplierMovements,
     caisseMovements: state.caisseMovements,
     dailyCaisseCounts: state.dailyCaisseCounts,
-    staffUsers: state.staffUsers,
+    heldCarts: state.heldCarts,
+    staffUsers: [...DEFAULT_USERS],
     rolePolicies: state.rolePolicies,
     notifications: state.notifications,
     storeInfo: state.storeInfo,
-    settings: state.settings,
+    settings: { ...state.settings, activeStore: "Depot" },
   };
 }
 
 function applySnapshotToState(data) {
   if (!data || typeof data !== "object") return false;
   if (Array.isArray(data.products) && data.products.length > 0) {
-    state.products = data.products.map((p) => ({
-      ...p,
-      m2Carton: p.m2_carton ?? p.m2Carton ?? 1.44,
-      pricingUnit: p.pricingUnit || "carton",
-      prixPiece: p.prixPiece || 0,
-    }));
+    state.products = data.products.map(normalizeProductRecord);
   }
   if (Array.isArray(data.invoices)) state.invoices = data.invoices;
   if (Array.isArray(data.customers) && data.customers.length > 0) state.customers = data.customers;
@@ -375,14 +464,23 @@ function applySnapshotToState(data) {
   if (Array.isArray(data.supplierMovements)) state.supplierMovements = data.supplierMovements;
   if (Array.isArray(data.caisseMovements)) state.caisseMovements = data.caisseMovements;
   if (Array.isArray(data.dailyCaisseCounts)) state.dailyCaisseCounts = data.dailyCaisseCounts;
-  if (Array.isArray(data.staffUsers) && data.staffUsers.length > 0) state.staffUsers = data.staffUsers;
+  if (Array.isArray(data.heldCarts)) state.heldCarts = data.heldCarts;
+  state.staffUsers = [...DEFAULT_USERS];
+  state.currentUserId = "u_kader";
+  state.isPinLocked = false;
   if (Array.isArray(data.rolePolicies) && data.rolePolicies.length > 0) state.rolePolicies = data.rolePolicies;
   if (Array.isArray(data.notifications)) state.notifications = data.notifications;
   if (data.storeInfo && typeof data.storeInfo === "object") {
-    state.storeInfo = { ...DEFAULT_STORE_INFO, ...data.storeInfo };
+    state.storeInfo = { ...DEFAULT_STORE_INFO, ...data.storeInfo, rc: "", nif: "", nis: "", ai: "" };
   }
   if (data.settings && typeof data.settings === "object") {
-    state.settings = { ...DEFAULT_SETTINGS, ...data.settings };
+    state.settings = {
+      ...DEFAULT_SETTINGS,
+      ...data.settings,
+      activeStore: "Depot",
+      hideBainTeinteFacture: true,
+      deviceSellerName: "Kader",
+    };
   }
   ensureValidActiveTab();
   return true;
@@ -412,6 +510,8 @@ function scheduleDesktopSave(immediate = false) {
 async function bootDesktopApp() {
   state.mode = "local_preview";
   state.isPinLocked = false;
+  state.staffUsers = [...DEFAULT_USERS];
+  state.currentUserId = "u_kader";
   try {
     state.desktopInfo = await desktopApi.getInfo();
   } catch {
@@ -421,6 +521,7 @@ async function bootDesktopApp() {
     const saved = await desktopApi.loadDatabase();
     if (saved && Array.isArray(saved.products) && saved.products.length > 0) {
       applySnapshotToState(saved);
+      await mergeMissingSeedProductsIntoState();
     } else {
       await loadSeedProductsIntoState();
     }
@@ -475,14 +576,15 @@ async function importJsonBackupDesktop() {
 
 // --- Business Actions ---
 
-function addOrUpdateCartItemFromModal(product, { cartons, loosePieces, prixUnitaire, prixPiece, bain, calibre }) {
+function addOrUpdateCartItemFromModal(product, { cartons, loosePieces, prixUnitaire, prixPiece }) {
   const perms = getEffectivePermissions();
-  const unitPrice = perms.canModifyPrices ? Math.max(0, Number(prixUnitaire) || 0) : product.prix;
-  const piecePrice = perms.canModifyPrices ? Math.max(0, Number(prixPiece) || 0) : product.prixPiece || 0;
-  const cleanCartons = Math.max(0, Math.trunc(Number(cartons) || 0));
+  const pieceOnly = isPieceOnlyProduct(product);
+  const unitPrice = perms.canModifyPrices ? Math.max(0, Number(prixUnitaire) || 0) : Number(product.prix) || 0;
+  const rawPiecePrice = perms.canModifyPrices ? Math.max(0, Number(prixPiece) || 0) : Number(product.prixPiece) || 0;
+  const cleanCartons = pieceOnly ? 0 : Math.max(0, Math.trunc(Number(cartons) || 0));
   const cleanPieces = Math.max(0, Math.trunc(Number(loosePieces) || 0));
   if (cleanCartons === 0 && cleanPieces === 0) {
-    showToast("Saisissez au moins 1 carton ou 1 pièce.");
+    showToast("Saisissez au moins 1 crt ou 1 pc.");
     return;
   }
   const totals = TileCalculatorMath.calculateCartItemTotals(
@@ -491,31 +593,34 @@ function addOrUpdateCartItemFromModal(product, { cartons, loosePieces, prixUnita
     product.m2Carton,
     product.pcs,
     unitPrice,
-    piecePrice
+    rawPiecePrice
   );
-  const existingIdx = state.cart.findIndex(
-    (c) => c.productId === product.id && (c.bain || "") === (bain || "") && (c.calibre || "") === (calibre || "")
-  );
+  const existingIdx = state.cart.findIndex((c) => c.productId === product.id);
   if (existingIdx >= 0) {
     const prev = state.cart[existingIdx];
     const nextCartons = prev.cartons + cleanCartons;
     const nextPieces = prev.pieces + cleanPieces;
+    const effPiecePrice = rawPiecePrice > 0 ? rawPiecePrice : prev.prixPiece || totals.prixParPiece;
     const nextTotals = TileCalculatorMath.calculateCartItemTotals(
       nextCartons,
       nextPieces,
       product.m2Carton,
       product.pcs,
       unitPrice,
-      piecePrice
+      effPiecePrice
     );
     state.cart[existingIdx] = {
       ...prev,
       prixUnitaire: unitPrice,
-      prixPiece: piecePrice,
+      prixPiece: nextTotals.prixParPiece,
       cartons: nextCartons,
       pieces: nextPieces,
       m2Total: nextTotals.m2Total,
+      cartonsTotalDa: nextTotals.cartonsTotalDa,
+      piecesTotalDa: nextTotals.piecesTotalDa,
       sousTotal: nextTotals.sousTotal,
+      bain: "",
+      calibre: "",
     };
   } else {
     state.cart.push({
@@ -524,6 +629,8 @@ function addOrUpdateCartItemFromModal(product, { cartons, loosePieces, prixUnita
       name: product.name,
       usine: product.usine,
       dimension: product.dimension,
+      categorie: product.categorie || "sol",
+      finition: product.finition || "",
       m2Carton: product.m2Carton,
       pcs: product.pcs,
       prixUnitaire: unitPrice,
@@ -531,18 +638,84 @@ function addOrUpdateCartItemFromModal(product, { cartons, loosePieces, prixUnita
       cartons: cleanCartons,
       pieces: cleanPieces,
       m2Total: totals.m2Total,
+      cartonsTotalDa: totals.cartonsTotalDa,
+      piecesTotalDa: totals.piecesTotalDa,
       sousTotal: totals.sousTotal,
-      bain: bain || "",
-      calibre: calibre || "",
+      bain: "",
+      calibre: "",
       color: product.color || "#94a3b8",
       colorName: product.colorName || "",
       image: product.image || "",
-      prixPiece: piecePrice,
-      pricingUnit: product.pricingUnit || "carton",
+      prixPiece: totals.prixParPiece,
+      pricingUnit: pieceOnly || (cleanCartons === 0 && cleanPieces > 0) ? "piece" : "carton",
     });
   }
   state.modal = null;
   showToast(`${product.name} ajouté au panier`);
+  render();
+}
+
+function holdCurrentCart() {
+  if (state.cart.length === 0 && state.freeLines.length === 0) {
+    showToast("Le panier est vide.");
+    return;
+  }
+  const brut = round2(
+    state.cart.reduce((s, a) => s + (Number(a.sousTotal) || 0), 0) +
+      state.freeLines.reduce((s, l) => s + (Number(l.sousTotal) || 0), 0)
+  );
+  const firstLabel = state.cart[0]?.name || state.freeLines[0]?.designation || "Panier";
+  const count = state.cart.length + state.freeLines.length;
+  state.heldCarts.unshift({
+    id: makeId("hold"),
+    createdAt: nowIso(),
+    label: `${firstLabel}${count > 1 ? ` (+${count - 1})` : ""}`,
+    cart: JSON.parse(JSON.stringify(state.cart)),
+    freeLines: JSON.parse(JSON.stringify(state.freeLines)),
+    totalBrut: brut,
+  });
+  state.cart = [];
+  state.freeLines = [];
+  state.editingInvoice = null;
+  scheduleDesktopSave(true);
+  showToast("Panier mis en attente !");
+  render();
+}
+
+function resumeHeldCart(holdId) {
+  const idx = state.heldCarts.findIndex((h) => h.id === holdId);
+  if (idx < 0) return;
+  const target = state.heldCarts[idx];
+  // Auto-park current active cart so nothing is lost
+  if (state.cart.length > 0 || state.freeLines.length > 0) {
+    const brut = round2(
+      state.cart.reduce((s, a) => s + (Number(a.sousTotal) || 0), 0) +
+        state.freeLines.reduce((s, l) => s + (Number(l.sousTotal) || 0), 0)
+    );
+    const firstLabel = state.cart[0]?.name || state.freeLines[0]?.designation || "Panier";
+    const count = state.cart.length + state.freeLines.length;
+    state.heldCarts.push({
+      id: makeId("hold"),
+      createdAt: nowIso(),
+      label: `${firstLabel}${count > 1 ? ` (+${count - 1})` : ""}`,
+      cart: JSON.parse(JSON.stringify(state.cart)),
+      freeLines: JSON.parse(JSON.stringify(state.freeLines)),
+      totalBrut: brut,
+    });
+  }
+  state.heldCarts.splice(idx, 1);
+  state.cart = target.cart || [];
+  state.freeLines = target.freeLines || [];
+  state.editingInvoice = null;
+  scheduleDesktopSave(true);
+  showToast("Panier repris !");
+  render();
+}
+
+function deleteHeldCart(holdId) {
+  state.heldCarts = state.heldCarts.filter((h) => h.id !== holdId);
+  scheduleDesktopSave(true);
+  showToast("Panier en attente supprimé");
   render();
 }
 
@@ -573,9 +746,9 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
       })()
     : { id: null, nom: (clientNom || "").trim() || "Client Comptoir", tel: clientTel || "", adresse: clientAdresse || "" };
 
-  const sellerName = (state.settings.deviceSellerName || "").trim() || user.name || "Vendeur";
+  const sellerName = (state.settings.deviceSellerName || "").trim() || user.name || "Kader";
   const sellerPhone = (state.settings.deviceSellerPhone || "").trim() || user.phone || "";
-  const magasin = state.settings.activeStore || user.magasin || "Depot Remchi";
+  const magasin = "Depot";
 
   const plan = computeSaleCommitPlan({
     cart: state.cart,
@@ -596,16 +769,14 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
   });
 
   if (state.mode === "local_preview") {
-    // Apply locally
     if (plan.isEdit) {
       state.invoices = state.invoices.map((i) => (i.id === plan.invoice.id ? plan.invoice : i));
     } else {
       state.invoices = [plan.invoice, ...state.invoices];
     }
-    state.products = state.products.map((p) =>
-      plan.stockDeltas[p.id] ? { ...p, stock: p.stock + plan.stockDeltas[p.id] } : p
-    );
-    if (plan.updatedCustomer) {
+    if (plan.createdCustomer) {
+      state.customers = [plan.createdCustomer, ...state.customers];
+    } else if (plan.updatedCustomer) {
       state.customers = state.customers.map((c) => (c.id === plan.updatedCustomer.id ? plan.updatedCustomer : c));
     }
     if (plan.caisseMovement) state.caisseMovements = [plan.caisseMovement, ...state.caisseMovements];
@@ -619,8 +790,12 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
   state.cart = [];
   state.freeLines = [];
   state.editingInvoice = null;
-  state.modal = { type: "invoice_preview", invoiceId: plan.invoice.id, snapshot: plan.invoice };
-  showToast(`Facture #${plan.invoice.reference} enregistrée`);
+  state.modal = { type: "invoice_preview", invoiceId: plan.invoice.id, snapshot: plan.invoice, printMode: "complet" };
+  showToast(
+    plan.invoice.resteAPayer > 0.01
+      ? `Facture #${plan.invoice.reference} enregistrée • Solde client +${formatDa(plan.invoice.resteAPayer)}`
+      : `Facture #${plan.invoice.reference} enregistrée`
+  );
   render();
 }
 
@@ -687,38 +862,124 @@ async function requestDepotDispo(product) {
   await runCloudWrite(() => syncClient.createNotification(notif), `Dispo Dépôt envoyée (${product.name})`);
 }
 
-function buildWhatsAppInvoiceText(invoice, store) {
-  return [
-    `*${store.nom} — Facture #${invoice.reference}*`,
-    `📅 ${formatDateTimeFr(invoice.date)} | 🏪 ${invoice.magasin}`,
-    `👤 Client: ${invoice.client?.nom || "Comptoir"} ${invoice.client?.tel ? `(${invoice.client.tel})` : ""}`,
-    `🧑‍💼 Vendeur: ${invoice.vendeur}`,
-    `---`,
-    ...(invoice.articles || []).map(
-      (a) =>
-        `• ${a.name}: ${a.cartons} ctn${a.pieces ? ` + ${a.pieces} pcs` : ""} (${formatM2(a.m2Total)} m²)${
-          invoice.hidePrices ? "" : ` = ${formatDa(a.sousTotal)}`
-        }`
-    ),
-    ...(invoice.lignesLibres || []).map(
-      (l) => `• ${l.designation} x${l.quantite}${invoice.hidePrices ? "" : ` = ${formatDa(l.sousTotal)}`}`
-    ),
-    invoice.hidePrices ? "Bon de livraison (Sans Prix)" : `*TOTAL NET: ${formatDa(invoice.totalNet)}* (${invoice.statut})`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+function resolveArticleFinancials(a) {
+  const pieceOnly = isPieceOnlyProduct(a) || (Number(a.cartons || 0) === 0 && Number(a.pieces || 0) > 0);
+  const cartons = Math.max(0, Math.trunc(Number(a.cartons) || 0));
+  const pieces = Math.max(0, Math.trunc(Number(a.pieces) || 0));
+  const m2Ctn = Math.max(0.01, Number(a.m2Carton) || 1);
+  const m2Main = cartons > 0 ? round2(cartons * m2Ctn) : 0;
+  const prixM2 = Math.max(0, Number(a.prixUnitaire) || 0);
+  const prixPc =
+    Number(a.prixPiece) > 0
+      ? Number(a.prixPiece)
+      : pieceOnly
+      ? prixM2
+      : Math.round(prixM2 * (m2Ctn / Math.max(1, Number(a.pcs) || 1)));
+  const cartonsTotalDa = cartons > 0 ? round2(m2Main * prixM2) : 0;
+  const piecesTotalDa = pieces > 0 ? round2(pieces * prixPc) : 0;
+  const sousTotal = round2(cartonsTotalDa + piecesTotalDa);
+  return {
+    pieceOnly,
+    cartons,
+    pieces,
+    m2Ctn,
+    m2Main,
+    prixM2,
+    prixPc,
+    cartonsTotalDa,
+    piecesTotalDa,
+    sousTotal,
+    hasPieceBranch: cartons > 0 && pieces > 0,
+  };
 }
 
-function renderInvoicePhotoBlob(invoice, store, hideBain) {
-  const hidePrices = Boolean(invoice.hidePrices);
+function buildWhatsAppInvoiceText(invoice, store, printMode = "complet") {
+  const hidePrices = printMode === "bon_depot" || Boolean(invoice.hidePrices);
+  const simpleClient = printMode === "client_simple";
+  const lines = [
+    `*${store.nom} — ${hidePrices ? "Bon Dépôt" : "Facture"} #${invoice.reference}*`,
+    `📅 ${formatDateTimeFr(invoice.date)} | 🏪 ${invoice.magasin || "Depot"}`,
+    `👤 Client: ${invoice.client?.nom || "Comptoir"} ${invoice.client?.tel ? `(${invoice.client.tel})` : ""}`,
+    `---`,
+  ];
+  for (const a of invoice.articles || []) {
+    const f = resolveArticleFinancials(a);
+    const desig = formatCleanInvoiceDesignation(a);
+    if (f.pieceOnly) {
+      lines.push(`• ${desig}: ${f.pieces} pc${hidePrices ? "" : ` × ${formatDa(f.prixPc)} = ${formatDa(f.piecesTotalDa)}`}`);
+    } else if (simpleClient) {
+      lines.push(`• ${desig}: ${formatM2(f.m2Main)} m²${hidePrices ? "" : ` = ${formatDa(f.cartonsTotalDa)}`}`);
+      if (f.hasPieceBranch) {
+        lines.push(`   ↳ + ${f.pieces} pc × ${formatDa(f.prixPc)} = ${formatDa(f.piecesTotalDa)}`);
+      }
+    } else {
+      lines.push(
+        `• ${desig}: ${f.cartons} crt (${formatM2(f.m2Ctn)} m²/crt) = ${formatM2(f.m2Main)} m²${
+          hidePrices ? "" : ` = ${formatDa(f.cartonsTotalDa)}`
+        }`
+      );
+      if (f.hasPieceBranch) {
+        lines.push(`   ↳ + ${f.pieces} pc${hidePrices ? "" : ` × ${formatDa(f.prixPc)} = ${formatDa(f.piecesTotalDa)}`}`);
+      }
+    }
+  }
+  for (const l of invoice.lignesLibres || []) {
+    lines.push(`• ${l.designation} x${l.quantite} ${l.unite || ""}${hidePrices ? "" : ` = ${formatDa(l.sousTotal)}`}`);
+  }
+  lines.push(
+    hidePrices ? "Bon Dépôt — Quantités uniquement (Sans Prix)" : `*TOTAL NET: ${formatDa(invoice.totalNet)}* (${invoice.statut})`
+  );
+  return lines.filter(Boolean).join("\n");
+}
+
+function renderInvoicePhotoBlob(invoice, store, printMode = "complet") {
+  const mode = printMode || (invoice.hidePrices ? "bon_depot" : "complet");
+  const hidePrices = mode === "bon_depot";
+  const simpleClient = mode === "client_simple";
   const articles = invoice.articles || [];
   const libres = invoice.lignesLibres || [];
-  const rowCount = Math.max(1, articles.length + libres.length);
-  const width = 900;
-  const headerH = 215;
-  const rowH = 54;
-  const footerH = 175;
-  const height = headerH + 46 + rowCount * rowH + footerH;
+
+  const rows = [];
+  for (const a of articles) {
+    const f = resolveArticleFinancials(a);
+    rows.push({
+      isBranch: false,
+      title: formatCleanInvoiceDesignation(a),
+      m2Ctn: f.pieceOnly ? "" : `${formatM2(f.m2Ctn)}`,
+      qty: f.pieceOnly ? `${f.pieces} pc` : `${f.cartons} crt`,
+      surface: f.pieceOnly ? `${f.pieces} pc` : `${formatM2(f.m2Main)} m²`,
+      pu: f.pieceOnly ? `${formatDa(f.prixPc)}/pc` : `${formatDa(f.prixM2)}/m²`,
+      total: formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa),
+    });
+    if (f.hasPieceBranch) {
+      rows.push({
+        isBranch: true,
+        title: `↳ + ${f.pieces} pc (pièces détachées)`,
+        m2Ctn: "",
+        qty: `${f.pieces} pc`,
+        surface: `${f.pieces} pc`,
+        pu: `${formatDa(f.prixPc)}/pc`,
+        total: formatDa(f.piecesTotalDa),
+      });
+    }
+  }
+  for (const l of libres) {
+    rows.push({
+      isBranch: false,
+      title: l.designation,
+      m2Ctn: "",
+      qty: `${l.quantite} ${l.unite || ""}`,
+      surface: `${l.quantite} ${l.unite || ""}`,
+      pu: formatDa(l.prixUnitaire),
+      total: formatDa(l.sousTotal),
+    });
+  }
+
+  const width = 940;
+  const headerH = 210;
+  const rowH = 48;
+  const footerH = 165;
+  const height = headerH + 46 + Math.max(1, rows.length) * rowH + footerH;
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -728,102 +989,90 @@ function renderInvoicePhotoBlob(invoice, store, hideBain) {
   ctx.fillStyle = "#FFFFFF";
   ctx.fillRect(0, 0, width, height);
 
-  ctx.fillStyle = "#142824";
+  ctx.fillStyle = "#0F172A";
   ctx.fillRect(0, 0, width, 112);
 
   ctx.fillStyle = "#FFFFFF";
-  ctx.font = "bold 30px sans-serif";
-  ctx.fillText(store.nom || "CERAMICA", 32, 48);
-  ctx.fillStyle = "#E6F4F1";
-  ctx.font = "15px sans-serif";
+  ctx.font = "900 30px sans-serif";
+  ctx.fillText(store.nom || "CASACERAM", 32, 48);
+  ctx.fillStyle = "#CBD5E1";
+  ctx.font = "bold 15px sans-serif";
   ctx.fillText((store.adresse || "").slice(0, 72), 32, 74);
   ctx.fillText(`Tél: ${store.tel || ""}${store.tel2 ? " / " + store.tel2 : ""}`, 32, 96);
 
   ctx.textAlign = "right";
   ctx.fillStyle = "#FFFFFF";
-  ctx.font = "bold 24px monospace";
-  ctx.fillText(`${hidePrices ? "BON LIVRAISON" : "FACTURE"} #${invoice.reference}`, width - 32, 48);
-  ctx.font = "15px sans-serif";
-  ctx.fillStyle = "#FDE68A";
+  ctx.font = "900 24px monospace";
+  ctx.fillText(`${hidePrices ? "BON DÉPÔT" : "FACTURE"} #${invoice.reference}`, width - 32, 48);
+  ctx.font = "bold 15px sans-serif";
+  ctx.fillStyle = "#67E8F9";
   ctx.fillText(formatDateTimeFr(invoice.date), width - 32, 74);
   ctx.fillStyle = "#FFFFFF";
-  ctx.fillText(`${invoice.magasin || ""} • Vendeur: ${invoice.vendeur || ""}`, width - 32, 96);
+  ctx.fillText(`${invoice.magasin || "Depot"} • ${invoice.vendeur || "Kader"}`, width - 32, 96);
   ctx.textAlign = "left";
 
   // Client strip
-  ctx.fillStyle = "#F5F2EC";
-  ctx.fillRect(28, 128, width - 56, 66);
-  ctx.strokeStyle = "#DDD6C8";
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(28, 128, width - 56, 66);
-  ctx.fillStyle = "#161412";
-  ctx.font = "bold 17px sans-serif";
-  ctx.fillText(`Client : ${invoice.client?.nom || "Client Comptoir"}${invoice.client?.tel ? " (" + invoice.client.tel + ")" : ""}`, 44, 156);
-  ctx.fillStyle = "#534D45";
-  ctx.font = "14px sans-serif";
+  ctx.fillStyle = "#F1F5F9";
+  ctx.fillRect(28, 126, width - 56, 66);
+  ctx.strokeStyle = "#0F172A";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(28, 126, width - 56, 66);
+  ctx.fillStyle = "#000000";
+  ctx.font = "900 18px sans-serif";
+  ctx.fillText(`Client : ${invoice.client?.nom || "Client Comptoir"}${invoice.client?.tel ? " (" + invoice.client.tel + ")" : ""}`, 44, 155);
+  ctx.fillStyle = "#1E293B";
+  ctx.font = "bold 14px sans-serif";
   ctx.fillText(`Statut : ${invoice.statut || ""} (${invoice.modePaiement || ""})`, 44, 180);
 
   // Table header
   let y = headerH;
-  ctx.fillStyle = "#142824";
-  ctx.fillRect(28, y, width - 56, 38);
+  ctx.fillStyle = "#0F172A";
+  ctx.fillRect(28, y, width - 56, 40);
   ctx.fillStyle = "#FFFFFF";
-  ctx.font = "bold 14px sans-serif";
-  ctx.fillText("Désignation", 40, y + 24);
-  ctx.fillText("Qté", 435, y + 24);
-  ctx.fillText("Surface", 550, y + 24);
+  ctx.font = "900 14px sans-serif";
+  ctx.fillText("DÉSIGNATION", 40, y + 25);
+  if (!simpleClient) {
+    ctx.fillText("m²/crt", 420, y + 25);
+    ctx.fillText("QTÉ", 505, y + 25);
+  }
+  ctx.fillText(simpleClient ? "QTÉ VENDUE" : "SURFACE", simpleClient ? 490 : 595, y + 25);
   if (!hidePrices) {
     ctx.textAlign = "right";
-    ctx.fillText("P.U", 720, y + 24);
-    ctx.fillText("Total", width - 40, y + 24);
+    ctx.fillText("P.U", 775, y + 25);
+    ctx.fillText("TOTAL", width - 40, y + 25);
     ctx.textAlign = "left";
   }
   y += 42;
 
-  const allRows = [
-    ...articles.map((a) => ({
-      title: a.name,
-      sub: `${a.usine || ""} • ${a.dimension || ""}${!hideBain && (a.bain || a.calibre) ? ` • Bain ${a.bain} Cal ${a.calibre}` : ""}`,
-      qty: `${a.cartons} ctn${a.pieces ? " +" + a.pieces + "p" : ""}`,
-      m2: `${formatM2(a.m2Total)} m²`,
-      pu: formatDa(a.prixUnitaire),
-      total: formatDa(a.sousTotal),
-    })),
-    ...libres.map((l) => ({
-      title: l.designation,
-      sub: "Article divers",
-      qty: `${l.quantite} ${l.unite || ""}`,
-      m2: "—",
-      pu: formatDa(l.prixUnitaire),
-      total: formatDa(l.sousTotal),
-    })),
-  ];
-
-  allRows.forEach((r, idx) => {
-    if (idx % 2 === 1) {
-      ctx.fillStyle = "#FAF8F4";
+  rows.forEach((r, idx) => {
+    if (r.isBranch) {
+      ctx.fillStyle = "#EEF2FF";
+      ctx.fillRect(28, y, width - 56, rowH);
+    } else if (idx % 2 === 1) {
+      ctx.fillStyle = "#F8FAFC";
       ctx.fillRect(28, y, width - 56, rowH);
     }
-    ctx.fillStyle = "#161412";
-    ctx.font = "bold 15px sans-serif";
-    ctx.fillText(String(r.title || "").slice(0, 38), 40, y + 22);
-    ctx.fillStyle = "#64748B";
-    ctx.font = "12px sans-serif";
-    ctx.fillText(String(r.sub || "").slice(0, 48), 40, y + 41);
+    ctx.fillStyle = r.isBranch ? "#4C1D95" : "#000000";
+    ctx.font = r.isBranch ? "900 15px sans-serif" : "900 16px sans-serif";
+    ctx.fillText(String(r.title || "").slice(0, 42), r.isBranch ? 56 : 40, y + 30);
 
-    ctx.fillStyle = "#161412";
-    ctx.font = "bold 14px monospace";
-    ctx.fillText(r.qty, 435, y + 30);
-    ctx.fillText(r.m2, 550, y + 30);
+    ctx.fillStyle = "#000000";
+    ctx.font = "900 15px monospace";
+    if (!simpleClient) {
+      ctx.fillText(r.m2Ctn, 420, y + 30);
+      ctx.fillText(r.qty, 505, y + 30);
+    }
+    ctx.fillText(r.surface, simpleClient ? 490 : 595, y + 30);
     if (!hidePrices) {
       ctx.textAlign = "right";
-      ctx.font = "14px monospace";
-      ctx.fillText(r.pu, 720, y + 30);
-      ctx.font = "bold 15px monospace";
+      ctx.font = "bold 14px monospace";
+      ctx.fillText(r.pu, 775, y + 30);
+      ctx.font = "900 16px monospace";
       ctx.fillText(r.total, width - 40, y + 30);
       ctx.textAlign = "left";
     }
-    ctx.strokeStyle = "#E2E8F0";
+    ctx.strokeStyle = "#CBD5E1";
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(28, y + rowH);
     ctx.lineTo(width - 28, y + rowH);
@@ -832,30 +1081,30 @@ function renderInvoicePhotoBlob(invoice, store, hideBain) {
   });
 
   // Footer
-  y += 18;
-  ctx.strokeStyle = "#142824";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(28, y, width - 56, 128);
-  const totalM2 = articles.reduce((s, a) => s + Number(a.m2Total || 0), 0);
-  ctx.fillStyle = "#161412";
-  ctx.font = "bold 16px sans-serif";
-  ctx.fillText(`Surface totale : ${formatM2(totalM2)} m²`, 44, y + 32);
-  ctx.font = "14px sans-serif";
-  ctx.fillStyle = "#534D45";
-  ctx.fillText(`Vendeur : ${invoice.vendeur || ""}${invoice.vendeurTel ? " (" + invoice.vendeurTel + ")" : ""}`, 44, y + 60);
-  ctx.fillText("☐ Livraison Complète    ☐ Livraison Partielle", 44, y + 92);
+  y += 16;
+  ctx.strokeStyle = "#0F172A";
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(28, y, width - 56, 124);
+  const totalM2 = articles.reduce((s, a) => s + resolveArticleFinancials(a).m2Main, 0);
+  ctx.fillStyle = "#000000";
+  ctx.font = "900 17px sans-serif";
+  ctx.fillText(`Surface totale : ${formatM2(totalM2)} m²`, 44, y + 34);
+  ctx.font = "bold 14px sans-serif";
+  ctx.fillStyle = "#1E293B";
+  ctx.fillText(`Opérateur : ${invoice.vendeur || "Kader"} • Depot`, 44, y + 62);
+  ctx.fillText("☐ Livraison Complète    ☐ Livraison Partielle", 44, y + 94);
 
   if (!hidePrices) {
     ctx.textAlign = "right";
-    ctx.fillStyle = "#142824";
-    ctx.font = "bold 24px monospace";
+    ctx.fillStyle = "#000000";
+    ctx.font = "900 24px monospace";
     ctx.fillText(`TOTAL NET : ${formatDa(invoice.totalNet)}`, width - 44, y + 40);
     ctx.font = "bold 16px monospace";
-    ctx.fillStyle = "#0F766E";
+    ctx.fillStyle = "#047857";
     ctx.fillText(`Payé (${invoice.modePaiement || ""}) : ${formatDa(invoice.montantPaye)}`, width - 44, y + 72);
     if (Number(invoice.resteAPayer || 0) > 0.01) {
       ctx.fillStyle = "#DC2626";
-      ctx.fillText(`Reste : ${formatDa(invoice.resteAPayer)}`, width - 44, y + 102);
+      ctx.fillText(`Reste (Solde) : ${formatDa(invoice.resteAPayer)}`, width - 44, y + 102);
     }
     ctx.textAlign = "left";
   }
@@ -872,9 +1121,9 @@ function triggerPngDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-async function sendInvoicePhotoToBureauWhatsApp(invoice, phoneDigits, { downloadOnly = false } = {}) {
+async function sendInvoicePhotoToBureauWhatsApp(invoice, phoneDigits, { downloadOnly = false, printMode = "complet" } = {}) {
   const store = state.storeInfo;
-  const blob = await renderInvoicePhotoBlob(invoice, store, Boolean(state.settings.hideBainTeinteFacture));
+  const blob = await renderInvoicePhotoBlob(invoice, store, printMode);
   if (blob) {
     if (downloadOnly) {
       triggerPngDownload(blob, `Facture_${invoice.reference}.png`);
@@ -985,11 +1234,9 @@ function render() {
         </div>
 
         <div class="topbar-right">
-          <select id="top-store-select" class="store-select-top" title="Magasin actif">
-            ${SITES.map(
-              (s) => `<option value="${esc(s)}" ${s === state.settings.activeStore ? "selected" : ""}>🏪 ${esc(s)}</option>`
-            ).join("")}
-          </select>
+          <div class="topbar-btn" style="cursor:default">
+            🏪 <span>Depot</span>
+          </div>
 
           <button id="top-cloud-pill" class="cloud-pill" title="${isDesktopApp ? "Base de données enregistrée dans Documents\\Casaceram" : "État de synchronisation Android & Cloud"}">
             <span class="dot ${
@@ -1009,7 +1256,7 @@ function render() {
               isDesktopApp && state.mode === "local_preview"
                 ? "WINDOWS 10 • DISQUE"
                 : state.mode === "local_preview"
-                ? "APERÇU LOCAL"
+                ? "MODE LOCAL"
                 : state.cloudError
                 ? "ERREUR SYNC"
                 : state.isSyncing
@@ -1025,10 +1272,10 @@ function render() {
             ${unreadNotifs > 0 ? `<span class="badge-count">${unreadNotifs}</span>` : ""}
           </button>
 
-          <button id="top-lock-btn" class="topbar-btn" title="Changer d'utilisateur / Verrouiller PIN">
-            👤 <span>${esc(user.name)}</span>
-            <span class="chip chip-teal" style="padding:2px 7px;font-size:10.5px">${esc(user.role.toUpperCase())}</span>
-          </button>
+          <div class="topbar-btn" style="cursor:default;border-color:rgba(16,185,129,0.5);background:rgba(16,185,129,0.16)">
+            👤 <span>Kader</span>
+            <span class="chip chip-ok" style="padding:2px 7px;font-size:10.5px">ADMIN • FULL</span>
+          </div>
         </div>
       </header>
 
@@ -1239,10 +1486,10 @@ function renderPosTab() {
     usine: state.posUsine,
     dimension: state.posDimension,
     color: state.posColor,
-    inStockOnly: state.posInStockOnly,
+    finition: state.posFinition,
+    motifOnly: state.posMotifOnly,
   });
 
-  // Auto-clear conflicting facets so selections never trap the user in empty views
   let adjusted = false;
   if (state.posUsine !== "Toutes" && !facets.usines.includes(state.posUsine)) {
     state.posUsine = "Toutes";
@@ -1256,17 +1503,22 @@ function renderPosTab() {
     state.posColor = "Toutes";
     adjusted = true;
   }
+  if (state.posFinition !== "Toutes" && !facets.finitions.includes(state.posFinition)) {
+    state.posFinition = "Toutes";
+    adjusted = true;
+  }
   if (adjusted) {
     facets = computeDesktopCascadingFacets(state.products, {
       search: state.posSearch,
       usine: state.posUsine,
       dimension: state.posDimension,
       color: state.posColor,
-      inStockOnly: state.posInStockOnly,
+      finition: state.posFinition,
+      motifOnly: state.posMotifOnly,
     });
   }
 
-  const { usines, dims, colors } = facets;
+  const { usines, dims, colors, finitions } = facets;
   const filtered = [...facets.filtered];
   if (state.posSort === "color") {
     filtered.sort((a, b) => {
@@ -1287,46 +1539,61 @@ function renderPosTab() {
     state.posUsine !== "Toutes" ||
     state.posDimension !== "Toutes" ||
     state.posColor !== "Toutes" ||
-    state.posInStockOnly;
+    state.posFinition !== "Toutes" ||
+    state.posMotifOnly;
 
   const cartBrut = round2(
-    state.cart.reduce((s, a) => s + a.sousTotal, 0) +
-      state.freeLines.reduce((s, l) => s + l.sousTotal, 0)
+    state.cart.reduce((s, a) => s + (Number(a.sousTotal) || 0), 0) +
+      state.freeLines.reduce((s, l) => s + (Number(l.sousTotal) || 0), 0)
   );
-  const totalM2 = round2(state.cart.reduce((s, a) => s + a.m2Total, 0));
-  const totalCtn = state.cart.reduce((s, a) => s + a.cartons, 0);
+  const totalM2 = round2(state.cart.reduce((s, a) => s + resolveArticleFinancials(a).m2Main, 0));
+  const totalCtn = state.cart.reduce((s, a) => s + (Number(a.cartons) || 0), 0);
+  const totalPcs = state.cart.reduce((s, a) => s + (Number(a.pieces) || 0), 0);
 
   return `
     <div class="pos-layout">
       <div style="display:flex;flex-direction:column;gap:12px">
-        <div class="card">
-          <div class="filter-bar">
-            <input id="pos-search-input" class="input" style="flex:1;min-width:200px" placeholder="Rechercher un modèle, usine, couleur, format (Ctrl+K)..." value="${esc(state.posSearch)}" />
-            <select id="pos-usine-select" class="select" style="width:148px">
-              ${usines.map((u) => `<option value="${esc(u)}" ${u === state.posUsine ? "selected" : ""}>Usine: ${esc(u)}</option>`).join("")}
-            </select>
-            <select id="pos-dim-select" class="select" style="width:136px">
-              ${dims.map((d) => `<option value="${esc(d)}" ${d === state.posDimension ? "selected" : ""}>Format: ${esc(d)}</option>`).join("")}
-            </select>
-            <select id="pos-color-select" class="select" style="width:142px">
-              ${colors.map((c) => `<option value="${esc(c)}" ${c === state.posColor ? "selected" : ""}>Couleur: ${esc(c)}</option>`).join("")}
-            </select>
-            <select id="pos-sort-select" class="select" style="width:146px">
-              <option value="default" ${state.posSort === "default" ? "selected" : ""}>Tri: Défaut</option>
-              <option value="color" ${state.posSort === "color" ? "selected" : ""}>Tri: Par Couleur</option>
-              <option value="price_asc" ${state.posSort === "price_asc" ? "selected" : ""}>Tri: Prix ↑</option>
-              <option value="price_desc" ${state.posSort === "price_desc" ? "selected" : ""}>Tri: Prix ↓</option>
-              <option value="name" ${state.posSort === "name" ? "selected" : ""}>Tri: A → Z</option>
-            </select>
-            <label style="display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;cursor:pointer">
-              <input type="checkbox" id="pos-stock-only" ${state.posInStockOnly ? "checked" : ""} /> En stock (&gt;0)
-            </label>
+        <div class="card" style="padding:12px 14px">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input id="pos-search-input" class="input" style="flex:1;min-width:210px" placeholder="🔍 Rechercher modèle, usine, format, couleur, finition (Ctrl+K)..." value="${esc(state.posSearch)}" />
+            <button id="pos-motif-only-btn" class="pill-tab ${state.posMotifOnly ? "motif-active" : ""}" title="Afficher uniquement les articles Motif">
+              ✨ Motifs ${state.posMotifOnly ? "✓" : ""}
+            </button>
+            <button id="pos-toggle-filters-btn" class="btn btn-secondary btn-sm">
+              ${state.posFiltersOpen ? "▲ Cacher filtres" : "▼ Afficher filtres"}
+            </button>
             ${
               hasActiveFilter
-                ? `<button id="pos-reset-filters-btn" class="btn btn-secondary btn-sm">✕ Réinitialiser (${filtered.length})</button>`
-                : `<span style="font-size:12px;color:var(--ink-muted);font-weight:700">${filtered.length} articles</span>`
+                ? `<button id="pos-reset-filters-btn" class="btn btn-danger btn-sm">✕ Réinit. (${filtered.length})</button>`
+                : `<span class="chip chip-teal mono">${filtered.length} articles</span>`
             }
           </div>
+
+          ${
+            state.posFiltersOpen
+              ? `<div class="filter-bar" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+                  <select id="pos-usine-select" class="select" style="width:146px">
+                    ${usines.map((u) => `<option value="${esc(u)}" ${u === state.posUsine ? "selected" : ""}>Usine: ${esc(u)}</option>`).join("")}
+                  </select>
+                  <select id="pos-dim-select" class="select" style="width:136px">
+                    ${dims.map((d) => `<option value="${esc(d)}" ${d === state.posDimension ? "selected" : ""}>Format: ${esc(d)}</option>`).join("")}
+                  </select>
+                  <select id="pos-color-select" class="select" style="width:142px">
+                    ${colors.map((c) => `<option value="${esc(c)}" ${c === state.posColor ? "selected" : ""}>Couleur: ${esc(c)}</option>`).join("")}
+                  </select>
+                  <select id="pos-finition-select" class="select" style="width:160px">
+                    ${finitions.map((f) => `<option value="${esc(f)}" ${f === state.posFinition ? "selected" : ""}>Finition: ${esc(f)}</option>`).join("")}
+                  </select>
+                  <select id="pos-sort-select" class="select" style="width:148px">
+                    <option value="default" ${state.posSort === "default" ? "selected" : ""}>Tri: Défaut</option>
+                    <option value="color" ${state.posSort === "color" ? "selected" : ""}>Tri: Par Couleur</option>
+                    <option value="price_asc" ${state.posSort === "price_asc" ? "selected" : ""}>Tri: Prix ↑</option>
+                    <option value="price_desc" ${state.posSort === "price_desc" ? "selected" : ""}>Tri: Prix ↓</option>
+                    <option value="name" ${state.posSort === "name" ? "selected" : ""}>Tri: A → Z</option>
+                  </select>
+                </div>`
+              : ""
+          }
         </div>
 
         <div class="product-grid">
@@ -1334,34 +1601,38 @@ function renderPosTab() {
             filtered.length === 0
               ? `<div class="card" style="grid-column:1/-1;text-align:center;color:var(--ink-muted);padding:32px">
                   <div style="margin-bottom:10px">Aucun produit ne correspond à ces filtres.</div>
-                  <button id="pos-empty-reset-btn" class="btn btn-secondary btn-sm">Afficher tout le catalogue</button>
+                  <button id="pos-empty-reset-btn" class="btn btn-primary btn-sm">Afficher tout le catalogue</button>
                 </div>`
               : filtered
-                  .slice(0, 160)
+                  .slice(0, 180)
                   .map((p) => {
                     const spec = resolveDesktopTileColorSpec(p);
                     const toneClass = spec ? (spec.isLightCard ? "tile-card-light" : "tile-card-dark") : "";
                     const cardStyle = spec
                       ? `background:${spec.cardBg};border-color:${spec.cardBorder};border-left-color:${spec.railColor};`
                       : "";
-                    const usineBadge = canonicalDesktopUsine(p.usine) || p.usine || "N/A";
+                    const usineBadge = canonicalDesktopUsine(p.usine) || p.usine || "";
+                    const finLabel = normalizeFinitionLabel(p.finition);
+                    const pieceOnly = isPieceOnlyProduct(p);
+                    const dispPrice = pieceOnly ? (Number(p.prixPiece) || Number(p.prix) || 0) : Number(p.prix) || 0;
+                    const unitLbl = pieceOnly ? "/pc" : "/m²";
                     return `
               <button class="product-card ${toneClass}" style="${cardStyle}" data-open-calc="${esc(p.id)}">
                 <div class="swatch-row">
-                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
                     <span class="swatch" style="background:${esc(spec?.railColor || p.color || "#94a3b8")}"></span>
-                    <span class="chip chip-neutral">${esc(usineBadge)}</span>
+                    ${usineBadge ? `<span class="chip chip-neutral">${esc(usineBadge)}</span>` : ""}
                     ${spec ? `<span class="chip chip-neutral">${esc(spec.label)}</span>` : ""}
                   </div>
-                  <span class="chip ${p.stock <= 0 ? "chip-bad" : p.stock <= 5 ? "chip-warn" : "chip-ok"} mono">
-                    ${p.stock} ctn
-                  </span>
+                  ${finLabel ? `<span class="chip chip-neutral" style="font-size:10.5px">${esc(finLabel)}</span>` : ""}
                 </div>
                 <div class="product-name">${esc(p.name)}</div>
-                <div class="product-meta">${esc(p.dimension)} • ${formatM2(p.m2Carton)} m²/ctn • ${p.pcs} pcs</div>
+                <div class="product-meta">
+                  ${esc(p.dimension || "")}${pieceOnly ? " • Vendu à la pièce (pc)" : ` • ${formatM2(p.m2Carton)} m²/crt • ${p.pcs} pc/crt`}
+                </div>
                 <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:auto">
-                  <span class="product-price mono">${formatDa(p.prix)}<span style="font-size:11px;font-weight:600;opacity:0.8">/m²</span></span>
-                  <span class="product-meta">${esc(p.choix)}</span>
+                  <span class="product-price mono">${formatDa(dispPrice)}<span style="font-size:11px;font-weight:700;opacity:0.9">${unitLbl}</span></span>
+                  ${isMotifProduct(p) ? `<span class="chip chip-violet" style="padding:2px 7px;font-size:10.5px">✨ MOTIF</span>` : ""}
                 </div>
               </button>`;
                   })
@@ -1373,10 +1644,17 @@ function renderPosTab() {
       <aside class="cart-panel">
         <div class="card-header" style="margin-bottom:0">
           <div>
-            <h2 class="card-title">${state.editingInvoice ? `Modification #${esc(state.editingInvoice.reference)}` : "Panier Vente"}</h2>
-            <div style="font-size:12px;color:var(--ink-muted)">${totalCtn} cartons • ${formatM2(totalM2)} m²</div>
+            <h2 class="card-title">${state.editingInvoice ? `Modif. #${esc(state.editingInvoice.reference)}` : "Panier Vente"}</h2>
+            <div style="font-size:12px;color:#67e8f9;font-weight:700" class="mono">
+              ${totalCtn} crt • ${formatM2(totalM2)} m²${totalPcs > 0 ? ` • +${totalPcs} pc` : ""}
+            </div>
           </div>
-          <div style="display:flex;gap:6px">
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            ${
+              state.cart.length || state.freeLines.length
+                ? `<button id="hold-cart-btn" class="btn btn-accent btn-sm" title="Mettre ce panier en attente">⏸ Attente</button>`
+                : ""
+            }
             <button id="open-free-line-btn" class="btn btn-secondary btn-sm">+ Divers</button>
             ${
               state.cart.length || state.freeLines.length || state.editingInvoice
@@ -1386,33 +1664,69 @@ function renderPosTab() {
           </div>
         </div>
 
+        ${
+          state.heldCarts.length > 0
+            ? `<div class="held-carts-bar">
+                <div style="font-size:11.5px;font-weight:800;color:#d8b4fe">⏸ PANIERS EN ATTENTE (${state.heldCarts.length})</div>
+                ${state.heldCarts
+                  .map(
+                    (h) => `
+                  <div class="held-cart-item">
+                    <div style="min-width:0;flex:1">
+                      <div style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.label)}</div>
+                      <div class="mono" style="font-size:11px;color:#67e8f9">${formatDa(h.totalBrut)} • ${esc(formatDateTimeFr(h.createdAt).slice(11))}</div>
+                    </div>
+                    <button class="btn btn-emerald btn-sm" data-resume-hold="${esc(h.id)}">Reprendre</button>
+                    <button class="btn btn-danger btn-sm" data-del-hold="${esc(h.id)}" style="padding:0 7px">✕</button>
+                  </div>`
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
+
         <div class="cart-items-list">
           ${
             state.cart.length === 0 && state.freeLines.length === 0
-              ? `<div style="text-align:center;padding:28px 10px;color:var(--ink-muted)">Cliquez sur un carrelage à gauche pour calculer les m² et l'ajouter au panier.</div>`
+              ? `<div style="text-align:center;padding:28px 10px;color:var(--ink-muted)">Cliquez sur un carrelage à gauche pour calculer les m² (ou pc) et l'ajouter au panier.</div>`
               : ""
           }
           ${state.cart
-            .map(
-              (c) => `
+            .map((c) => {
+              const f = resolveArticleFinancials(c);
+              return `
             <div class="cart-line">
               <div style="display:flex;justify-content:space-between;gap:6px">
-                <strong style="font-size:12.5px">${esc(c.name)}</strong>
+                <strong style="font-size:13px;color:#ffffff">${esc(formatCleanInvoiceDesignation(c))}</strong>
                 <button class="btn btn-danger btn-sm" data-remove-cart="${esc(c.id)}" style="min-height:24px;padding:0 7px">✕</button>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-secondary)">
-                <span>${c.cartons} ctn${c.pieces ? ` + ${c.pieces} pcs` : ""} (${formatM2(c.m2Total)} m²)</span>
-                <strong class="mono" style="color:var(--teal)">${formatDa(c.sousTotal)}</strong>
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:#cbd5e1">
+                <span>
+                  ${
+                    f.pieceOnly
+                      ? `<strong class="mono">${f.pieces} pc</strong> × ${formatDa(f.prixPc)}/pc`
+                      : `<strong class="mono">${f.cartons} crt</strong> (${formatM2(f.m2Main)} m²) × ${formatDa(f.prixM2)}/m²`
+                  }
+                </span>
+                <strong class="mono" style="color:#34d399;font-size:13.5px">${formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa)}</strong>
               </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                <span style="font-size:11px;color:var(--ink-muted)">${c.bain ? `Bain: ${esc(c.bain)}` : ""} ${c.calibre ? `Cal: ${esc(c.calibre)}` : ""}</span>
-                <div style="display:flex;gap:4px">
-                  <button class="btn btn-secondary btn-sm" data-cart-delta="${esc(c.id)}:-1">-1</button>
-                  <button class="btn btn-secondary btn-sm" data-cart-delta="${esc(c.id)}:+1">+1</button>
+              ${
+                f.hasPieceBranch
+                  ? `<div class="cart-piece-branch">
+                      <span>↳ <strong>+${f.pieces} pc</strong> × ${formatDa(f.prixPc)}/pc</span>
+                      <strong class="mono">${formatDa(f.piecesTotalDa)}</strong>
+                    </div>`
+                  : ""
+              }
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px">
+                <span style="font-size:11px;color:var(--ink-muted)">${f.pieceOnly ? "Article pièce (pc)" : `${formatM2(f.m2Ctn)} m²/crt`}</span>
+                <div style="display:flex;gap:5px">
+                  <button class="btn btn-secondary btn-sm" data-cart-delta="${esc(c.id)}:-1">${f.pieceOnly ? "-1 pc" : "-1 crt"}</button>
+                  <button class="btn btn-secondary btn-sm" data-cart-delta="${esc(c.id)}:+1">${f.pieceOnly ? "+1 pc" : "+1 crt"}</button>
                 </div>
               </div>
-            </div>`
-            )
+            </div>`;
+            })
             .join("")}
           ${state.freeLines
             .map(
@@ -1422,24 +1736,24 @@ function renderPosTab() {
                 <strong style="font-size:12.5px">${esc(l.designation)}</strong>
                 <button class="btn btn-danger btn-sm" data-remove-free="${esc(l.id)}" style="min-height:24px;padding:0 7px">✕</button>
               </div>
-              <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-secondary)">
+              <div style="display:flex;justify-content:space-between;font-size:12px;color:#cbd5e1">
                 <span>${l.quantite} ${esc(l.unite)} × ${formatDa(l.prixUnitaire)}</span>
-                <strong class="mono">${formatDa(l.sousTotal)}</strong>
+                <strong class="mono" style="color:#34d399">${formatDa(l.sousTotal)}</strong>
               </div>
             </div>`
             )
             .join("")}
         </div>
 
-        <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px">
+        <div style="border-top:1px solid var(--border-strong);padding-top:12px;display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;justify-content:space-between;align-items:baseline">
-            <span style="font-weight:700;color:var(--ink-secondary)">Total Brut</span>
-            <span class="mono" style="font-size:20px;font-weight:800;color:var(--ink-primary)">${formatDa(cartBrut)}</span>
+            <span style="font-weight:800;color:#cbd5e1">Total Brut</span>
+            <span class="mono" style="font-size:22px;font-weight:900;color:#34d399">${formatDa(cartBrut)}</span>
           </div>
-          <button id="open-checkout-btn" class="btn btn-primary" style="width:100%;min-height:44px;font-size:14.5px" ${
+          <button id="open-checkout-btn" class="btn btn-primary" style="width:100%;min-height:46px;font-size:15px" ${
             state.cart.length === 0 && state.freeLines.length === 0 ? "disabled" : ""
           }>
-            ${state.editingInvoice ? "Enregistrer Modifications" : "Valider &amp; Facturer"}
+            ${state.editingInvoice ? "Enregistrer Modifications" : "Valider &amp; Facturer (F12)"}
           </button>
         </div>
       </aside>
@@ -1447,125 +1761,108 @@ function renderPosTab() {
   `;
 }
 
-// --- Tab 2: Stock & Prix ---
+// --- Tab 2: Catalogue & Prix (Sans gestion de quantité stock) ---
 
 function renderStockTab() {
-  const perms = getEffectivePermissions();
-  const usines = ["Toutes", ...Array.from(new Set(state.products.map((p) => p.usine).filter(Boolean))).sort()];
-  const q = state.stockSearch.trim().toLowerCase();
+  const usines = ["Toutes", ...Array.from(new Set(state.products.map((p) => canonicalDesktopUsine(p.usine)).filter(Boolean))).sort()];
+  const finitions = ["Toutes", ...FINISH_OPTIONS.map((f) => f.label)];
+  const q = normalizeTextFr(state.stockSearch);
 
   const filtered = state.products.filter((p) => {
-    if (state.stockUsine !== "Toutes" && p.usine !== state.stockUsine) return false;
-    if (state.stockOnlyAlerts && p.stock > 5) return false;
-    if (q && !`${p.name} ${p.usine} ${p.dimension}`.toLowerCase().includes(q)) return false;
+    if (state.stockUsine !== "Toutes" && canonicalDesktopUsine(p.usine) !== canonicalDesktopUsine(state.stockUsine)) return false;
+    if (state.stockFinition !== "Toutes" && normalizeFinitionLabel(p.finition) !== state.stockFinition) return false;
+    if (state.stockMotifOnly && !isMotifProduct(p)) return false;
+    if (q) {
+      const hay = normalizeTextFr(`${p.name} ${p.usine} ${p.dimension} ${p.colorName || ""} ${p.finition || ""}`);
+      if (!q.split(" ").every((tok) => hay.includes(tok))) return false;
+    }
     return true;
   });
 
-  const ruptures = state.products.filter((p) => p.stock <= 0).length;
-  const critiques = state.products.filter((p) => p.stock > 0 && p.stock <= 5).length;
-  const totalValeurAchat = round2(
-    state.products.reduce((s, p) => s + Math.max(0, p.stock) * p.m2Carton * p.prixAchat, 0)
-  );
-  const totalValeurVente = round2(
-    state.products.reduce((s, p) => s + Math.max(0, p.stock) * p.m2Carton * p.prix, 0)
-  );
+  const motifCount = state.products.filter(isMotifProduct).length;
+  const plintheCount = state.products.filter((p) => normalizeTextFr(`${p.name} ${p.categorie}`).includes("plinthe")).length;
 
   return `
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label">Références Catalogue</div>
-        <div class="kpi-value mono">${state.products.length}</div>
-        <div class="kpi-sub">Toutes usines</div>
+        <div class="kpi-label">Catalogue Total</div>
+        <div class="kpi-value mono" style="color:var(--teal)">${state.products.length}</div>
+        <div class="kpi-sub">Toutes références Android &amp; PC</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Ruptures (≤ 0 ctn)</div>
-        <div class="kpi-value mono" style="color:var(--rose)">${ruptures}</div>
-        <div class="kpi-sub">${critiques} en stock critique (1-5 ctn)</div>
+        <div class="kpi-label">Usines / Marques</div>
+        <div class="kpi-value mono">${usines.length - 1}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Valeur Stock Vente</div>
-        <div class="kpi-value mono" style="color:var(--teal)">${formatDa(totalValeurVente)}</div>
+        <div class="kpi-label">Modèles Motifs</div>
+        <div class="kpi-value mono" style="color:#d8b4fe">${motifCount}</div>
       </div>
-      ${
-        perms.canViewPrixAchat
-          ? `<div class="kpi-card">
-              <div class="kpi-label">Valeur Stock Achat</div>
-              <div class="kpi-value mono">${formatDa(totalValeurAchat)}</div>
-            </div>`
-          : ""
-      }
+      <div class="kpi-card">
+        <div class="kpi-label">Plinthes Associées</div>
+        <div class="kpi-value mono" style="color:#34d399">${plintheCount}</div>
+        <div class="kpi-sub">Création auto pour chaque DDS</div>
+      </div>
     </div>
 
     <div class="card">
       <div class="card-header" style="flex-wrap:wrap">
         <div class="filter-bar" style="flex:1">
-          <input id="stock-search-input" class="input" style="max-width:300px" placeholder="Rechercher référence stock..." value="${esc(state.stockSearch)}" />
-          <select id="stock-usine-select" class="select" style="width:160px">
+          <input id="stock-search-input" class="input" style="max-width:290px" placeholder="Rechercher référence, usine, format..." value="${esc(state.stockSearch)}" />
+          <select id="stock-usine-select" class="select" style="width:155px">
             ${usines.map((u) => `<option value="${esc(u)}" ${u === state.stockUsine ? "selected" : ""}>Usine: ${esc(u)}</option>`).join("")}
           </select>
-          <label style="display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px">
-            <input type="checkbox" id="stock-alerts-only" ${state.stockOnlyAlerts ? "checked" : ""} /> Alertes ≤ 5 ctn
-          </label>
+          <select id="stock-finition-select" class="select" style="width:165px">
+            ${finitions.map((f) => `<option value="${esc(f)}" ${f === state.stockFinition ? "selected" : ""}>Finition: ${esc(f)}</option>`).join("")}
+          </select>
+          <button id="stock-motif-only-btn" class="pill-tab ${state.stockMotifOnly ? "motif-active" : ""}">✨ Motifs</button>
         </div>
-        ${
-          perms.canModifyStock
-            ? `<button id="new-product-btn" class="btn btn-primary">+ Nouvel Article</button>`
-            : `<span class="chip chip-neutral">Stock en lecture seule</span>`
-        }
+        <button id="new-product-btn" class="btn btn-primary">+ Nouvel Article (DDS → Auto Plinthe)</button>
       </div>
 
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Article</th>
+              <th>Article &amp; Couleur</th>
               <th>Usine / Format</th>
+              <th>Finition</th>
               <th>Colisage</th>
               <th>Prix Vente</th>
-              ${perms.canViewPrixAchat ? "<th>Prix Achat</th>" : ""}
-              <th>Stock</th>
+              <th>Prix Achat</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             ${filtered
-              .slice(0, 200)
-              .map(
-                (p) => `
+              .slice(0, 220)
+              .map((p) => {
+                const spec = resolveDesktopTileColorSpec(p);
+                const pieceOnly = isPieceOnlyProduct(p);
+                const finLbl = normalizeFinitionLabel(p.finition) || "—";
+                return `
               <tr>
                 <td>
-                  <div style="display:flex;align-items:center;gap:8px">
-                    <span class="swatch" style="background:${esc(p.color || "#94a3b8")}"></span>
+                  <div style="display:flex;align-items:center;gap:9px">
+                    <span class="swatch" style="background:${esc(spec?.cardBg || p.color || "#94a3b8")};border-color:${esc(spec?.railColor || "#94a3b8")}"></span>
                     <div>
-                      <strong>${esc(p.name)}</strong>
-                      <div style="font-size:11.5px;color:var(--ink-muted)">${esc(p.choix)} • ${esc(p.finition)}</div>
+                      <strong style="color:#ffffff">${esc(p.name)}</strong>
+                      <div style="font-size:11.5px;color:var(--ink-muted)">${esc(spec?.label || p.colorName || "")} ${isMotifProduct(p) ? "• ✨ Motif" : ""}</div>
                     </div>
                   </div>
                 </td>
-                <td>${esc(p.usine)}<br><span style="font-size:11.5px;color:var(--ink-muted)">${esc(p.dimension)}</span></td>
-                <td class="mono">${formatM2(p.m2Carton)} m²<br><span style="font-size:11.5px;color:var(--ink-muted)">${p.pcs} pcs/ctn</span></td>
-                <td class="mono" style="font-weight:800;color:var(--teal)">${formatDa(p.prix)}/m²</td>
-                ${perms.canViewPrixAchat ? `<td class="mono">${formatDa(p.prixAchat)}/m²</td>` : ""}
+                <td><strong>${esc(canonicalDesktopUsine(p.usine) || p.usine || "—")}</strong><br><span style="font-size:11.5px;color:var(--ink-muted)">${esc(p.dimension || "")}</span></td>
+                <td><span class="chip chip-teal">${esc(finLbl)}</span></td>
+                <td class="mono">${pieceOnly ? `<span class="chip chip-violet">Pièce (pc)</span>` : `${formatM2(p.m2Carton)} m²/crt<br><span style="font-size:11px;color:var(--ink-muted)">${p.pcs} pc/crt</span>`}</td>
+                <td class="mono" style="font-weight:900;color:#34d399">${pieceOnly ? `${formatDa(p.prixPiece || p.prix)}/pc` : `${formatDa(p.prix)}/m²`}</td>
+                <td class="mono">${formatDa(p.prixAchat)}</td>
                 <td>
-                  <span class="chip ${p.stock <= 0 ? "chip-bad" : p.stock <= 5 ? "chip-warn" : "chip-ok"} mono">
-                    ${p.stock} ctn (${formatM2(Math.max(0, p.stock) * p.m2Carton)} m²)
-                  </span>
-                </td>
-                <td>
-                  <div style="display:flex;gap:5px;flex-wrap:wrap">
-                    ${
-                      perms.canModifyStock
-                        ? `
-                      <button class="btn btn-secondary btn-sm" data-stock-delta="${esc(p.id)}:-1">-1</button>
-                      <button class="btn btn-secondary btn-sm" data-stock-delta="${esc(p.id)}:+1">+1</button>
-                      <button class="btn btn-secondary btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>`
-                        : ""
-                    }
-                    <button class="btn btn-accent btn-sm" data-dispo-product="${esc(p.id)}">Dispo Dépôt</button>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn btn-primary btn-sm" data-stock-add-pos="${esc(p.id)}">+ Panier</button>
+                    <button class="btn btn-secondary btn-sm" data-edit-product="${esc(p.id)}">Modifier</button>
                   </div>
                 </td>
-              </tr>`
-              )
+              </tr>`;
+              })
               .join("")}
           </tbody>
         </table>
@@ -1574,31 +1871,175 @@ function renderStockTab() {
   `;
 }
 
-// --- Tab 3: Factures & Bons ---
+// --- Tab 3: Factures & Bons (Tri par Jour / Mois + Recherche par Produit Vendu) ---
+
+function findMatchingInvoiceProducts(inv, normQuery) {
+  if (!normQuery) return [];
+  const tokens = normQuery.split(" ").filter(Boolean);
+  const matches = [];
+  for (const a of inv.articles || []) {
+    const hay = normalizeTextFr(`${a.name} ${a.usine} ${a.dimension}`);
+    if (tokens.every((t) => hay.includes(t))) {
+      matches.push(formatCleanInvoiceDesignation(a));
+    }
+  }
+  for (const l of inv.lignesLibres || []) {
+    const hay = normalizeTextFr(`${l.designation}`);
+    if (tokens.every((t) => hay.includes(t))) {
+      matches.push(l.designation);
+    }
+  }
+  return matches;
+}
+
+function formatDayGroupLabel(ymd) {
+  if (!ymd || ymd.length < 10) return ymd || "Sans date";
+  const d = new Date(`${ymd}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return ymd;
+  return d.toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+}
+
+function formatMonthGroupLabel(ym) {
+  if (!ym || ym.length < 7) return ym || "Sans mois";
+  const d = new Date(`${ym}-15T12:00:00`);
+  if (Number.isNaN(d.getTime())) return ym;
+  return d.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+}
 
 function renderInvoicesTab() {
   const perms = getEffectivePermissions();
-  const q = state.invoiceSearch.trim().toLowerCase();
-  const filtered = state.invoices.filter((inv) => {
-    if (state.invoiceStatusFilter !== "Tous" && inv.statut !== state.invoiceStatusFilter) return false;
-    if (q) {
-      const hay = `${inv.reference} ${inv.client?.nom} ${inv.vendeur} ${inv.magasin}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+  const qNorm = normalizeTextFr(state.invoiceSearch);
+
+  const filtered = state.invoices
+    .map((inv) => {
+      const matchedProducts = findMatchingInvoiceProducts(inv, qNorm);
+      return { inv, matchedProducts };
+    })
+    .filter(({ inv, matchedProducts }) => {
+      if (state.invoiceStatusFilter !== "Tous") {
+        if (state.invoiceStatusFilter === "À Terme") {
+          if (inv.statut !== "À Terme" && inv.statut !== "Crédit") return false;
+        } else if (inv.statut !== state.invoiceStatusFilter) {
+          return false;
+        }
+      }
+      const dateStr = String(inv.date || "");
+      if (state.invoiceDateFilter && !dateStr.startsWith(state.invoiceDateFilter)) return false;
+      if (state.invoiceMonthFilter && !dateStr.startsWith(state.invoiceMonthFilter)) return false;
+      if (qNorm) {
+        const metaHay = normalizeTextFr(`${inv.reference} ${inv.client?.nom} ${inv.client?.tel} ${inv.vendeur} ${inv.notes || ""}`);
+        const metaMatches = qNorm.split(" ").every((tok) => metaHay.includes(tok));
+        if (!metaMatches && matchedProducts.length === 0) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const da = new Date(a.inv.date || 0).getTime();
+      const db = new Date(b.inv.date || 0).getTime();
+      return state.invoiceSortDir === "asc" ? da - db : db - da;
+    });
+
+  const totalFilteredDa = round2(filtered.reduce((s, x) => s + (Number(x.inv.totalNet) || 0), 0));
+
+  const renderInvRow = ({ inv, matchedProducts }) => `
+    <tr>
+      <td class="mono"><strong style="color:#67e8f9">${esc(inv.reference)}</strong></td>
+      <td style="font-size:12px" class="mono">${esc(formatDateTimeFr(inv.date))}</td>
+      <td>
+        <strong style="color:#ffffff">${esc(inv.client?.nom || "Client Comptoir")}</strong>
+        ${inv.client?.tel ? `<div style="font-size:11.5px;color:var(--ink-muted)" class="mono">${esc(inv.client.tel)}</div>` : ""}
+      </td>
+      <td>
+        <div style="font-size:12px;color:#cbd5e1">
+          ${(inv.articles || []).slice(0, 2).map((a) => esc(formatCleanInvoiceDesignation(a))).join(" • ")}
+          ${(inv.articles || []).length > 2 ? ` <span class="chip chip-neutral" style="padding:1px 6px">+${inv.articles.length - 2}</span>` : ""}
+        </div>
+        ${
+          matchedProducts.length > 0
+            ? `<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">
+                ${matchedProducts.slice(0, 3).map((mp) => `<span class="chip chip-violet">🔎 ${esc(mp)}</span>`).join("")}
+              </div>`
+            : ""
+        }
+      </td>
+      <td class="mono"><strong style="color:#34d399">${formatDa(inv.totalNet)}</strong></td>
+      <td class="mono" style="font-weight:800;color:${inv.resteAPayer > 0 ? "#fb7185" : "var(--ink-muted)"}">${formatDa(inv.resteAPayer)}</td>
+      <td>
+        <span class="chip ${inv.statut === "Payé" ? "chip-ok" : inv.statut === "Partiel" ? "chip-warn" : "chip-bad"}">${esc(inv.statut)}</span>
+      </td>
+      <td>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" data-view-inv="${esc(inv.id)}">Voir / Imprimer</button>
+          ${perms.canEditInvoices ? `<button class="btn btn-secondary btn-sm" data-edit-inv="${esc(inv.id)}">Éditer</button>` : ""}
+          ${perms.canDeleteInvoices ? `<button class="btn btn-danger btn-sm" data-del-inv="${esc(inv.id)}">Suppr.</button>` : ""}
+        </div>
+      </td>
+    </tr>`;
+
+  let tbodyHtml = "";
+  if (filtered.length === 0) {
+    tbodyHtml = `<tr><td colspan="8" style="text-align:center;color:var(--ink-muted);padding:32px">Aucune facture trouvée pour ces critères.</td></tr>`;
+  } else if (state.invoiceGroupBy === "all") {
+    tbodyHtml = filtered.map(renderInvRow).join("");
+  } else {
+    const groups = new Map();
+    for (const item of filtered) {
+      const iso = String(item.inv.date || "");
+      const key = state.invoiceGroupBy === "day" ? iso.slice(0, 10) : iso.slice(0, 7);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
     }
-    return true;
-  });
+    const rows = [];
+    for (const [key, items] of groups.entries()) {
+      const groupTotal = round2(items.reduce((s, x) => s + (Number(x.inv.totalNet) || 0), 0));
+      const label = state.invoiceGroupBy === "day" ? `📅 ${formatDayGroupLabel(key)}` : `📆 ${formatMonthGroupLabel(key)}`;
+      rows.push(`
+        <tr class="group-header-row">
+          <td colspan="8">
+            <div style="display:flex;justify-content:space-between;align-items:center;text-transform:capitalize">
+              <span>${esc(label)} — ${items.length} facture(s)</span>
+              <span class="mono" style="color:#6ee7b7">Total : ${formatDa(groupTotal)}</span>
+            </div>
+          </td>
+        </tr>`);
+      for (const it of items) rows.push(renderInvRow(it));
+    }
+    tbodyHtml = rows.join("");
+  }
 
   return `
     <div class="card">
       <div class="card-header" style="flex-wrap:wrap">
-        <h2 class="card-title">Historique Factures &amp; Bons (${filtered.length})</h2>
+        <div>
+          <h2 class="card-title">Historique Factures &amp; Bons (${filtered.length})</h2>
+          <div style="font-size:12px;color:#67e8f9" class="mono">Total affiché : ${formatDa(totalFilteredDa)}</div>
+        </div>
         <div class="filter-bar">
-          <input id="inv-search-input" class="input" style="width:260px" placeholder="N° facture, client, vendeur..." value="${esc(state.invoiceSearch)}" />
-          ${["Tous", "Payé", "Partiel", "Crédit"]
-            .map(
-              (st) => `
-            <button class="pill-tab ${state.invoiceStatusFilter === st ? "active" : ""}" data-inv-status="${st}">${st}</button>`
-            )
+          ${[
+            ["day", "📅 Par Jour"],
+            ["month", "📆 Par Mois"],
+            ["all", "📋 Tout"],
+          ]
+            .map(([g, lbl]) => `<button class="pill-tab ${state.invoiceGroupBy === g ? "active" : ""}" data-inv-group="${g}">${lbl}</button>`)
+            .join("")}
+          <button id="inv-sort-dir-btn" class="btn btn-secondary btn-sm">
+            ${state.invoiceSortDir === "desc" ? "↓ Plus récent" : "↑ Plus ancien"}
+          </button>
+        </div>
+      </div>
+
+      <div class="filter-bar" style="margin-bottom:14px">
+        <input id="inv-search-input" class="input" style="flex:1;min-width:260px" placeholder="🔎 Chercher N° facture, client OU produit vendu (ex: arbero 60)..." value="${esc(state.invoiceSearch)}" />
+        <input id="inv-date-filter" type="date" class="input mono" style="width:155px" title="Filtrer par jour précis" value="${esc(state.invoiceDateFilter)}" />
+        <input id="inv-month-filter" type="month" class="input mono" style="width:155px" title="Filtrer par mois" value="${esc(state.invoiceMonthFilter)}" />
+        ${
+          state.invoiceDateFilter || state.invoiceMonthFilter || state.invoiceSearch
+            ? `<button id="inv-reset-filter-btn" class="btn btn-danger btn-sm">✕ Réinit.</button>`
+            : ""
+        }
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${["Tous", "Payé", "Partiel", "À Terme"]
+            .map((st) => `<button class="pill-tab ${state.invoiceStatusFilter === st ? "active" : ""}" data-inv-status="${st}">${st}</button>`)
             .join("")}
         </div>
       </div>
@@ -1610,49 +2051,15 @@ function renderInvoicesTab() {
               <th>Référence</th>
               <th>Date</th>
               <th>Client</th>
-              <th>Vendeur / Site</th>
+              <th>Articles Vendus</th>
               <th>Total Net</th>
-              <th>Reste</th>
+              <th>Reste / Solde</th>
               <th>Statut</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
-            ${
-              filtered.length === 0
-                ? `<tr><td colspan="8" style="text-align:center;color:var(--ink-muted);padding:28px">Aucune facture enregistrée.</td></tr>`
-                : filtered
-                    .map(
-                      (inv) => `
-                <tr>
-                  <td class="mono"><strong>${esc(inv.reference)}</strong></td>
-                  <td style="font-size:12px">${esc(formatDateTimeFr(inv.date))}</td>
-                  <td><strong>${esc(inv.client?.nom || "Client Comptoir")}</strong><br><span style="font-size:11.5px;color:var(--ink-muted)">${esc(inv.client?.tel || "")}</span></td>
-                  <td>${esc(inv.vendeur)}<br><span style="font-size:11.5px;color:var(--ink-muted)">${esc(inv.magasin)}</span></td>
-                  <td class="mono"><strong>${formatDa(inv.totalNet)}</strong></td>
-                  <td class="mono" style="color:${inv.resteAPayer > 0 ? "var(--rose)" : "var(--ink-muted)"}">${formatDa(inv.resteAPayer)}</td>
-                  <td>
-                    <span class="chip ${inv.statut === "Payé" ? "chip-ok" : inv.statut === "Partiel" ? "chip-warn" : "chip-bad"}">${esc(inv.statut)}</span>
-                  </td>
-                  <td>
-                    <div style="display:flex;gap:6px">
-                      <button class="btn btn-primary btn-sm" data-view-inv="${esc(inv.id)}">Voir / Imprimer</button>
-                      ${
-                        perms.canEditInvoices
-                          ? `<button class="btn btn-secondary btn-sm" data-edit-inv="${esc(inv.id)}">Éditer</button>`
-                          : ""
-                      }
-                      ${
-                        perms.canDeleteInvoices
-                          ? `<button class="btn btn-danger btn-sm" data-del-inv="${esc(inv.id)}">Suppr.</button>`
-                          : ""
-                      }
-                    </div>
-                  </td>
-                </tr>`
-                    )
-                    .join("")
-            }
+            ${tbodyHtml}
           </tbody>
         </table>
       </div>
@@ -1780,12 +2187,17 @@ function renderDashboardTab() {
   `;
 }
 
-// --- Tab 5: Clients & Crédits ---
+// --- Tab 5: Clients & Soldes ---
 
 function renderCustomersTab() {
-  const q = state.customerSearch.trim().toLowerCase();
-  const list = state.customers.filter((c) => !q || `${c.nom} ${c.tel} ${c.adresse}`.toLowerCase().includes(q));
+  const q = normalizeTextFr(state.customerSearch);
+  const list = state.customers.filter((c) => !q || normalizeTextFr(`${c.nom} ${c.tel} ${c.adresse}`).includes(q));
   const totalCreances = round2(state.customers.reduce((s, c) => s + (Number(c.dette) || 0), 0));
+  const clientsWithDebt = state.customers.filter((c) => Number(c.dette) > 0.01).length;
+  const selected = list.find((c) => c.id === state.selectedCustomerId) || list[0] || null;
+  const custInvoices = selected
+    ? state.invoices.filter((i) => i.client?.id === selected.id || normalizeTextFr(i.client?.nom) === normalizeTextFr(selected.nom))
+    : [];
 
   return `
     <div class="kpi-grid">
@@ -1794,94 +2206,178 @@ function renderCustomersTab() {
         <div class="kpi-value mono">${state.customers.length}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Total Créances Clients</div>
-        <div class="kpi-value mono" style="color:var(--rose)">${formatDa(totalCreances)}</div>
+        <div class="kpi-label">Clients avec Solde Dû</div>
+        <div class="kpi-value mono" style="color:#fb7185">${clientsWithDebt}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total Soldes Clients (À Encaisser)</div>
+        <div class="kpi-value mono" style="color:#fb7185">${formatDa(totalCreances)}</div>
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-header">
-        <input id="cust-search-input" class="input" style="max-width:320px" placeholder="Rechercher client..." value="${esc(state.customerSearch)}" />
-        <button id="new-customer-btn" class="btn btn-primary">+ Nouveau Client</button>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Client</th>
-              <th>Téléphone</th>
-              <th>Adresse</th>
-              <th>Total Achats</th>
-              <th>Dette / Crédit</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${list
-              .map(
-                (c) => `
-              <tr>
-                <td><strong>${esc(c.nom)}</strong></td>
-                <td class="mono">${esc(c.tel)}</td>
-                <td>${esc(c.adresse)}</td>
-                <td class="mono">${formatDa(c.totalAchats)}</td>
-                <td class="mono" style="font-weight:800;color:${c.dette > 0 ? "var(--rose)" : "var(--jade)"}">${formatDa(c.dette)}</td>
-                <td>
+    <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:16px;align-items:start">
+      <div class="card">
+        <div class="card-header" style="flex-wrap:wrap">
+          <input id="cust-search-input" class="input" style="flex:1;min-width:200px" placeholder="Rechercher client (nom, tél, adresse)..." value="${esc(state.customerSearch)}" />
+          <button id="new-customer-btn" class="btn btn-primary">+ Nouveau Client</button>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;max-height:60vh;overflow-y:auto">
+          ${
+            list.length === 0
+              ? `<div style="text-align:center;padding:24px;color:var(--ink-muted)">Aucun client trouvé.</div>`
+              : list
+                  .map((c) => {
+                    const hasDebt = Number(c.dette) > 0.01;
+                    const isSel = selected?.id === c.id;
+                    return `
+              <div data-select-cust="${esc(c.id)}" style="padding:12px 14px;border-radius:12px;cursor:pointer;border:1.5px solid ${
+                isSel ? "#06b6d4" : hasDebt ? "rgba(244,63,94,0.45)" : "var(--border-strong)"
+              };background:${isSel ? "rgba(6,182,212,0.14)" : "#111c32"}">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                  <div>
+                    <strong style="font-size:14.5px;color:#ffffff">${esc(c.nom)}</strong>
+                    <div style="font-size:12px;color:#94a3b8;margin-top:2px">${esc(c.tel || "Sans tél")} ${c.adresse ? `• ${esc(c.adresse)}` : ""}</div>
+                  </div>
+                  ${
+                    hasDebt
+                      ? `<span class="voyant-red mono">SOLDE : ${formatDa(c.dette)}</span>`
+                      : `<span class="voyant-green">SOLDÉ (0 DA)</span>`
+                  }
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12px;color:#cbd5e1">
+                  <span class="mono">Total achats : ${formatDa(c.totalAchats)}</span>
                   <div style="display:flex;gap:6px">
-                    ${c.dette > 0 ? `<button class="btn btn-primary btn-sm" data-pay-debt="${esc(c.id)}">Encaisser</button>` : ""}
+                    ${hasDebt ? `<button class="btn btn-emerald btn-sm" data-pay-debt="${esc(c.id)}">💵 Encaisser</button>` : ""}
                     <button class="btn btn-secondary btn-sm" data-edit-cust="${esc(c.id)}">Modifier</button>
                   </div>
-                </td>
-              </tr>`
-              )
-              .join("")}
-          </tbody>
-        </table>
+                </div>
+              </div>`;
+                  })
+                  .join("")
+          }
+        </div>
+      </div>
+
+      <div class="card">
+        ${
+          selected
+            ? `
+          <div class="card-header" style="flex-wrap:wrap">
+            <div>
+              <h2 class="card-title">${esc(selected.nom)}</h2>
+              <div style="font-size:12.5px;color:#cbd5e1;margin-top:3px">📞 ${esc(selected.tel || "—")} • 📍 ${esc(selected.adresse || "—")}</div>
+            </div>
+            ${
+              Number(selected.dette) > 0.01
+                ? `<span class="voyant-red mono">SOLDE ACTUEL : ${formatDa(selected.dette)}</span>`
+                : `<span class="voyant-green">COMPTE SOLDÉ</span>`
+            }
+          </div>
+
+          <div class="kpi-grid" style="margin-bottom:14px">
+            <div class="kpi-card">
+              <div class="kpi-label">Solde Actuel Client</div>
+              <div class="kpi-value mono" style="color:${Number(selected.dette) > 0.01 ? "#fb7185" : "#34d399"}">${formatDa(selected.dette)}</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Total Achats</div>
+              <div class="kpi-value mono" style="color:#67e8f9">${formatDa(selected.totalAchats)}</div>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">
+            ${
+              Number(selected.dette) > 0.01
+                ? `<button class="btn btn-emerald" data-pay-debt="${esc(selected.id)}">💵 Encaisser un Versement</button>`
+                : ""
+            }
+            <button class="btn btn-secondary" data-edit-cust="${esc(selected.id)}">✏️ Modifier Fiche Client</button>
+          </div>
+
+          <h3 class="card-title" style="font-size:14px;margin-bottom:8px">Factures du Client (${custInvoices.length})</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Réf</th><th>Date</th><th>Net</th><th>Reste</th><th></th></tr></thead>
+              <tbody>
+                ${
+                  custInvoices.length === 0
+                    ? `<tr><td colspan="5" style="text-align:center;color:var(--ink-muted)">Aucune facture enregistrée pour ce client.</td></tr>`
+                    : custInvoices
+                        .map(
+                          (inv) => `
+                      <tr>
+                        <td class="mono"><strong>${esc(inv.reference)}</strong></td>
+                        <td style="font-size:11.5px">${esc(formatDateTimeFr(inv.date).slice(0, 10))}</td>
+                        <td class="mono">${formatDa(inv.totalNet)}</td>
+                        <td class="mono" style="color:${inv.resteAPayer > 0 ? "#fb7185" : "#34d399"}">${formatDa(inv.resteAPayer)}</td>
+                        <td><button class="btn btn-primary btn-sm" data-view-inv="${esc(inv.id)}">Voir</button></td>
+                      </tr>`
+                        )
+                        .join("")
+                }
+              </tbody>
+            </table>
+          </div>`
+            : `<div style="color:var(--ink-muted);padding:20px;text-align:center">Sélectionnez un client à gauche.</div>`
+        }
       </div>
     </div>
   `;
 }
 
-// --- Tab 6: Usines & Fournisseurs ---
+// --- Tab 6: Fournisseurs (Système Solde Simple : Chargement Reçu + Versement + Voyant Rouge) ---
 
 function renderSuppliersTab() {
   const totalDette = round2(state.suppliers.reduce((s, f) => s + (Number(f.soldeDette) || 0), 0));
+  const owedCount = state.suppliers.filter((f) => Number(f.soldeDette) > 0.01).length;
   const selected = state.suppliers.find((s) => s.id === state.selectedSupplierId) || state.suppliers[0] || null;
   const movs = selected ? state.supplierMovements.filter((m) => m.supplierId === selected.id) : [];
 
   return `
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label">Usines / Fournisseurs</div>
+        <div class="kpi-label">Fournisseurs / Usines</div>
         <div class="kpi-value mono">${state.suppliers.length}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Total Dettes Usines</div>
-        <div class="kpi-value mono" style="color:var(--terracotta)">${formatDa(totalDette)}</div>
+        <div class="kpi-label">Fournisseurs À Régler (Voyant Rouge)</div>
+        <div class="kpi-value mono" style="color:#fb7185">${owedCount}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Solde Total Dû aux Fournisseurs</div>
+        <div class="kpi-value mono" style="color:${totalDette > 0 ? "#fb7185" : "#34d399"}">${formatDa(totalDette)}</div>
       </div>
     </div>
 
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+    <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:16px;align-items:start">
       <div class="card">
         <div class="card-header">
-          <h2 class="card-title">Usines &amp; Fournisseurs</h2>
-          <button id="new-supplier-btn" class="btn btn-primary btn-sm">+ Nouveau</button>
+          <h2 class="card-title">Fournisseurs &amp; Soldes</h2>
+          <button id="new-supplier-btn" class="btn btn-primary btn-sm">+ Nouveau Fournisseur</button>
         </div>
         ${state.suppliers
-          .map(
-            (s) => `
-          <div style="padding:12px;border:1px solid ${selected?.id === s.id ? "var(--teal)" : "var(--border)"};background:${selected?.id === s.id ? "var(--teal-soft)" : "var(--bg-canvas)"};border-radius:10px;margin-bottom:8px;cursor:pointer" data-select-sup="${esc(s.id)}">
-            <div style="display:flex;justify-content:space-between;align-items:center">
+          .map((s) => {
+            const owes = Number(s.soldeDette) > 0.01;
+            const isSel = selected?.id === s.id;
+            return `
+          <div style="padding:12px 14px;border:1.5px solid ${
+            isSel ? "#06b6d4" : owes ? "rgba(244,63,94,0.55)" : "rgba(16,185,129,0.4)"
+          };background:${isSel ? "rgba(6,182,212,0.14)" : "#111c32"};border-radius:12px;margin-bottom:9px;cursor:pointer" data-select-sup="${esc(s.id)}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
               <strong>${esc(s.nom)}</strong>
-              <span class="chip chip-neutral">${esc(s.usineRepresentee)}</span>
+              ${
+                owes
+                  ? `<span class="voyant-red mono">JE DOIS : ${formatDa(s.soldeDette)}</span>`
+                  : `<span class="voyant-green">SOLDÉ (0 DA)</span>`
+              }
             </div>
-            <div style="font-size:12px;color:var(--ink-secondary);margin-top:4px">${esc(s.contact)} • ${esc(s.tel)}</div>
-            <div style="display:flex;justify-content:space-between;margin-top:8px">
-              <span class="mono" style="font-weight:800;color:var(--terracotta)">Dette: ${formatDa(s.soldeDette)}</span>
-              <span class="mono" style="font-size:12px">Achats: ${formatDa(s.totalAchats)}</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#94a3b8;margin-top:6px">
+              <span>${esc(s.usineRepresentee || "")} ${s.tel ? `• ${esc(s.tel)}` : ""}</span>
+              <span class="mono">Total Chargements : ${formatDa(s.totalAchats)}</span>
             </div>
-          </div>`
-          )
+          </div>`;
+          })
           .join("")}
       </div>
 
@@ -1889,31 +2385,54 @@ function renderSuppliersTab() {
         ${
           selected
             ? `
-          <div class="card-header">
+          <div class="card-header" style="flex-wrap:wrap">
             <div>
               <h2 class="card-title">${esc(selected.nom)}</h2>
-              <div style="font-size:12px;color:var(--ink-muted)">Solde dû : <strong class="mono">${formatDa(selected.soldeDette)}</strong></div>
+              <div style="font-size:12px;color:#94a3b8">${esc(selected.usineRepresentee || "")} • ${esc(selected.tel || "")}</div>
             </div>
-            <div style="display:flex;gap:6px">
-              <button class="btn btn-primary btn-sm" data-sup-mov="versement:${esc(selected.id)}">Versement</button>
-              <button class="btn btn-accent btn-sm" data-sup-mov="achat:${esc(selected.id)}">+ Facture Usine</button>
+            ${
+              Number(selected.soldeDette) > 0.01
+                ? `<span class="voyant-red mono" style="font-size:14px">SOLDE ACTUEL DÛ : ${formatDa(selected.soldeDette)}</span>`
+                : `<span class="voyant-green" style="font-size:14px">SOLDÉ : 0 DA</span>`
+            }
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
+            <div style="background:rgba(244,63,94,0.12);border:1.5px solid rgba(244,63,94,0.45);border-radius:12px;padding:12px">
+              <div style="font-weight:900;color:#fda4af;margin-bottom:8px;font-size:13px">📦 CHARGEMENT REÇU (+ Solde Dû)</div>
+              <label class="field-label">Montant Chargement (DA)</label>
+              <input id="quick-sup-load-amt" type="number" min="1" class="input mono" placeholder="Ex: 250000" />
+              <label class="field-label" style="margin-top:8px">Note / N° BL (optionnel)</label>
+              <input id="quick-sup-load-note" class="input" placeholder="Ex: Camion 60/60 BATI" />
+              <button id="quick-sup-load-btn" data-sup-id="${esc(selected.id)}" class="btn btn-danger" style="width:100%;margin-top:10px;font-weight:900">+ Ajouter Chargement</button>
+            </div>
+
+            <div style="background:rgba(16,185,129,0.12);border:1.5px solid rgba(16,185,129,0.45);border-radius:12px;padding:12px">
+              <div style="font-weight:900;color:#6ee7b7;margin-bottom:8px;font-size:13px">💸 VERSEMENT EFFECTUÉ (− Solde Dû)</div>
+              <label class="field-label">Montant Versé (DA)</label>
+              <input id="quick-sup-pay-amt" type="number" min="1" class="input mono" placeholder="Ex: 100000" />
+              <label class="field-label" style="margin-top:8px">Note / Reçu (optionnel)</label>
+              <input id="quick-sup-pay-note" class="input" placeholder="Ex: Versement espèces" />
+              <button id="quick-sup-pay-btn" data-sup-id="${esc(selected.id)}" class="btn btn-emerald" style="width:100%;margin-top:10px;font-weight:900">− Enregistrer Versement</button>
             </div>
           </div>
+
+          <h3 class="card-title" style="font-size:14px;margin-bottom:8px">Historique Chargements &amp; Versements (${movs.length})</h3>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Date</th><th>Type</th><th>Motif / Réf</th><th>Montant</th></tr></thead>
+              <thead><tr><th>Date</th><th>Opération</th><th>Note / Réf</th><th>Montant</th></tr></thead>
               <tbody>
                 ${
                   movs.length === 0
-                    ? `<tr><td colspan="4" style="text-align:center;color:var(--ink-muted)">Aucun mouvement enregistré.</td></tr>`
+                    ? `<tr><td colspan="4" style="text-align:center;color:var(--ink-muted)">Aucun chargement ni versement enregistré.</td></tr>`
                     : movs
                         .map(
                           (m) => `
                     <tr>
-                      <td style="font-size:12px">${esc(formatDateTimeFr(m.date))}</td>
-                      <td><span class="chip ${m.type === "versement" ? "chip-ok" : "chip-warn"}">${m.type === "versement" ? "Versement" : "Achat"}</span></td>
+                      <td style="font-size:12px" class="mono">${esc(formatDateTimeFr(m.date))}</td>
+                      <td><span class="chip ${m.type === "versement" ? "chip-ok" : "chip-bad"}">${m.type === "versement" ? "💸 Versement (−)" : "📦 Chargement (+)"}</span></td>
                       <td>${esc(m.motif)} ${m.pieceJointeRef ? `<br><span class="mono" style="font-size:11px">${esc(m.pieceJointeRef)}</span>` : ""}</td>
-                      <td class="mono"><strong>${formatDa(m.montant)}</strong></td>
+                      <td class="mono" style="font-weight:900;color:${m.type === "versement" ? "#34d399" : "#fb7185"}">${m.type === "versement" ? "−" : "+"}${formatDa(m.montant)}</td>
                     </tr>`
                         )
                         .join("")
@@ -1921,7 +2440,7 @@ function renderSuppliersTab() {
               </tbody>
             </table>
           </div>`
-            : `<div style="color:var(--ink-muted)">Sélectionnez un fournisseur</div>`
+            : `<div style="color:var(--ink-muted)">Sélectionnez un fournisseur à gauche.</div>`
         }
       </div>
     </div>
@@ -2094,17 +2613,15 @@ function renderSettingsTab() {
   return `
     <div class="card">
       <div class="card-header">
-        <h2 class="card-title">Informations Magasin &amp; Facture</h2>
-        <button id="save-store-info-btn" class="btn btn-primary">Enregistrer Magasin</button>
+        <h2 class="card-title">Informations Dépôt &amp; En-tête Facture</h2>
+        <button id="save-store-info-btn" class="btn btn-primary">Enregistrer</button>
       </div>
       <div class="form-grid">
         <div><label class="field-label">Nom Commercial</label><input id="si-nom" class="input" value="${esc(info.nom)}" /></div>
         <div><label class="field-label">Nom Arabe</label><input id="si-arabe" class="input" value="${esc(info.nomArabe)}" /></div>
         <div><label class="field-label">Téléphone Principal (WhatsApp)</label><input id="si-tel" class="input" value="${esc(info.tel)}" /></div>
         <div><label class="field-label">Téléphone Dépôt</label><input id="si-tel2" class="input" value="${esc(info.tel2)}" /></div>
-        <div><label class="field-label">Adresse</label><input id="si-adresse" class="input" value="${esc(info.adresse)}" /></div>
-        <div><label class="field-label">RC</label><input id="si-rc" class="input mono" value="${esc(info.rc)}" /></div>
-        <div><label class="field-label">NIF</label><input id="si-nif" class="input mono" value="${esc(info.nif)}" /></div>
+        <div style="grid-column:1/-1"><label class="field-label">Adresse</label><input id="si-adresse" class="input" value="${esc(info.adresse)}" /></div>
       </div>
     </div>
 
@@ -2122,26 +2639,21 @@ function renderSettingsTab() {
           </select>
         </div>
         <div>
-          <label class="field-label">Site Actif par Défaut</label>
-          <select id="st-store" class="select">
-            ${SITES.map((site) => `<option value="${esc(site)}" ${s.activeStore === site ? "selected" : ""}>${esc(site)}</option>`).join("")}
-          </select>
+          <label class="field-label">Site Actif</label>
+          <input class="input" value="Depot" disabled />
         </div>
         <div>
-          <label class="field-label">Nom Vendeur sur ce PC (optionnel)</label>
-          <input id="st-seller-name" class="input" value="${esc(s.deviceSellerName)}" />
+          <label class="field-label">Opérateur Principal</label>
+          <input id="st-seller-name" class="input" value="${esc(s.deviceSellerName || "Kader")}" />
         </div>
         <div>
-          <label class="field-label">Tél Vendeur sur ce PC</label>
+          <label class="field-label">Tél Opérateur</label>
           <input id="st-seller-phone" class="input" value="${esc(s.deviceSellerPhone)}" />
         </div>
       </div>
       <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px">
         <label style="display:flex;align-items:center;gap:8px;font-weight:700">
           <input type="checkbox" id="st-sound" ${s.enableSoundAlerts ? "checked" : ""} /> Sons d'alerte Dépôt
-        </label>
-        <label style="display:flex;align-items:center;gap:8px;font-weight:700">
-          <input type="checkbox" id="st-hide-bain" ${s.hideBainTeinteFacture ? "checked" : ""} /> Masquer Bain/Calibre à l'impression
         </label>
       </div>
     </div>
@@ -2170,11 +2682,33 @@ function renderSettingsTab() {
   `;
 }
 
-// --- Tab 10: Calculateur m² ---
+// --- Tab 10: Calculateur m² (Faïence + Motifs + Courdons façon Android & Sol) ---
 
 function renderCalculatorTab() {
   const c = state.calcState;
-  const plan = TileCalculatorMath.calculateRoomTilePlan(
+  const isFaience = c.calcTab !== "sol";
+
+  const faiencePlan = calculateFaienceMotifPlan({
+    inputMode: c.inputMode,
+    totalSurfaceInputM2: c.totalSurfaceM2,
+    wallHeightM: c.wallHeightM,
+    linearMeterInputMl: c.linearMetersMl,
+    motifHeightCm: c.motifHeightCm,
+    motifLengthCm: c.motifLengthCm,
+    motifRows: c.motifRows,
+    courdonsPerRow: c.courdonsPerRow,
+    courdonLengthMode: c.courdonLengthMode,
+  });
+
+  const linkedFaience = state.products.find((p) => p.id === c.linkedFaienceId) || null;
+  const linkedMotif = state.products.find((p) => p.id === c.linkedMotifId) || null;
+  const faienceCartons =
+    linkedFaience && faiencePlan.netFaienceM2 > 0
+      ? Math.max(1, Math.ceil(faiencePlan.netFaienceM2 / Math.max(0.01, linkedFaience.m2Carton) - 1e-9))
+      : 0;
+  const faienceDeliveredM2 = linkedFaience ? round2(faienceCartons * linkedFaience.m2Carton) : 0;
+
+  const solPlan = TileCalculatorMath.calculateRoomTilePlan(
     c.roomL,
     c.roomW,
     c.tileL,
@@ -2183,69 +2717,208 @@ function renderCalculatorTab() {
     c.m2Carton,
     c.marginPct
   );
-  const linked = state.products.find((p) => p.id === c.linkedProductId) || null;
-  const estTotal = linked ? round2(plan.deliveredAreaM2 * linked.prix) : 0;
+  const solCartonsAdjusted = Math.max(0, solPlan.cartonsNeeded + (Number(c.solCartonDelta) || 0));
+  const solDeliveredM2 = round2(solCartonsAdjusted * (Number(c.m2Carton) || 1));
+  const solDiffM2 = round2(solDeliveredM2 - solPlan.totalAreaM2);
+  const linkedSol = state.products.find((p) => p.id === c.linkedProductId) || null;
+  const estSolTotal = linkedSol ? round2(solDeliveredM2 * linkedSol.prix) : 0;
+
+  const faienceProducts = state.products.filter((p) => !isPieceOnlyProduct(p)).slice(0, 220);
+  const motifProducts = state.products.filter(isMotifProduct).slice(0, 220);
 
   return `
     <div class="card">
-      <div class="card-header">
-        <h2 class="card-title">Calculateur Surface &amp; Nombre de Cartons</h2>
+      <div class="card-header" style="flex-wrap:wrap">
+        <div>
+          <h2 class="card-title">📐 Calculateur Pro — Faïence, Motifs, Courdons &amp; Sol</h2>
+          <div style="font-size:12px;color:#67e8f9">Identique à l'application Android : calcul automatique selon dimensions &amp; hauteur</div>
+        </div>
+        <div class="filter-bar">
+          <button class="pill-tab ${isFaience ? "active" : ""}" data-calc-tab="faience">🧱 Faïence + Motifs + Courdons</button>
+          <button class="pill-tab ${!isFaience ? "active" : ""}" data-calc-tab="sol">⬜ Sol (L × l → Cartons)</button>
+        </div>
       </div>
 
-      <div class="form-grid">
-        <div><label class="field-label">Longueur pièce (m)</label><input id="calc-rl" type="number" step="0.01" class="input mono" value="${c.roomL}" /></div>
-        <div><label class="field-label">Largeur pièce (m)</label><input id="calc-rw" type="number" step="0.01" class="input mono" value="${c.roomW}" /></div>
-        <div><label class="field-label">Format carreau Longueur (cm)</label><input id="calc-tl" type="number" step="1" class="input mono" value="${c.tileL}" /></div>
-        <div><label class="field-label">Format carreau Largeur (cm)</label><input id="calc-tw" type="number" step="1" class="input mono" value="${c.tileW}" /></div>
-        <div><label class="field-label">m² par Carton</label><input id="calc-m2c" type="number" step="0.01" class="input mono" value="${c.m2Carton}" /></div>
-        <div>
-          <label class="field-label">Marge de chute (%)</label>
-          <select id="calc-margin" class="select">
-            ${TileCalculatorMath.MARGIN_PRESETS.map((m) => `<option value="${m}" ${m === c.marginPct ? "selected" : ""}>+${m}%</option>`).join("")}
+      ${
+        isFaience
+          ? `
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+          <button class="pill-tab ${c.inputMode === "SURFACE_AND_HEIGHT" ? "active" : ""}" data-calc-input-mode="SURFACE_AND_HEIGHT">
+            📐 Par Surface Totale (m²) + Hauteur
+          </button>
+          <button class="pill-tab ${c.inputMode === "LINEAR_METER" ? "active" : ""}" data-calc-input-mode="LINEAR_METER">
+            📏 Par Mètre Linéaire (ml) + Hauteur
+          </button>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:14px">
+          ${
+            c.inputMode === "SURFACE_AND_HEIGHT"
+              ? `<div>
+                  <label class="field-label">Surface Totale Murale (m²)</label>
+                  <input id="fc-surface" type="number" step="0.1" min="0" class="input mono" style="font-size:17px;font-weight:900" value="${c.totalSurfaceM2}" />
+                </div>`
+              : `<div>
+                  <label class="field-label">Mètre Linéaire Total / Périmètre (ml)</label>
+                  <input id="fc-ml" type="number" step="0.1" min="0" class="input mono" style="font-size:17px;font-weight:900" value="${c.linearMetersMl}" />
+                </div>`
+          }
+          <div>
+            <label class="field-label">Hauteur Mur (m)</label>
+            <input id="fc-height" type="number" step="0.05" min="0.1" class="input mono" style="font-size:17px;font-weight:900" value="${c.wallHeightM}" />
+          </div>
+          <div>
+            <label class="field-label">Rangées de Motifs (0 à 6)</label>
+            <input id="fc-rows" type="number" min="0" max="6" class="input mono" value="${c.motifRows}" />
+          </div>
+          <div>
+            <label class="field-label">Courdons par Rangée</label>
+            <select id="fc-courdons-row" class="select">
+              <option value="0" ${Number(c.courdonsPerRow) === 0 ? "selected" : ""}>0 (Sans courdon)</option>
+              <option value="1" ${Number(c.courdonsPerRow) === 1 ? "selected" : ""}>1 courdon / rangée</option>
+              <option value="2" ${Number(c.courdonsPerRow) === 2 ? "selected" : ""}>2 courdons (Haut + Bas)</option>
+              <option value="3" ${Number(c.courdonsPerRow) === 3 ? "selected" : ""}>3 courdons / rangée</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="margin-bottom:14px">
+          <label class="field-label">Format Faïence / Motif (change automatiquement le nombre de motifs &amp; courdons)</label>
+          <div class="filter-bar" style="margin-bottom:10px">
+            ${STANDARD_FAIENCE_FORMATS.map(
+              (f) => `<button class="pill-tab ${c.formatId === f.id ? "active" : ""}" data-calc-fmt="${f.id}">${f.label} cm</button>`
+            ).join("")}
+          </div>
+          <div class="form-grid">
+            <div><label class="field-label">Hauteur Motif (cm)</label><input id="fc-mh" type="number" min="1" class="input mono" value="${c.motifHeightCm}" /></div>
+            <div><label class="field-label">Longueur Motif (cm)</label><input id="fc-mlen" type="number" min="1" class="input mono" value="${c.motifLengthCm}" /></div>
+            <div>
+              <label class="field-label">Longueur Courdon / Listel</label>
+              <select id="fc-courdon-mode" class="select">
+                <option value="STANDARD_60CM" ${c.courdonLengthMode === "STANDARD_60CM" ? "selected" : ""}>Standard 60 cm</option>
+                <option value="MATCH_MOTIF" ${c.courdonLengthMode === "MATCH_MOTIF" ? "selected" : ""}>Même longueur que le motif (${c.motifLengthCm} cm)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Prix Courdon (DA/pc — pour ajout panier)</label>
+              <input id="fc-courdon-prix" type="number" min="0" class="input mono" value="${c.courdonPrice}" />
+            </div>
+          </div>
+        </div>
+
+        <div class="calc-result-hero" style="margin-bottom:16px">
+          <div class="kpi-grid">
+            <div class="kpi-card" style="border-color:#06b6d4">
+              <div class="kpi-label">Faïence Nette Nécessaire</div>
+              <div class="kpi-value mono" style="color:#67e8f9;font-size:26px">${formatM2(faiencePlan.netFaienceM2)} m²</div>
+              <div class="kpi-sub">Total mur: ${formatM2(faiencePlan.totalSurfaceM2)} m² − Motifs: ${formatM2(faiencePlan.motifCoveredM2)} m²</div>
+            </div>
+            <div class="kpi-card" style="border-color:#a855f7">
+              <div class="kpi-label">Motifs Nécessaires (${c.motifHeightCm}×${c.motifLengthCm})</div>
+              <div class="kpi-value mono" style="color:#d8b4fe;font-size:26px">${faiencePlan.totalMotifPieces} pc</div>
+              <div class="kpi-sub">${faiencePlan.motifPiecesPerRow} pc/rangée × ${faiencePlan.motifRows} rangée(s)</div>
+            </div>
+            <div class="kpi-card" style="border-color:#10b981">
+              <div class="kpi-label">Courdons Nécessaires (${faiencePlan.courdonLengthCm} cm)</div>
+              <div class="kpi-value mono" style="color:#34d399;font-size:26px">${faiencePlan.totalCourdonPieces} pc</div>
+              <div class="kpi-sub">${faiencePlan.courdonPiecesPerLine} pc/ligne × ${faiencePlan.courdonsPerRow} × ${faiencePlan.motifRows}</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Mètre Linéaire Calculé</div>
+              <div class="kpi-value mono" style="font-size:26px">${formatM2(faiencePlan.linearMetersMl)} ml</div>
+              <div class="kpi-sub">Hauteur : ${formatM2(faiencePlan.wallHeightM)} m</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="background:#0a1222">
+          <div style="font-weight:800;margin-bottom:10px;color:#67e8f9">🛒 Optionnel : Lier aux articles du catalogue &amp; envoyer le Pack au Panier</div>
+          <div class="form-grid">
+            <div>
+              <label class="field-label">Modèle Faïence (${faienceCartons > 0 ? `${faienceCartons} crt = ${formatM2(faienceDeliveredM2)} m²` : "optionnel"})</label>
+              <select id="fc-link-faience" class="select">
+                <option value="">-- Sélectionner une faïence --</option>
+                ${faienceProducts
+                  .map(
+                    (p) => `<option value="${esc(p.id)}" ${p.id === c.linkedFaienceId ? "selected" : ""}>${esc(p.name)} (${formatM2(p.m2Carton)} m²/crt • ${formatDa(p.prix)}/m²)</option>`
+                  )
+                  .join("")}
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Modèle Motif (${faiencePlan.totalMotifPieces} pc)</label>
+              <select id="fc-link-motif" class="select">
+                <option value="">-- Sélectionner un motif --</option>
+                ${motifProducts
+                  .map(
+                    (p) => `<option value="${esc(p.id)}" ${p.id === c.linkedMotifId ? "selected" : ""}>${esc(p.name)} (${formatDa(p.prixPiece || p.prix)}/pc)</option>`
+                  )
+                  .join("")}
+              </select>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;margin-top:12px">
+            <button id="fc-add-pack-btn" class="btn btn-emerald" ${!linkedFaience && !linkedMotif && faiencePlan.totalCourdonPieces <= 0 ? "disabled" : ""}>
+              🛒 Ajouter le Pack Calculé au Panier
+            </button>
+          </div>
+        </div>
+      `
+          : `
+        <div class="form-grid">
+          <div><label class="field-label">Longueur pièce (m)</label><input id="calc-rl" type="number" step="0.01" class="input mono" value="${c.roomL}" /></div>
+          <div><label class="field-label">Largeur pièce (m)</label><input id="calc-rw" type="number" step="0.01" class="input mono" value="${c.roomW}" /></div>
+          <div><label class="field-label">Format Longueur (cm)</label><input id="calc-tl" type="number" step="1" class="input mono" value="${c.tileL}" /></div>
+          <div><label class="field-label">Format Largeur (cm)</label><input id="calc-tw" type="number" step="1" class="input mono" value="${c.tileW}" /></div>
+          <div><label class="field-label">m² par Carton (m²/crt)</label><input id="calc-m2c" type="number" step="0.01" class="input mono" value="${c.m2Carton}" /></div>
+          <div>
+            <label class="field-label">Marge de chute (%)</label>
+            <select id="calc-margin" class="select">
+              ${TileCalculatorMath.MARGIN_PRESETS.map((m) => `<option value="${m}" ${m === c.marginPct ? "selected" : ""}>+${m}%</option>`).join("")}
+            </select>
+          </div>
+        </div>
+
+        <div style="margin-top:14px">
+          <label class="field-label">Lier à un produit Sol du catalogue (pour ajout direct au panier)</label>
+          <select id="calc-product-link" class="select">
+            <option value="">-- Calcul libre sans produit --</option>
+            ${faienceProducts
+              .map(
+                (p) =>
+                  `<option value="${esc(p.id)}" ${p.id === c.linkedProductId ? "selected" : ""}>${esc(p.name)} (${formatM2(p.m2Carton)} m²/crt • ${formatDa(p.prix)}/m²)</option>`
+              )
+              .join("")}
           </select>
         </div>
-      </div>
 
-      <div style="margin-top:14px">
-        <label class="field-label">Lier à un produit du catalogue (optionnel pour ajout rapide au panier)</label>
-        <select id="calc-product-link" class="select">
-          <option value="">-- Calcul libre sans produit --</option>
-          ${state.products
-            .slice(0, 150)
-            .map(
-              (p) =>
-                `<option value="${esc(p.id)}" ${p.id === c.linkedProductId ? "selected" : ""}>${esc(p.name)} (${formatM2(p.m2Carton)} m²/ctn • ${formatDa(p.prix)}/m²)</option>`
-            )
-            .join("")}
-        </select>
-      </div>
-
-      <div class="kpi-grid" style="margin-top:16px">
-        <div class="kpi-card">
-          <div class="kpi-label">Surface Nette</div>
-          <div class="kpi-value mono">${formatM2(plan.totalAreaM2)} m²</div>
-          <div class="kpi-sub">Avec +${plan.marginPercent}% : ${formatM2(plan.targetAreaWithMarginM2)} m²</div>
+        <div class="calc-result-hero" style="margin-top:16px">
+          <div class="carton-stepper-row">
+            <div>
+              <div class="kpi-label">RÉSULTAT CARTONS &amp; SURFACE</div>
+              <div class="mono" style="font-size:28px;font-weight:900;color:#ffffff">
+                ${solCartonsAdjusted} crt <span style="color:#67e8f9">= ${formatM2(solDeliveredM2)} m²</span>
+              </div>
+              <div style="font-size:13px;color:#cbd5e1;margin-top:2px">
+                Surface pièce : <strong>${formatM2(solPlan.totalAreaM2)} m²</strong> • Écart : <strong class="mono" style="color:${solDiffM2 >= 0 ? "#34d399" : "#fb7185"}">${solDiffM2 >= 0 ? "+" : ""}${formatM2(solDiffM2)} m²</strong>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;align-items:center">
+              <button id="sol-minus-crt-btn" class="stepper-big-btn">− 1 crt</button>
+              <button id="sol-plus-crt-btn" class="stepper-big-btn">+ 1 crt</button>
+            </div>
+          </div>
+          ${
+            linkedSol
+              ? `<div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12)">
+                  <div class="mono" style="font-size:20px;font-weight:900;color:#34d399">Montant Estimé : ${formatDa(estSolTotal)}</div>
+                  <button id="calc-add-cart-btn" class="btn btn-emerald">Ajouter ${solCartonsAdjusted} crt au Panier</button>
+                </div>`
+              : ""
+          }
         </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Cartons Nécessaires</div>
-          <div class="kpi-value mono" style="color:var(--teal)">${plan.cartonsNeeded} cartons</div>
-          <div class="kpi-sub">${plan.tilesNeeded} carreaux estimés</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Surface Livrée</div>
-          <div class="kpi-value mono">${formatM2(plan.deliveredAreaM2)} m²</div>
-          <div class="kpi-sub">Surplus: ${formatM2(plan.surplusAreaM2)} m²</div>
-        </div>
-        ${
-          linked
-            ? `<div class="kpi-card">
-                <div class="kpi-label">Montant Estimé</div>
-                <div class="kpi-value mono" style="color:var(--terracotta)">${formatDa(estTotal)}</div>
-                <button id="calc-add-cart-btn" class="btn btn-primary btn-sm" style="margin-top:8px">Ajouter ${plan.cartonsNeeded} ctn au panier</button>
-              </div>`
-            : ""
-        }
-      </div>
+      `
+      }
     </div>
   `;
 }
@@ -2266,54 +2939,99 @@ function renderModal() {
 
   if (m.type === "tile_calc") {
     const p = m.product;
+    const pieceOnly = isPieceOnlyProduct(p);
+    const defaultPiecePrice =
+      Number(p.prixPiece) > 0
+        ? Number(p.prixPiece)
+        : pieceOnly
+        ? Number(p.prix) || 0
+        : Math.round((Number(p.prix) || 0) * ((Number(p.m2Carton) || 1) / Math.max(1, Number(p.pcs) || 1)));
+    const finLbl = normalizeFinitionLabel(p.finition);
+
     html = `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-box">
           <div class="card-header">
             <div>
-              <h2 class="card-title">${esc(p.name)}</h2>
-              <div style="font-size:12px;color:var(--ink-muted)">${esc(p.usine)} • ${esc(p.dimension)} • ${formatM2(p.m2Carton)} m²/ctn • ${p.pcs} pcs/ctn • Stock: ${p.stock} ctn</div>
+              <h2 class="card-title">${esc(formatCleanInvoiceDesignation(p))}</h2>
+              <div style="font-size:12.5px;color:#67e8f9;font-weight:700">
+                ${pieceOnly ? "Article vendu à la pièce (pc)" : `${formatM2(p.m2Carton)} m²/crt • ${p.pcs} pc/crt`}${finLbl ? ` • ${esc(finLbl)}` : ""}
+              </div>
             </div>
             <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button>
           </div>
 
-          <div class="form-grid" style="margin-bottom:12px">
-            <div>
-              <label class="field-label">Surface souhaitée (m²) — optionnel</label>
-              <input id="mc-surface" type="number" step="0.01" class="input mono" placeholder="Ex: 24.5" />
-            </div>
-            <div>
-              <label class="field-label">Marge perte (%)</label>
-              <select id="mc-margin" class="select">
-                ${[0, 5, 10, 15].map((pct) => `<option value="${pct}" ${pct === 0 ? "selected" : ""}>+${pct}%</option>`).join("")}
-              </select>
-            </div>
-            <div>
-              <label class="field-label">Cartons</label>
-              <input id="mc-cartons" type="number" min="0" class="input mono" value="1" />
-            </div>
-            <div>
-              <label class="field-label">Pièces détachées</label>
-              <input id="mc-pieces" type="number" min="0" class="input mono" value="0" />
-            </div>
-            <div>
-              <label class="field-label">Prix / m² (DA) ${perms.canModifyPrices ? "" : "🔒"}</label>
-              <input id="mc-prix" type="number" step="1" class="input mono" value="${p.prix}" ${perms.canModifyPrices ? "" : "disabled"} />
-            </div>
-            <div>
-              <label class="field-label">Bain / Calibre</label>
-              <div style="display:flex;gap:6px">
-                <input id="mc-bain" class="input" placeholder="Bain" />
-                <input id="mc-calibre" class="input" placeholder="Calibre" />
+          ${
+            pieceOnly
+              ? `
+            <div class="form-grid" style="margin-bottom:14px">
+              <div>
+                <label class="field-label">Quantité en Pièces (pc)</label>
+                <input id="mc-pieces" type="number" min="1" class="input mono" style="font-size:20px;font-weight:900" value="1" />
+              </div>
+              <div>
+                <label class="field-label">Prix par Pièce (DA/pc)</label>
+                <input id="mc-prix-piece" type="number" min="0" class="input mono" style="font-size:20px;font-weight:900" value="${defaultPiecePrice}" />
               </div>
             </div>
-          </div>
+            <input id="mc-cartons" type="hidden" value="0" />
+            <input id="mc-prix" type="hidden" value="${defaultPiecePrice}" />
+            <div id="mc-summary" class="calc-result-hero" style="margin-bottom:14px"></div>
+          `
+              : `
+            <div class="form-grid" style="margin-bottom:14px">
+              <div>
+                <label class="field-label" style="color:#67e8f9;font-size:13px">📐 MÈTRE VOULU (m²)</label>
+                <input id="mc-surface" type="number" step="0.01" class="input mono" style="font-size:22px;font-weight:900;border-color:#06b6d4" placeholder="Ex: 24.5" autofocus />
+              </div>
+              <div>
+                <label class="field-label">Marge perte (%)</label>
+                <select id="mc-margin" class="select" style="min-height:46px;font-weight:800">
+                  ${[0, 5, 10, 15].map((pct) => `<option value="${pct}" ${pct === 0 ? "selected" : ""}>+${pct}%</option>`).join("")}
+                </select>
+              </div>
+              <div>
+                <label class="field-label">Prix Vente / m² (DA)</label>
+                <input id="mc-prix" type="number" step="1" class="input mono" style="font-size:18px;font-weight:900" value="${p.prix}" />
+              </div>
+              <div>
+                <label class="field-label">Nombre de Cartons (crt)</label>
+                <input id="mc-cartons" type="number" min="0" class="input mono" style="font-size:18px;font-weight:900" value="1" />
+              </div>
+            </div>
 
-          <div id="mc-summary" class="kpi-card" style="background:var(--bg-canvas);margin-bottom:14px"></div>
+            <div class="calc-result-hero" style="margin-bottom:14px">
+              <div class="carton-stepper-row">
+                <button type="button" id="mc-minus-crt-btn" class="stepper-big-btn">− 1 crt</button>
+                <div id="mc-hero-readout" style="text-align:center;flex:1"></div>
+                <button type="button" id="mc-plus-crt-btn" class="stepper-big-btn">+ 1 crt</button>
+              </div>
+            </div>
+
+            <div style="background:rgba(168,85,247,0.12);border:1.5px solid rgba(168,85,247,0.45);border-radius:12px;padding:12px;margin-bottom:14px">
+              <div style="font-weight:900;color:#e9d5ff;font-size:12.5px;margin-bottom:8px">
+                ↳ BRANCHE PIÈCES DÉTACHÉES (pc) — Optionnel (n'affecte PAS les m² principaux)
+              </div>
+              <div class="form-grid">
+                <div>
+                  <label class="field-label">Pièces en plus (pc)</label>
+                  <input id="mc-pieces" type="number" min="0" class="input mono" value="0" />
+                </div>
+                <div>
+                  <label class="field-label">Prix personnalisé / pc (DA)</label>
+                  <input id="mc-prix-piece" type="number" min="0" class="input mono" value="${defaultPiecePrice}" />
+                </div>
+              </div>
+              <div id="mc-piece-branch-summary" style="margin-top:8px;font-size:12.5px;color:#d8b4fe;font-weight:800"></div>
+            </div>
+
+            <div id="mc-summary" class="kpi-card" style="margin-bottom:14px;border-color:#10b981"></div>
+          `
+          }
 
           <div style="display:flex;gap:10px;justify-content:flex-end">
             <button id="modal-close-btn-2" class="btn btn-secondary">Annuler</button>
-            <button id="mc-confirm-btn" class="btn btn-primary">Ajouter au Panier</button>
+            <button id="mc-confirm-btn" class="btn btn-emerald" style="min-height:44px;font-size:15px">✓ Ajouter au Panier</button>
           </div>
         </div>
       </div>`;
@@ -2344,24 +3062,25 @@ function renderModal() {
       </div>`;
   } else if (m.type === "checkout") {
     const brut = round2(
-      state.cart.reduce((s, a) => s + a.sousTotal, 0) + state.freeLines.reduce((s, l) => s + l.sousTotal, 0)
+      state.cart.reduce((s, a) => s + (Number(a.sousTotal) || 0), 0) +
+        state.freeLines.reduce((s, l) => s + (Number(l.sousTotal) || 0), 0)
     );
     const ed = state.editingInvoice;
     html = `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-box">
           <div class="card-header">
-            <h2 class="card-title">${ed ? `Enregistrer Modification #${esc(ed.reference)}` : "Finaliser la Vente"}</h2>
+            <h2 class="card-title">${ed ? `Enregistrer Modification #${esc(ed.reference)}` : "Finaliser la Facture"}</h2>
             <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button>
           </div>
           <div class="form-grid">
             <div style="grid-column:1/-1">
-              <label class="field-label">Client Enregistré</label>
+              <label class="field-label">Client Enregistré (pour suivi du Solde / À Terme)</label>
               <select id="co-client-select" class="select">
-                <option value="">-- Client Comptoir / Saisie libre --</option>
+                <option value="">-- Client Comptoir / Nouveau Client --</option>
                 ${state.customers
                   .map(
-                    (c) => `<option value="${esc(c.id)}" ${ed?.client?.id === c.id ? "selected" : ""}>${esc(c.nom)} (${esc(c.tel)}) — Dette: ${formatDa(c.dette)}</option>`
+                    (c) => `<option value="${esc(c.id)}" ${ed?.client?.id === c.id ? "selected" : ""}>${esc(c.nom)} (${esc(c.tel || "—")}) — Solde actuel: ${formatDa(c.dette)}</option>`
                   )
                   .join("")}
               </select>
@@ -2371,21 +3090,28 @@ function renderModal() {
             <div>
               <label class="field-label">Mode de Paiement</label>
               <select id="co-mode" class="select">
-                ${["Espèces", "Partiel", "Crédit"].map((mp) => `<option value="${mp}" ${ed?.modePaiement === mp ? "selected" : ""}>${mp}</option>`).join("")}
+                ${[
+                  ["Espèces", "💵 Espèces (Comptant)"],
+                  ["À Terme", "📋 À Terme (Crédit → Ajoute au Solde Client)"],
+                  ["Partiel", "🌗 Paiement Partiel (Reste → Solde Client)"],
+                ]
+                  .map(([val, lbl]) => `<option value="${val}" ${ed?.modePaiement === val ? "selected" : ""}>${lbl}</option>`)
+                  .join("")}
               </select>
             </div>
             <div>
-              <label class="field-label">Remise (DA) ${perms.canModifyPrices ? "" : "🔒"}</label>
-              <input id="co-remise" type="number" min="0" class="input mono" value="${ed?.remise ?? 0}" ${perms.canModifyPrices ? "" : "disabled"} />
+              <label class="field-label">Remise (DA)</label>
+              <input id="co-remise" type="number" min="0" class="input mono" value="${ed?.remise ?? 0}" />
             </div>
             <div>
-              <label class="field-label">Montant Payé (DA)</label>
+              <label class="field-label">Montant Versé Maintenant (DA)</label>
               <input id="co-paye" type="number" min="0" class="input mono" value="${ed ? ed.montantPaye : brut}" />
             </div>
             <div>
-              <label class="field-label">Total Net</label>
-              <div id="co-net-display" class="mono" style="font-size:20px;font-weight:800;padding-top:6px;color:var(--teal)">${formatDa(brut)}</div>
+              <label class="field-label">Total Net Facture</label>
+              <div id="co-net-display" class="mono" style="font-size:22px;font-weight:900;padding-top:4px;color:#34d399">${formatDa(brut)}</div>
             </div>
+            <div style="grid-column:1/-1" id="co-solde-preview"></div>
             <div style="grid-column:1/-1">
               <label class="field-label">Notes / Observation livraison</label>
               <input id="co-notes" class="input" value="${esc(ed?.notes || "")}" />
@@ -2393,7 +3119,7 @@ function renderModal() {
           </div>
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
             <button id="modal-close-btn-2" class="btn btn-secondary">Annuler</button>
-            <button id="co-submit-btn" class="btn btn-primary">Valider Facture &amp; Synchroniser</button>
+            <button id="co-submit-btn" class="btn btn-emerald" style="min-height:44px;font-size:15px">✓ Valider la Facture</button>
           </div>
         </div>
       </div>`;
@@ -2405,92 +3131,106 @@ function renderModal() {
       return;
     }
     const store = state.storeInfo;
-    const hidePrices = Boolean(inv.hidePrices);
-    const hideBain = Boolean(state.settings.hideBainTeinteFacture);
-
-    const waSent = Boolean(inv.whatsappSentBeforePrint);
-    const canPrintInvoice = waSent || isDesktopApp;
+    const printMode = m.printMode || (inv.hidePrices ? "bon_depot" : "complet");
+    const hidePrices = printMode === "bon_depot";
+    const simpleClient = printMode === "client_simple";
 
     html = `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-box wide">
-          <div class="card-header no-print">
+          <div class="card-header no-print" style="flex-wrap:wrap">
             <h2 class="card-title">Facture #${esc(inv.reference)}</h2>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              ${
-                perms.canHideInvoicePrices
-                  ? `<button id="inv-toggle-prices-btn" class="btn btn-secondary btn-sm">${hidePrices ? "Afficher les Prix" : "Masquer Prix (Bon Livraison)"}</button>`
-                  : ""
-              }
+            <div style="display:flex;gap:7px;flex-wrap:wrap">
               <button id="inv-png-btn" class="btn btn-secondary btn-sm">🖼️ Photo PNG</button>
               ${isDesktopApp ? `<button id="inv-pdf-btn" class="btn btn-secondary btn-sm">📄 PDF A4</button>` : ""}
-              <button id="inv-wa-btn" class="btn btn-accent btn-sm">📸 Photo WhatsApp (0676754124)</button>
-              <button id="inv-print-btn" class="btn btn-primary btn-sm" ${canPrintInvoice ? "" : "disabled"}>${canPrintInvoice ? `🖨️ Imprimer (${esc(state.settings.printFormat)})` : "🔒 Photo WA requise avant impression"}</button>
+              <button id="inv-wa-btn" class="btn btn-accent btn-sm">📸 WhatsApp</button>
+              <button id="inv-print-btn" class="btn btn-emerald btn-sm">🖨️ Imprimer (${esc(state.settings.printFormat)})</button>
               <button id="modal-close-btn" class="btn btn-secondary btn-sm">Fermer</button>
             </div>
           </div>
-          <div class="alert-banner ${canPrintInvoice ? "info" : "warn"} no-print" style="margin-bottom:12px">
-            <span>${
-              isDesktopApp && !waSent
-                ? "🖨️ Mode Bureau Windows 10 : Impression directe et export PDF A4 prêts (vous pouvez aussi envoyer la photo sur WhatsApp)."
-                : waSent
-                ? "✓ Photo envoyée sur WhatsApp Bureau — Impression déverrouillée."
-                : "Cliquez sur « 📸 Photo WhatsApp » pour copier/envoyer la photo de la facture au Bureau avant impression (Ctrl+V dans WhatsApp Web)."
-            }</span>
+
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;padding:10px 12px;background:#091224;border:1px solid var(--border-strong);border-radius:12px">
+            <span style="font-size:12px;font-weight:800;color:#94a3b8">MODE AFFICHAGE / IMPRESSION :</span>
+            <button class="pill-tab ${printMode === "complet" ? "active" : ""}" data-inv-print-mode="complet">📄 Complet (m²/crt + crt + Prix)</button>
+            <button class="pill-tab ${printMode === "bon_depot" ? "active" : ""}" data-inv-print-mode="bon_depot">📦 Masquer Prix (Quantités Dépôt)</button>
+            <button class="pill-tab ${printMode === "client_simple" ? "active" : ""}" data-inv-print-mode="client_simple">🧾 m² / pc + Total (Sans crt ni m²/crt)</button>
           </div>
 
           <div class="invoice-sheet">
             <div class="invoice-sheet-header">
               <div>
-                <h1 style="margin:0;font-size:22px;color:#142824">${esc(store.nom)}</h1>
-                ${store.nomArabe ? `<div style="font-size:13px;color:#4D5E59">${esc(store.nomArabe)}</div>` : ""}
-                <div style="font-size:12px;color:#4D5E59;margin-top:4px">${esc(store.adresse)}</div>
-                <div style="font-size:12px" class="mono">Tél: ${esc(store.tel)} ${store.tel2 ? `/ ${esc(store.tel2)}` : ""}</div>
+                <h1 style="margin:0;font-size:26px;font-weight:900;color:#000000;letter-spacing:0.5px">${esc(store.nom || "CASACERAM")}</h1>
+                ${store.nomArabe ? `<div style="font-size:14px;font-weight:800;color:#1e293b">${esc(store.nomArabe)}</div>` : ""}
+                <div style="font-size:13px;font-weight:700;color:#1e293b;margin-top:4px">${esc(store.adresse)}</div>
+                <div style="font-size:13.5px;font-weight:900;color:#000000" class="mono">Tél: ${esc(store.tel)}${store.tel2 && store.tel2 !== store.tel ? ` / ${esc(store.tel2)}` : ""}</div>
               </div>
               <div style="text-align:right">
-                <div style="font-size:17px;font-weight:800" class="mono">${hidePrices ? "BON DE LIVRAISON" : "FACTURE"} #${esc(inv.reference)}</div>
-                <div style="font-size:12px">Date : ${esc(formatDateTimeFr(inv.date))}</div>
-                <div style="font-size:12px">Site : <strong>${esc(inv.magasin)}</strong> • Vendeur : ${esc(inv.vendeur)}</div>
+                <div style="font-size:20px;font-weight:900;color:#000000" class="mono">${hidePrices ? "BON DÉPÔT" : "FACTURE"} #${esc(inv.reference)}</div>
+                <div style="font-size:13px;font-weight:800;color:#0f172a">Date : ${esc(formatDateTimeFr(inv.date))}</div>
+                <div style="font-size:13px;font-weight:800;color:#0f172a">Site : <strong>${esc(inv.magasin || "Depot")}</strong> • ${esc(inv.vendeur || "Kader")}</div>
               </div>
             </div>
 
-            <div style="background:#F5F2EC;padding:10px 14px;border-radius:8px;margin-bottom:14px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
-              <div><strong>Client :</strong> ${esc(inv.client?.nom || "Client Comptoir")} ${inv.client?.tel ? `(${esc(inv.client.tel)})` : ""}</div>
-              <div><strong>Statut :</strong> ${esc(inv.statut)} (${esc(inv.modePaiement)})</div>
+            <div style="background:#f1f5f9;border:2px solid #0f172a;padding:10px 14px;border-radius:8px;margin-bottom:14px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:14.5px;font-weight:900;color:#000000">
+              <div>Client : ${esc(inv.client?.nom || "Client Comptoir")} ${inv.client?.tel ? `(${esc(inv.client.tel)})` : ""}</div>
+              <div>Statut : ${esc(inv.statut)} (${esc(inv.modePaiement)})</div>
             </div>
 
             <table>
               <thead>
                 <tr>
-                  <th>Désignation</th>
-                  <th>Cartons / Pcs</th>
-                  <th>Surface</th>
-                  ${hidePrices ? "" : "<th>P.U</th><th>Sous-Total</th>"}
+                  <th>DÉSIGNATION</th>
+                  ${simpleClient ? "" : `<th style="text-align:center">m²/crt</th><th style="text-align:center">QTÉ</th>`}
+                  <th style="text-align:center">${simpleClient ? "QTÉ VENDUE" : "SURFACE"}</th>
+                  ${hidePrices ? "" : `<th style="text-align:right">P.U</th><th style="text-align:right">SOUS-TOTAL</th>`}
                 </tr>
               </thead>
               <tbody>
                 ${(inv.articles || [])
-                  .map(
-                    (a) => `
-                  <tr>
-                    <td>
-                      <strong>${esc(a.name)}</strong>
-                      <div style="font-size:11px;color:#6b7280">${esc(a.usine)} • ${esc(a.dimension)} ${!hideBain && (a.bain || a.calibre) ? `• Bain ${esc(a.bain)} Cal ${esc(a.calibre)}` : ""}</div>
-                    </td>
-                    <td class="mono">${a.cartons} ctn${a.pieces ? ` + ${a.pieces} pcs` : ""}</td>
-                    <td class="mono">${formatM2(a.m2Total)} m²</td>
-                    ${hidePrices ? "" : `<td class="mono">${formatDa(a.prixUnitaire)}</td><td class="mono"><strong>${formatDa(a.sousTotal)}</strong></td>`}
-                  </tr>`
-                  )
+                  .map((a) => {
+                    const f = resolveArticleFinancials(a);
+                    const desig = formatCleanInvoiceDesignation(a);
+                    const mainRow = `
+                      <tr>
+                        <td class="inv-desig">${esc(desig)}</td>
+                        ${
+                          simpleClient
+                            ? ""
+                            : `<td class="mono" style="text-align:center">${f.pieceOnly ? "" : formatM2(f.m2Ctn)}</td>
+                               <td class="mono" style="text-align:center;font-size:15.5px">${f.pieceOnly ? `${f.pieces} pc` : `${f.cartons} crt`}</td>`
+                        }
+                        <td class="mono" style="text-align:center;font-size:15.5px">${f.pieceOnly ? `${f.pieces} pc` : `${formatM2(f.m2Main)} m²`}</td>
+                        ${
+                          hidePrices
+                            ? ""
+                            : `<td class="mono" style="text-align:right">${f.pieceOnly ? `${formatDa(f.prixPc)}/pc` : `${formatDa(f.prixM2)}`}</td>
+                               <td class="mono" style="text-align:right;font-size:15.5px">${formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa)}</td>`
+                        }
+                      </tr>`;
+                    const branchRow = f.hasPieceBranch
+                      ? `<tr class="inv-branch-row">
+                          <td class="inv-branch-label">↳ + ${f.pieces} pc (pièces détachées)</td>
+                          ${simpleClient ? "" : `<td></td><td class="mono" style="text-align:center">${f.pieces} pc</td>`}
+                          <td class="mono" style="text-align:center">${f.pieces} pc</td>
+                          ${
+                            hidePrices
+                              ? ""
+                              : `<td class="mono" style="text-align:right">${formatDa(f.prixPc)}/pc</td>
+                                 <td class="mono" style="text-align:right">${formatDa(f.piecesTotalDa)}</td>`
+                          }
+                        </tr>`
+                      : "";
+                    return mainRow + branchRow;
+                  })
                   .join("")}
                 ${(inv.lignesLibres || [])
                   .map(
                     (l) => `
                   <tr>
-                    <td><strong>${esc(l.designation)}</strong></td>
-                    <td class="mono">${l.quantite} ${esc(l.unite)}</td>
-                    <td>—</td>
-                    ${hidePrices ? "" : `<td class="mono">${formatDa(l.prixUnitaire)}</td><td class="mono"><strong>${formatDa(l.sousTotal)}</strong></td>`}
+                    <td class="inv-desig">${esc(l.designation)}</td>
+                    ${simpleClient ? "" : `<td></td><td class="mono" style="text-align:center">${l.quantite} ${esc(l.unite)}</td>`}
+                    <td class="mono" style="text-align:center">${l.quantite} ${esc(l.unite)}</td>
+                    ${hidePrices ? "" : `<td class="mono" style="text-align:right">${formatDa(l.prixUnitaire)}</td><td class="mono" style="text-align:right">${formatDa(l.sousTotal)}</td>`}
                   </tr>`
                   )
                   .join("")}
@@ -2499,15 +3239,18 @@ function renderModal() {
 
             ${
               hidePrices
-                ? `<p style="margin-top:16px;font-size:12px;color:#4D5E59">Bon de livraison sans tarification. Merci de votre confiance.</p>`
+                ? `<div style="margin-top:16px;padding:10px 14px;border:2px solid #0f172a;border-radius:8px;font-size:14px;font-weight:900;color:#000000;display:flex;justify-content:space-between">
+                    <span>BON DÉPÔT — QUANTITÉS UNIQUEMENT (SANS PRIX)</span>
+                    <span>☐ Livraison Complète &nbsp;&nbsp; ☐ Partielle</span>
+                  </div>`
                 : `
               <div style="margin-top:16px;display:flex;justify-content:flex-end">
-                <div style="min-width:260px;display:flex;flex-direction:column;gap:5px">
+                <div style="min-width:300px;display:flex;flex-direction:column;gap:6px;font-size:15px;font-weight:800;color:#000000">
                   <div style="display:flex;justify-content:space-between"><span>Total Brut :</span><strong class="mono">${formatDa(inv.totalBrut)}</strong></div>
-                  ${inv.remise > 0 ? `<div style="display:flex;justify-content:space-between"><span>Remise :</span><strong class="mono">-${formatDa(inv.remise)}</strong></div>` : ""}
-                  <div style="display:flex;justify-content:space-between;font-size:17px;border-top:2px solid #142824;padding-top:6px"><span>TOTAL NET :</span><strong class="mono">${formatDa(inv.totalNet)}</strong></div>
-                  <div style="display:flex;justify-content:space-between"><span>Payé :</span><span class="mono">${formatDa(inv.montantPaye)}</span></div>
-                  ${inv.resteAPayer > 0 ? `<div style="display:flex;justify-content:space-between;color:#DC2626"><span>Reste à payer :</span><strong class="mono">${formatDa(inv.resteAPayer)}</strong></div>` : ""}
+                  ${inv.remise > 0 ? `<div style="display:flex;justify-content:space-between"><span>Remise :</span><strong class="mono">−${formatDa(inv.remise)}</strong></div>` : ""}
+                  <div style="display:flex;justify-content:space-between;font-size:20px;font-weight:900;border-top:3px solid #000000;padding-top:8px"><span>TOTAL À PAYER :</span><strong class="mono">${formatDa(inv.totalNet)}</strong></div>
+                  <div style="display:flex;justify-content:space-between;color:#047857"><span>Payé (${esc(inv.modePaiement)}) :</span><strong class="mono">${formatDa(inv.montantPaye)}</strong></div>
+                  ${inv.resteAPayer > 0 ? `<div style="display:flex;justify-content:space-between;color:#DC2626;font-size:16px"><span>Reste (Ajouté au Solde) :</span><strong class="mono">${formatDa(inv.resteAPayer)}</strong></div>` : ""}
                 </div>
               </div>`
             }
@@ -2518,7 +3261,7 @@ function renderModal() {
     const p = m.product || {
       id: makeId("p"),
       name: "",
-      usine: "BATI",
+      usine: "DDS",
       dimension: "60×60",
       m2Carton: 1.44,
       pcs: 4,
@@ -2526,7 +3269,7 @@ function renderModal() {
       prixAchat: 900,
       stock: 0,
       color: "#94a3b8",
-      colorName: "Gris Minéral",
+      colorName: "Beige Clair",
       finition: "brillant",
       choix: "1er Choix",
       categorie: "sol",
@@ -2534,27 +3277,65 @@ function renderModal() {
       pricingUnit: "carton",
       prixPiece: 0,
     };
+    const isNew = !m.product;
+    const currentFinLabel = normalizeFinitionLabel(p.finition) || "Brillant";
     html = `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-box">
           <div class="card-header">
-            <h2 class="card-title">${m.product ? "Modifier Produit" : "Nouvel Article"}</h2>
+            <h2 class="card-title">${isNew ? "Nouvel Article Catalogue" : "Modifier Produit"}</h2>
             <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button>
           </div>
+          <div id="pe-dds-banner" class="alert-banner info" style="margin-bottom:12px;display:none">
+            <span>✨ Modèle DDS détecté : une <strong>PLINTHE associée avec le même nom</strong> sera créée automatiquement !</span>
+          </div>
           <div class="form-grid">
-            <div style="grid-column:1/-1"><label class="field-label">Nom / Référence</label><input id="pe-name" class="input" value="${esc(p.name)}" /></div>
-            <div><label class="field-label">Usine</label><input id="pe-usine" class="input" value="${esc(p.usine)}" /></div>
-            <div><label class="field-label">Dimension</label><input id="pe-dim" class="input" value="${esc(p.dimension)}" /></div>
-            <div><label class="field-label">m² / Carton</label><input id="pe-m2" type="number" step="0.01" class="input mono" value="${p.m2Carton}" /></div>
-            <div><label class="field-label">Pièces / Carton</label><input id="pe-pcs" type="number" class="input mono" value="${p.pcs}" /></div>
-            <div><label class="field-label">Prix Vente / m²</label><input id="pe-prix" type="number" class="input mono" value="${p.prix}" /></div>
-            <div><label class="field-label">Prix Achat / m²</label><input id="pe-achat" type="number" class="input mono" value="${p.prixAchat}" /></div>
-            <div><label class="field-label">Stock (cartons)</label><input id="pe-stock" type="number" class="input mono" value="${p.stock}" /></div>
+            <div style="grid-column:1/-1"><label class="field-label">Nom / Référence</label><input id="pe-name" class="input" value="${esc(p.name)}" placeholder="Ex: 60/60 ARBERO BEIGE FONCE" /></div>
+            <div><label class="field-label">Usine / Marque</label><input id="pe-usine" class="input" value="${esc(p.usine)}" placeholder="Ex: DDS, BATI, CEVICO..." /></div>
+            <div><label class="field-label">Dimension</label><input id="pe-dim" class="input" value="${esc(p.dimension)}" placeholder="Ex: 60×60, 30×60" /></div>
+            <div>
+              <label class="field-label">Finition</label>
+              <select id="pe-finition" class="select">
+                ${FINISH_OPTIONS.map((f) => `<option value="${esc(f.key)}" ${f.label === currentFinLabel || f.key === p.finition ? "selected" : ""}>${esc(f.label)}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Couleur &amp; Teinte (Clair / Foncé)</label>
+              <select id="pe-colorname" class="select">
+                ${COLOR_FORM_OPTIONS.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(p.colorName) ? "selected" : ""}>${esc(cName)}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Catégorie</label>
+              <select id="pe-cat" class="select">
+                ${[
+                  ["sol", "Dalle de Sol (DDS)"],
+                  ["faience", "Faïence Murale"],
+                  ["motif", "Motif / Décor"],
+                  ["plinthe", "Plinthe"],
+                  ["divers", "Divers / Accessoire"],
+                ]
+                  .map(([v, lbl]) => `<option value="${v}" ${p.categorie === v ? "selected" : ""}>${lbl}</option>`)
+                  .join("")}
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Unité de Vente</label>
+              <select id="pe-unit" class="select">
+                <option value="carton" ${p.pricingUnit !== "piece" ? "selected" : ""}>Carton (m² / crt)</option>
+                <option value="piece" ${p.pricingUnit === "piece" ? "selected" : ""}>Pièce (pc)</option>
+              </select>
+            </div>
+            <div><label class="field-label">m² / crt</label><input id="pe-m2" type="number" step="0.01" class="input mono" value="${p.m2Carton}" /></div>
+            <div><label class="field-label">pc / crt</label><input id="pe-pcs" type="number" class="input mono" value="${p.pcs}" /></div>
+            <div><label class="field-label">Prix Vente / m² (DA)</label><input id="pe-prix" type="number" class="input mono" value="${p.prix}" /></div>
+            <div><label class="field-label">Prix Vente / pc (DA)</label><input id="pe-prix-pc" type="number" class="input mono" value="${p.prixPiece || 0}" /></div>
+            <div><label class="field-label">Prix Achat (DA)</label><input id="pe-achat" type="number" class="input mono" value="${p.prixAchat}" /></div>
             <div><label class="field-label">Choix</label><input id="pe-choix" class="input" value="${esc(p.choix)}" /></div>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
             <button id="modal-close-btn-2" class="btn btn-secondary">Annuler</button>
-            <button id="pe-save-btn" class="btn btn-primary">Enregistrer Article</button>
+            <button id="pe-save-btn" class="btn btn-emerald">Enregistrer Article</button>
           </div>
         </div>
       </div>`;
@@ -2960,6 +3741,14 @@ function bindActiveTabHandlers() {
         again.setSelectionRange(again.value.length, again.value.length);
       }
     });
+    document.getElementById("pos-toggle-filters-btn")?.addEventListener("click", () => {
+      state.posFiltersOpen = !state.posFiltersOpen;
+      render();
+    });
+    document.getElementById("pos-motif-only-btn")?.addEventListener("click", () => {
+      state.posMotifOnly = !state.posMotifOnly;
+      render();
+    });
     document.getElementById("pos-usine-select")?.addEventListener("change", (e) => {
       state.posUsine = e.target.value;
       render();
@@ -2972,12 +3761,12 @@ function bindActiveTabHandlers() {
       state.posColor = e.target.value;
       render();
     });
-    document.getElementById("pos-sort-select")?.addEventListener("change", (e) => {
-      state.posSort = e.target.value;
+    document.getElementById("pos-finition-select")?.addEventListener("change", (e) => {
+      state.posFinition = e.target.value;
       render();
     });
-    document.getElementById("pos-stock-only")?.addEventListener("change", (e) => {
-      state.posInStockOnly = e.target.checked;
+    document.getElementById("pos-sort-select")?.addEventListener("change", (e) => {
+      state.posSort = e.target.value;
       render();
     });
     const resetPosFilters = () => {
@@ -2985,7 +3774,8 @@ function bindActiveTabHandlers() {
       state.posUsine = "Toutes";
       state.posDimension = "Toutes";
       state.posColor = "Toutes";
-      state.posInStockOnly = false;
+      state.posFinition = "Toutes";
+      state.posMotifOnly = false;
       render();
     };
     document.getElementById("pos-reset-filters-btn")?.addEventListener("click", resetPosFilters);
@@ -2998,6 +3788,13 @@ function bindActiveTabHandlers() {
           renderModal();
         }
       });
+    });
+    document.getElementById("hold-cart-btn")?.addEventListener("click", holdCurrentCart);
+    document.querySelectorAll("[data-resume-hold]").forEach((btn) => {
+      btn.addEventListener("click", () => resumeHeldCart(btn.dataset.resumeHold));
+    });
+    document.querySelectorAll("[data-del-hold]").forEach((btn) => {
+      btn.addEventListener("click", () => deleteHeldCart(btn.dataset.delHold));
     });
     document.querySelectorAll("[data-remove-cart]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -3012,17 +3809,27 @@ function bindActiveTabHandlers() {
         state.cart = state.cart
           .map((c) => {
             if (c.id !== id) return c;
-            const nextCtn = Math.max(0, c.cartons + delta);
-            if (nextCtn === 0 && c.pieces === 0) return null;
+            const pieceOnly = isPieceOnlyProduct(c) || (c.cartons === 0 && c.pieces > 0);
+            const nextCtn = pieceOnly ? 0 : Math.max(0, c.cartons + delta);
+            const nextPcs = pieceOnly ? Math.max(0, c.pieces + delta) : c.pieces;
+            if (nextCtn === 0 && nextPcs === 0) return null;
             const t = TileCalculatorMath.calculateCartItemTotals(
               nextCtn,
-              c.pieces,
+              nextPcs,
               c.m2Carton,
               c.pcs,
               c.prixUnitaire,
               c.prixPiece
             );
-            return { ...c, cartons: nextCtn, m2Total: t.m2Total, sousTotal: t.sousTotal };
+            return {
+              ...c,
+              cartons: nextCtn,
+              pieces: nextPcs,
+              m2Total: t.m2Total,
+              cartonsTotalDa: t.cartonsTotalDa,
+              piecesTotalDa: t.piecesTotalDa,
+              sousTotal: t.sousTotal,
+            };
           })
           .filter(Boolean);
         render();
@@ -3063,13 +3870,26 @@ function bindActiveTabHandlers() {
       state.stockUsine = e.target.value;
       render();
     });
-    document.getElementById("stock-alerts-only")?.addEventListener("change", (e) => {
-      state.stockOnlyAlerts = e.target.checked;
+    document.getElementById("stock-finition-select")?.addEventListener("change", (e) => {
+      state.stockFinition = e.target.value;
+      render();
+    });
+    document.getElementById("stock-motif-only-btn")?.addEventListener("click", () => {
+      state.stockMotifOnly = !state.stockMotifOnly;
       render();
     });
     document.getElementById("new-product-btn")?.addEventListener("click", () => {
       state.modal = { type: "product_edit", product: null };
       renderModal();
+    });
+    document.querySelectorAll("[data-stock-add-pos]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = state.products.find((x) => x.id === btn.dataset.stockAddPos);
+        if (p) {
+          state.modal = { type: "tile_calc", product: p };
+          renderModal();
+        }
+      });
     });
     document.querySelectorAll("[data-edit-product]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -3078,24 +3898,6 @@ function bindActiveTabHandlers() {
           state.modal = { type: "product_edit", product: p };
           renderModal();
         }
-      });
-    });
-    document.querySelectorAll("[data-stock-delta]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const [id, dStr] = btn.dataset.stockDelta.split(":");
-        const delta = parseInt(dStr, 10);
-        if (state.mode === "local_preview") {
-          state.products = state.products.map((p) => (p.id === id ? { ...p, stock: p.stock + delta } : p));
-          render();
-          return;
-        }
-        await runCloudWrite(() => syncClient.adjustProductStockDelta(id, delta));
-      });
-    });
-    document.querySelectorAll("[data-dispo-product]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const p = state.products.find((x) => x.id === btn.dataset.dispoProduct);
-        if (p) requestDepotDispo(p);
       });
     });
   } else if (state.activeTab === "invoices") {
@@ -3108,6 +3910,33 @@ function bindActiveTabHandlers() {
         again.setSelectionRange(again.value.length, again.value.length);
       }
     });
+    document.querySelectorAll("[data-inv-group]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.invoiceGroupBy = btn.dataset.invGroup;
+        render();
+      });
+    });
+    document.getElementById("inv-sort-dir-btn")?.addEventListener("click", () => {
+      state.invoiceSortDir = state.invoiceSortDir === "desc" ? "asc" : "desc";
+      render();
+    });
+    document.getElementById("inv-date-filter")?.addEventListener("change", (e) => {
+      state.invoiceDateFilter = e.target.value;
+      if (e.target.value) state.invoiceMonthFilter = "";
+      render();
+    });
+    document.getElementById("inv-month-filter")?.addEventListener("change", (e) => {
+      state.invoiceMonthFilter = e.target.value;
+      if (e.target.value) state.invoiceDateFilter = "";
+      render();
+    });
+    document.getElementById("inv-reset-filter-btn")?.addEventListener("click", () => {
+      state.invoiceSearch = "";
+      state.invoiceDateFilter = "";
+      state.invoiceMonthFilter = "";
+      state.invoiceStatusFilter = "Tous";
+      render();
+    });
     document.querySelectorAll("[data-inv-status]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.invoiceStatusFilter = btn.dataset.invStatus;
@@ -3118,7 +3947,7 @@ function bindActiveTabHandlers() {
       btn.addEventListener("click", () => {
         const inv = state.invoices.find((i) => i.id === btn.dataset.viewInv);
         if (inv) {
-          state.modal = { type: "invoice_preview", invoiceId: inv.id, snapshot: inv };
+          state.modal = { type: "invoice_preview", invoiceId: inv.id, snapshot: inv, printMode: "complet" };
           renderModal();
         }
       });
@@ -3163,6 +3992,13 @@ function bindActiveTabHandlers() {
       state.modal = { type: "customer_edit", customer: null };
       renderModal();
     });
+    document.querySelectorAll("[data-select-cust]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("button")) return;
+        state.selectedCustomerId = el.dataset.selectCust;
+        render();
+      });
+    });
     document.querySelectorAll("[data-edit-cust]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const c = state.customers.find((x) => x.id === btn.dataset.editCust);
@@ -3181,6 +4017,15 @@ function bindActiveTabHandlers() {
         }
       });
     });
+    document.querySelectorAll("[data-view-inv]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const inv = state.invoices.find((i) => i.id === btn.dataset.viewInv);
+        if (inv) {
+          state.modal = { type: "invoice_preview", invoiceId: inv.id, snapshot: inv, printMode: "complet" };
+          renderModal();
+        }
+      });
+    });
   } else if (state.activeTab === "suppliers") {
     document.querySelectorAll("[data-select-sup]").forEach((el) => {
       el.addEventListener("click", () => {
@@ -3192,15 +4037,59 @@ function bindActiveTabHandlers() {
       state.modal = { type: "supplier_edit" };
       renderModal();
     });
-    document.querySelectorAll("[data-sup-mov]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const [movType, supId] = btn.dataset.supMov.split(":");
-        const sup = state.suppliers.find((s) => s.id === supId);
-        if (sup) {
-          state.modal = { type: "supplier_mov", movType, supplier: sup };
-          renderModal();
-        }
-      });
+    const commitQuickSupplierOp = async (supId, isVers, amtInputId, noteInputId) => {
+      const sup = state.suppliers.find((s) => s.id === supId);
+      if (!sup) return;
+      const amt = Math.max(0, Number(document.getElementById(amtInputId)?.value) || 0);
+      if (amt <= 0) return showToast("Saisissez un montant valide (> 0 DA)");
+      const note = (document.getElementById(noteInputId)?.value || "").trim();
+      const author = getCurrentUser().name || "Kader";
+      const updatedSup = {
+        ...sup,
+        soldeDette: isVers ? round2(Math.max(0, (Number(sup.soldeDette) || 0) - amt)) : round2((Number(sup.soldeDette) || 0) + amt),
+        totalAchats: isVers ? Number(sup.totalAchats) || 0 : round2((Number(sup.totalAchats) || 0) + amt),
+      };
+      const supMov = {
+        id: makeId("sup_mov"),
+        supplierId: sup.id,
+        date: nowIso(),
+        type: isVers ? "versement" : "achat",
+        montant: amt,
+        motif: note || (isVers ? "Versement fournisseur" : "Chargement reçu"),
+        pieceJointeRef: null,
+        auteur: author,
+      };
+      const caisseMov = isVers
+        ? {
+            id: makeId("caisse"),
+            date: nowIso(),
+            type: "sortie",
+            motif: `Versement fournisseur ${sup.nom}${note ? " : " + note : ""}`,
+            montant: amt,
+            auteur: author,
+            referenceFacture: null,
+          }
+        : null;
+      if (state.mode === "local_preview") {
+        state.suppliers = state.suppliers.map((x) => (x.id === sup.id ? updatedSup : x));
+        state.supplierMovements.unshift(supMov);
+        if (caisseMov) state.caisseMovements.unshift(caisseMov);
+        scheduleDesktopSave(true);
+        showToast(
+          isVers
+            ? `Versement −${formatDa(amt)} enregistré • Nouveau solde : ${formatDa(updatedSup.soldeDette)}`
+            : `Chargement +${formatDa(amt)} ajouté • Nouveau solde dû : ${formatDa(updatedSup.soldeDette)}`
+        );
+        render();
+        return;
+      }
+      await runCloudWrite(() => syncClient.commitSupplierMovement(updatedSup, supMov, caisseMov), "Solde fournisseur mis à jour");
+    };
+    document.getElementById("quick-sup-load-btn")?.addEventListener("click", (e) => {
+      commitQuickSupplierOp(e.currentTarget.dataset.supId, false, "quick-sup-load-amt", "quick-sup-load-note");
+    });
+    document.getElementById("quick-sup-pay-btn")?.addEventListener("click", (e) => {
+      commitQuickSupplierOp(e.currentTarget.dataset.supId, true, "quick-sup-pay-amt", "quick-sup-pay-note");
     });
   } else if (state.activeTab === "caisse") {
     document.getElementById("add-caisse-entree-btn")?.addEventListener("click", () => {
@@ -3215,52 +4104,20 @@ function bindActiveTabHandlers() {
       state.modal = { type: "daily_count" };
       renderModal();
     });
-  } else if (state.activeTab === "users") {
-    document.getElementById("new-user-btn")?.addEventListener("click", () => {
-      state.modal = { type: "user_edit", user: null };
-      renderModal();
-    });
-    document.querySelectorAll("[data-edit-user]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const u = state.staffUsers.find((x) => x.id === btn.dataset.editUser);
-        if (u) {
-          state.modal = { type: "user_edit", user: u };
-          renderModal();
-        }
-      });
-    });
-    document.querySelectorAll("[data-del-user]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        if (!confirm("Supprimer ce compte ?")) return;
-        if (state.mode === "local_preview") {
-          state.staffUsers = state.staffUsers.filter((x) => x.id !== btn.dataset.delUser);
-          render();
-          return;
-        }
-        await runCloudWrite(() => syncClient.deleteStaffUser(btn.dataset.delUser), "Compte supprimé");
-      });
-    });
-    document.querySelectorAll("[data-edit-policy]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const p = state.rolePolicies.find((x) => x.roleId === btn.dataset.editPolicy);
-        if (p) {
-          state.modal = { type: "policy_edit", policy: p };
-          renderModal();
-        }
-      });
-    });
   } else if (state.activeTab === "settings") {
     document.getElementById("save-store-info-btn")?.addEventListener("click", async () => {
       const next = {
         ...state.storeInfo,
-        nom: document.getElementById("si-nom")?.value || "CERAMICA",
+        nom: document.getElementById("si-nom")?.value || "CASACERAM",
         nomArabe: document.getElementById("si-arabe")?.value || "",
         tel: document.getElementById("si-tel")?.value || "0676754124",
         tel2: document.getElementById("si-tel2")?.value || "0676754124",
         adresse: document.getElementById("si-adresse")?.value || "",
         email: "",
-        rc: document.getElementById("si-rc")?.value || "",
-        nif: document.getElementById("si-nif")?.value || "",
+        rc: "",
+        nif: "",
+        nis: "",
+        ai: "",
       };
       state.storeInfo = next;
       if (state.mode === "local_preview") {
@@ -3273,11 +4130,11 @@ function bindActiveTabHandlers() {
       const next = {
         ...state.settings,
         printFormat: document.getElementById("st-print")?.value || "A4",
-        activeStore: document.getElementById("st-store")?.value || "Depot Remchi",
-        deviceSellerName: document.getElementById("st-seller-name")?.value || "",
+        activeStore: "Depot",
+        deviceSellerName: document.getElementById("st-seller-name")?.value || "Kader",
         deviceSellerPhone: document.getElementById("st-seller-phone")?.value || "",
         enableSoundAlerts: Boolean(document.getElementById("st-sound")?.checked),
-        hideBainTeinteFacture: Boolean(document.getElementById("st-hide-bain")?.checked),
+        hideBainTeinteFacture: true,
       };
       state.settings = next;
       if (state.mode === "local_preview") {
@@ -3309,9 +4166,33 @@ function bindActiveTabHandlers() {
       }
     });
   } else if (state.activeTab === "calculator") {
-    const syncCalc = (id, key, isNum = true) => {
+    document.querySelectorAll("[data-calc-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.calcState.calcTab = btn.dataset.calcTab;
+        render();
+      });
+    });
+    document.querySelectorAll("[data-calc-input-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.calcState.inputMode = btn.dataset.calcInputMode;
+        render();
+      });
+    });
+    document.querySelectorAll("[data-calc-fmt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const fmt = STANDARD_FAIENCE_FORMATS.find((f) => f.id === btn.dataset.calcFmt);
+        if (fmt) {
+          state.calcState.formatId = fmt.id;
+          state.calcState.motifHeightCm = fmt.heightCm;
+          state.calcState.motifLengthCm = fmt.lengthCm;
+          render();
+        }
+      });
+    });
+    const syncCalc = (id, key, isNum = true, resetSolDelta = false) => {
       document.getElementById(id)?.addEventListener("input", (e) => {
         state.calcState[key] = isNum ? Number(e.target.value) || 0 : e.target.value;
+        if (resetSolDelta) state.calcState.solCartonDelta = 0;
         const val = e.target.value;
         render();
         const again = document.getElementById(id);
@@ -3321,19 +4202,92 @@ function bindActiveTabHandlers() {
         }
       });
     };
-    syncCalc("calc-rl", "roomL");
-    syncCalc("calc-rw", "roomW");
-    syncCalc("calc-tl", "tileL");
-    syncCalc("calc-tw", "tileW");
-    syncCalc("calc-m2c", "m2Carton");
+    syncCalc("fc-surface", "totalSurfaceM2");
+    syncCalc("fc-ml", "linearMetersMl");
+    syncCalc("fc-height", "wallHeightM");
+    syncCalc("fc-rows", "motifRows");
+    syncCalc("fc-mh", "motifHeightCm");
+    syncCalc("fc-mlen", "motifLengthCm");
+    syncCalc("fc-courdon-prix", "courdonPrice");
+    document.getElementById("fc-courdons-row")?.addEventListener("change", (e) => {
+      state.calcState.courdonsPerRow = parseInt(e.target.value, 10) || 0;
+      render();
+    });
+    document.getElementById("fc-courdon-mode")?.addEventListener("change", (e) => {
+      state.calcState.courdonLengthMode = e.target.value;
+      render();
+    });
+    document.getElementById("fc-link-faience")?.addEventListener("change", (e) => {
+      state.calcState.linkedFaienceId = e.target.value;
+      render();
+    });
+    document.getElementById("fc-link-motif")?.addEventListener("change", (e) => {
+      state.calcState.linkedMotifId = e.target.value;
+      render();
+    });
+    document.getElementById("fc-add-pack-btn")?.addEventListener("click", () => {
+      const c = state.calcState;
+      const fp = calculateFaienceMotifPlan({
+        inputMode: c.inputMode,
+        totalSurfaceInputM2: c.totalSurfaceM2,
+        wallHeightM: c.wallHeightM,
+        linearMeterInputMl: c.linearMetersMl,
+        motifHeightCm: c.motifHeightCm,
+        motifLengthCm: c.motifLengthCm,
+        motifRows: c.motifRows,
+        courdonsPerRow: c.courdonsPerRow,
+        courdonLengthMode: c.courdonLengthMode,
+      });
+      const lf = state.products.find((p) => p.id === c.linkedFaienceId);
+      const lm = state.products.find((p) => p.id === c.linkedMotifId);
+      if (lf && fp.netFaienceM2 > 0) {
+        const crt = Math.max(1, Math.ceil(fp.netFaienceM2 / Math.max(0.01, lf.m2Carton) - 1e-9));
+        addOrUpdateCartItemFromModal(lf, { cartons: crt, loosePieces: 0, prixUnitaire: lf.prix, prixPiece: lf.prixPiece });
+      }
+      if (lm && fp.totalMotifPieces > 0) {
+        addOrUpdateCartItemFromModal(lm, {
+          cartons: 0,
+          loosePieces: fp.totalMotifPieces,
+          prixUnitaire: lm.prix,
+          prixPiece: lm.prixPiece || lm.prix,
+        });
+      }
+      if (fp.totalCourdonPieces > 0) {
+        addFreeLineItem({
+          designation: `Courdon / Listel ${fp.courdonLengthCm} cm`,
+          quantite: fp.totalCourdonPieces,
+          unite: "pc",
+          prixUnitaire: Number(c.courdonPrice) || 200,
+        });
+      }
+      state.activeTab = "pos";
+      showToast("Pack Faïence + Motifs + Courdons ajouté au panier !");
+      render();
+    });
+
+    syncCalc("calc-rl", "roomL", true, true);
+    syncCalc("calc-rw", "roomW", true, true);
+    syncCalc("calc-tl", "tileL", true, true);
+    syncCalc("calc-tw", "tileW", true, true);
+    syncCalc("calc-m2c", "m2Carton", true, true);
     document.getElementById("calc-margin")?.addEventListener("change", (e) => {
       state.calcState.marginPct = parseInt(e.target.value, 10) || 0;
+      state.calcState.solCartonDelta = 0;
       render();
     });
     document.getElementById("calc-product-link")?.addEventListener("change", (e) => {
       const p = state.products.find((x) => x.id === e.target.value);
       state.calcState.linkedProductId = e.target.value;
       if (p) state.calcState.m2Carton = p.m2Carton;
+      state.calcState.solCartonDelta = 0;
+      render();
+    });
+    document.getElementById("sol-minus-crt-btn")?.addEventListener("click", () => {
+      state.calcState.solCartonDelta = (state.calcState.solCartonDelta || 0) - 1;
+      render();
+    });
+    document.getElementById("sol-plus-crt-btn")?.addEventListener("click", () => {
+      state.calcState.solCartonDelta = (state.calcState.solCartonDelta || 0) + 1;
       render();
     });
     document.getElementById("calc-add-cart-btn")?.addEventListener("click", () => {
@@ -3348,13 +4302,12 @@ function bindActiveTabHandlers() {
         state.calcState.m2Carton,
         state.calcState.marginPct
       );
+      const finalCrt = Math.max(1, plan.cartonsNeeded + (state.calcState.solCartonDelta || 0));
       addOrUpdateCartItemFromModal(p, {
-        cartons: plan.cartonsNeeded,
+        cartons: finalCrt,
         loosePieces: 0,
         prixUnitaire: p.prix,
         prixPiece: p.prixPiece,
-        bain: "",
-        calibre: "",
       });
       state.activeTab = "pos";
       render();
@@ -3377,54 +4330,111 @@ function bindModalHandlers() {
 
   if (m.type === "tile_calc") {
     const p = m.product;
+    const pieceOnly = isPieceOnlyProduct(p);
     const surfEl = document.getElementById("mc-surface");
     const marginEl = document.getElementById("mc-margin");
     const ctnEl = document.getElementById("mc-cartons");
     const pcsEl = document.getElementById("mc-pieces");
     const prixEl = document.getElementById("mc-prix");
+    const prixPieceEl = document.getElementById("mc-prix-piece");
+    const heroEl = document.getElementById("mc-hero-readout");
+    const branchEl = document.getElementById("mc-piece-branch-summary");
     const sumEl = document.getElementById("mc-summary");
 
     const updateSummary = () => {
-      const res = TileCalculatorMath.calculateFromCartonsAndPieces(
-        Number(ctnEl.value),
-        Number(pcsEl.value),
-        p.m2Carton,
-        p.pcs,
-        Number(prixEl.value),
-        p.prixPiece
-      );
+      const crt = pieceOnly ? 0 : Math.max(0, Math.trunc(Number(ctnEl?.value) || 0));
+      const pcs = Math.max(0, Math.trunc(Number(pcsEl?.value) || 0));
+      const pxM2 = Math.max(0, Number(prixEl?.value) || 0);
+      const pxPc = Math.max(0, Number(prixPieceEl?.value) || 0);
+      const res = TileCalculatorMath.calculateFromCartonsAndPieces(crt, pcs, p.m2Carton, p.pcs, pxM2, pxPc);
+
+      if (pieceOnly) {
+        if (sumEl) {
+          sumEl.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div>
+                <div class="kpi-label">Quantité Pièces</div>
+                <div class="mono" style="font-size:26px;font-weight:900;color:#ffffff">${pcs} pc</div>
+              </div>
+              <div style="text-align:right">
+                <div class="kpi-label">Total à Payer</div>
+                <div class="mono" style="font-size:26px;font-weight:900;color:#34d399">${formatDa(res.totalDa)}</div>
+              </div>
+            </div>`;
+        }
+        return;
+      }
+
+      const wantedSurf = Number(surfEl?.value) || 0;
+      const diff = wantedSurf > 0 ? round2(res.deliveredM2 - wantedSurf) : null;
+      if (heroEl) {
+        heroEl.innerHTML = `
+          <div style="font-size:11.5px;font-weight:800;color:#67e8f9;letter-spacing:0.5px">RÉSULTAT CARTONS</div>
+          <div class="mono" style="font-size:28px;font-weight:900;color:#ffffff;line-height:1.15">
+            ${crt} crt <span style="color:#34d399">= ${formatM2(res.deliveredM2)} m²</span>
+          </div>
+          ${
+            diff !== null
+              ? `<div style="font-size:13px;font-weight:800;margin-top:4px;color:${diff >= 0 ? "#6ee7b7" : "#fda4af"}">
+                  ${diff >= 0 ? `+${formatM2(diff)} m² au-dessus` : `${formatM2(diff)} m² en-dessous`} de ${formatM2(wantedSurf)} m² voulus
+                </div>`
+              : `<div style="font-size:12px;color:#cbd5e1;margin-top:3px">Utilisez − 1 crt ou + 1 crt pour ajuster</div>`
+          }`;
+      }
+      if (branchEl) {
+        branchEl.innerHTML =
+          pcs > 0
+            ? `↳ Branche : <strong>+${pcs} pc × ${formatDa(res.prixParPiece)}/pc = ${formatDa(res.piecesTotalDa)}</strong> (Surface principale reste ${formatM2(res.deliveredM2)} m²)`
+            : `Aucune pièce détachée ajoutée.`;
+      }
       if (sumEl) {
         sumEl.innerHTML = `
-          <div style="display:flex;justify-content:space-between">
-            <span>Surface livrée : <strong class="mono">${formatM2(res.deliveredM2)} m²</strong></span>
-            <span>Sous-total : <strong class="mono" style="color:var(--teal);font-size:17px">${formatDa(res.totalDa)}</strong></span>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <div>
+              <div style="font-size:12.5px;color:#cbd5e1">Principal : <strong class="mono" style="color:#ffffff">${crt} crt (${formatM2(res.deliveredM2)} m²) = ${formatDa(res.cartonsTotalDa)}</strong></div>
+              ${pcs > 0 ? `<div style="font-size:12.5px;color:#d8b4fe">↳ + ${pcs} pc = <strong class="mono">${formatDa(res.piecesTotalDa)}</strong></div>` : ""}
+            </div>
+            <div style="text-align:right">
+              <div class="kpi-label">TOTAL LIGNE</div>
+              <div class="mono" style="color:#34d399;font-size:22px;font-weight:900">${formatDa(res.totalDa)}</div>
+            </div>
           </div>`;
       }
     };
+
     const recalcFromSurface = () => {
-      const s = Number(surfEl.value);
-      if (s > 0) {
-        const res = TileCalculatorMath.calculateFromSurface(s, Number(marginEl.value), p.m2Carton, p.pcs, Number(prixEl.value));
+      const s = Number(surfEl?.value);
+      if (s > 0 && ctnEl) {
+        const res = TileCalculatorMath.calculateFromSurface(s, Number(marginEl?.value || 0), p.m2Carton, p.pcs, Number(prixEl?.value || 0));
         ctnEl.value = res.cartons;
-        pcsEl.value = 0;
       }
       updateSummary();
     };
+
     surfEl?.addEventListener("input", recalcFromSurface);
     marginEl?.addEventListener("change", recalcFromSurface);
     ctnEl?.addEventListener("input", updateSummary);
     pcsEl?.addEventListener("input", updateSummary);
     prixEl?.addEventListener("input", updateSummary);
+    prixPieceEl?.addEventListener("input", updateSummary);
+    document.getElementById("mc-minus-crt-btn")?.addEventListener("click", () => {
+      if (!ctnEl) return;
+      ctnEl.value = Math.max(0, Math.trunc(Number(ctnEl.value) || 0) - 1);
+      updateSummary();
+    });
+    document.getElementById("mc-plus-crt-btn")?.addEventListener("click", () => {
+      if (!ctnEl) return;
+      ctnEl.value = Math.max(0, Math.trunc(Number(ctnEl.value) || 0) + 1);
+      updateSummary();
+    });
     updateSummary();
 
     document.getElementById("mc-confirm-btn")?.addEventListener("click", () => {
       addOrUpdateCartItemFromModal(p, {
-        cartons: Number(ctnEl.value),
-        loosePieces: Number(pcsEl.value),
-        prixUnitaire: Number(prixEl.value),
-        prixPiece: p.prixPiece,
-        bain: document.getElementById("mc-bain")?.value || "",
-        calibre: document.getElementById("mc-calibre")?.value || "",
+        cartons: Number(ctnEl?.value || 0),
+        loosePieces: Number(pcsEl?.value || 0),
+        prixUnitaire: Number(prixEl?.value || 0),
+        prixPiece: Number(prixPieceEl?.value || 0),
       });
     });
   } else if (m.type === "free_line") {
@@ -3448,7 +4458,8 @@ function bindModalHandlers() {
     });
   } else if (m.type === "checkout") {
     const brut = round2(
-      state.cart.reduce((s, a) => s + a.sousTotal, 0) + state.freeLines.reduce((s, l) => s + l.sousTotal, 0)
+      state.cart.reduce((s, a) => s + (Number(a.sousTotal) || 0), 0) +
+        state.freeLines.reduce((s, l) => s + (Number(l.sousTotal) || 0), 0)
     );
     const selEl = document.getElementById("co-client-select");
     const nomEl = document.getElementById("co-client-nom");
@@ -3457,6 +4468,30 @@ function bindModalHandlers() {
     const modeEl = document.getElementById("co-mode");
     const payeEl = document.getElementById("co-paye");
     const netEl = document.getElementById("co-net-display");
+    const soldePreviewEl = document.getElementById("co-solde-preview");
+
+    const updateSoldePreview = () => {
+      const rem = Math.min(brut, Math.max(0, Number(remiseEl?.value) || 0));
+      const net = round2(brut - rem);
+      const paye = Math.min(net, Math.max(0, Number(payeEl?.value) || 0));
+      const reste = round2(Math.max(0, net - paye));
+      const c = state.customers.find((x) => x.id === selEl?.value) || null;
+      const oldSolde = c ? Number(c.dette) || 0 : 0;
+      const nextSolde = round2(oldSolde + reste);
+      if (!soldePreviewEl) return;
+      if (reste > 0.01 || modeEl?.value === "À Terme" || modeEl?.value === "Partiel") {
+        soldePreviewEl.innerHTML = `
+          <div style="background:rgba(244,63,94,0.14);border:1.5px solid rgba(244,63,94,0.5);border-radius:10px;padding:10px 12px;font-size:13px">
+            <div style="font-weight:900;color:#fda4af">📋 CALCUL SOLDE CLIENT (À TERME)</div>
+            <div class="mono" style="margin-top:4px;color:#ffffff">
+              Ancien Solde : <strong>${formatDa(oldSolde)}</strong> + Reste Facture : <strong style="color:#fb7185">${formatDa(reste)}</strong> = Nouveau Solde : <strong style="color:#ff6b81;font-size:15px">${formatDa(nextSolde)}</strong>
+            </div>
+            ${!c ? `<div style="font-size:11.5px;color:#cbd5e1;margin-top:3px">💡 Si vous saisissez un nom de client ci-dessus, sa fiche &amp; son solde seront créés automatiquement dans Clients.</div>` : ""}
+          </div>`;
+      } else {
+        soldePreviewEl.innerHTML = "";
+      }
+    };
 
     selEl?.addEventListener("change", () => {
       const c = state.customers.find((x) => x.id === selEl.value);
@@ -3464,32 +4499,57 @@ function bindModalHandlers() {
         nomEl.value = c.nom;
         telEl.value = c.tel;
       }
+      updateSoldePreview();
     });
     const refreshNet = () => {
       const rem = Math.min(brut, Math.max(0, Number(remiseEl.value) || 0));
       const net = round2(brut - rem);
       if (netEl) netEl.textContent = formatDa(net);
       if (modeEl.value === "Espèces") payeEl.value = net;
-      if (modeEl.value === "Crédit") payeEl.value = 0;
+      if (modeEl.value === "À Terme") payeEl.value = 0;
+      updateSoldePreview();
     };
     remiseEl?.addEventListener("input", refreshNet);
     modeEl?.addEventListener("change", refreshNet);
+    payeEl?.addEventListener("input", updateSoldePreview);
+    updateSoldePreview();
 
     document.getElementById("co-submit-btn")?.addEventListener("click", () => {
       const c = state.customers.find((x) => x.id === selEl.value);
+      const nom = (nomEl.value || "").trim();
+      const modeVal = modeEl.value;
+      const payeVal = Number(payeEl.value) || 0;
+      const netVal = round2(brut - Math.min(brut, Math.max(0, Number(remiseEl.value) || 0)));
+      if ((modeVal === "À Terme" || netVal - payeVal > 0.01) && (!nom || nom.toLowerCase() === "client comptoir") && !c) {
+        return showToast("Sélectionnez ou saisissez le nom du client pour une facture À Terme !");
+      }
       submitSaleCheckout({
         clientId: selEl.value || null,
-        clientNom: nomEl.value,
+        clientNom: nom || "Client Comptoir",
         clientTel: telEl.value,
         clientAdresse: c?.adresse || "",
         remise: Number(remiseEl.value) || 0,
-        modePaiement: modeEl.value,
-        montantPaye: Number(payeEl.value) || 0,
+        modePaiement: modeVal,
+        montantPaye: payeVal,
         notes: document.getElementById("co-notes")?.value || "",
       });
     });
   } else if (m.type === "invoice_preview") {
     const inv = state.invoices.find((i) => i.id === m.invoiceId) || m.snapshot;
+    const activePrintMode = m.printMode || (inv.hidePrices ? "bon_depot" : "complet");
+    document.querySelectorAll("[data-inv-print-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextMode = btn.dataset.invPrintMode;
+        m.printMode = nextMode;
+        const hideP = nextMode === "bon_depot";
+        state.invoices = state.invoices.map((i) => (i.id === inv.id ? { ...i, hidePrices: hideP, printMode: nextMode } : i));
+        if (m.snapshot) {
+          m.snapshot.hidePrices = hideP;
+          m.snapshot.printMode = nextMode;
+        }
+        renderModal();
+      });
+    });
     document.getElementById("inv-print-btn")?.addEventListener("click", async () => {
       if (isDesktopApp) {
         await desktopApi.printPage();
@@ -3503,45 +4563,80 @@ function bindModalHandlers() {
       if (res?.ok) showToast(`PDF Facture #${inv.reference} enregistré !`);
     });
     document.getElementById("inv-png-btn")?.addEventListener("click", () => {
-      sendInvoicePhotoToBureauWhatsApp(inv, null, { downloadOnly: true });
+      sendInvoicePhotoToBureauWhatsApp(inv, null, { downloadOnly: true, printMode: activePrintMode });
     });
     document.getElementById("inv-wa-btn")?.addEventListener("click", () => {
-      sendInvoicePhotoToBureauWhatsApp(inv, "213676754124");
-    });
-    document.getElementById("inv-toggle-prices-btn")?.addEventListener("click", async () => {
-      const next = !inv.hidePrices;
-      state.invoices = state.invoices.map((i) => (i.id === inv.id ? { ...i, hidePrices: next } : i));
-      if (m.snapshot) m.snapshot.hidePrices = next;
-      if (state.mode !== "local_preview") {
-        await runCloudWrite(() => syncClient.updateInvoiceHidePrices(inv.id, next));
-      }
-      renderModal();
+      sendInvoicePhotoToBureauWhatsApp(inv, "213676754124", { printMode: activePrintMode });
     });
   } else if (m.type === "product_edit") {
+    const isNew = !m.product;
+    const nameEl = document.getElementById("pe-name");
+    const usineEl = document.getElementById("pe-usine");
+    const catEl = document.getElementById("pe-cat");
+    const ddsBanner = document.getElementById("pe-dds-banner");
+    const refreshDdsHint = () => {
+      if (!ddsBanner || !isNew) return;
+      const testPlinthe = buildAssociatedDdsPlinthe({
+        name: nameEl?.value || "TEST",
+        usine: usineEl?.value || "",
+        categorie: catEl?.value || "sol",
+      });
+      ddsBanner.style.display = testPlinthe ? "flex" : "none";
+    };
+    nameEl?.addEventListener("input", refreshDdsHint);
+    usineEl?.addEventListener("input", refreshDdsHint);
+    catEl?.addEventListener("change", refreshDdsHint);
+    refreshDdsHint();
+
     document.getElementById("pe-save-btn")?.addEventListener("click", async () => {
-      const base = m.product || { id: makeId("p"), color: "#94a3b8", colorName: "Gris Minéral", image: "", finition: "brillant", categorie: "sol", description: "", pricingUnit: "carton", prixPiece: 0 };
-      const prod = {
+      const base = m.product || {
+        id: makeId("p"),
+        color: "#94a3b8",
+        image: "",
+        description: "",
+        stock: 0,
+      };
+      const colorName = document.getElementById("pe-colorname")?.value || "Beige Clair";
+      const spec = resolveDesktopTileColorSpec({ name: "", colorName });
+      const prod = normalizeProductRecord({
         ...base,
         name: document.getElementById("pe-name").value.trim(),
         usine: document.getElementById("pe-usine").value.trim(),
         dimension: document.getElementById("pe-dim").value.trim(),
+        finition: document.getElementById("pe-finition")?.value || "brillant",
+        colorName,
+        color: spec?.railColor || base.color || "#94a3b8",
+        categorie: document.getElementById("pe-cat")?.value || "sol",
+        pricingUnit: document.getElementById("pe-unit")?.value || "carton",
         m2Carton: Math.max(0.01, Number(document.getElementById("pe-m2").value) || 1),
         pcs: Math.max(1, Math.trunc(Number(document.getElementById("pe-pcs").value) || 1)),
         prix: Math.max(0, Number(document.getElementById("pe-prix").value) || 0),
+        prixPiece: Math.max(0, Number(document.getElementById("pe-prix-pc")?.value) || 0),
         prixAchat: Math.max(0, Number(document.getElementById("pe-achat").value) || 0),
-        stock: Math.trunc(Number(document.getElementById("pe-stock").value) || 0),
         choix: document.getElementById("pe-choix").value.trim() || "1er Choix",
-      };
+      });
       if (!prod.name) return showToast("Le nom de l'article est obligatoire.");
+
+      const autoPlinthe = isNew ? buildAssociatedDdsPlinthe(prod) : null;
+
       if (state.mode === "local_preview") {
         const idx = state.products.findIndex((x) => x.id === prod.id);
-        if (idx >= 0) state.products[idx] = prod;
-        else state.products.unshift(prod);
+        if (idx >= 0) {
+          state.products[idx] = prod;
+        } else {
+          if (autoPlinthe) state.products.unshift(normalizeProductRecord(autoPlinthe));
+          state.products.unshift(prod);
+        }
+        scheduleDesktopSave(true);
+        showToast(autoPlinthe ? `Article DDS + « ${autoPlinthe.name} » créés automatiquement !` : "Article enregistré !");
         close();
         render();
         return;
       }
-      const ok = await runCloudWrite(() => syncClient.upsertProduct(prod), "Article enregistré");
+      const ok = await runCloudWrite(async () => {
+        await syncClient.upsertProduct(prod);
+        if (autoPlinthe) await syncClient.upsertProduct(autoPlinthe);
+      }, autoPlinthe ? `Article DDS + Plinthe associée créés !` : "Article enregistré");
       if (ok) close();
     });
   } else if (m.type === "customer_edit") {

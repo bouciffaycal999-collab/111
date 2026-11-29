@@ -4,7 +4,7 @@
 export const FIREBASE_PROJECT_ID = "ace-project-498620";
 export const FIRESTORE_DATABASE_ID = "ai-studio-android-82d1216f-37fc-468a-a33f-aa7c2903aaec";
 
-export const SITES = ["Depot Remchi", "Magasin Ihab", "Magasin Zohir"];
+export const SITES = ["Depot"];
 
 export const ALL_TABS = [
   "pos",
@@ -14,12 +14,22 @@ export const ALL_TABS = [
   "customers",
   "suppliers",
   "caisse",
-  "users",
   "settings",
   "calculator",
 ];
 
-export const MANAGER_TABS = ALL_TABS.filter((t) => t !== "users");
+export const FINISH_OPTIONS = [
+  { key: "mat", label: "Mat" },
+  { key: "brillant", label: "Brillant" },
+  { key: "rectifie", label: "Rectifié" },
+  { key: "poli", label: "Poli" },
+  { key: "rectifie_poli", label: "Rectifié Poli" },
+  { key: "extra_poli", label: "Extra Poli" },
+  { key: "relief_3d", label: "Relief 3D" },
+  { key: "semi_mat", label: "Semi-Mat" },
+];
+
+export const MANAGER_TABS = [...ALL_TABS];
 export const SELLER_TABS = ["pos", "stock", "invoices", "customers", "calculator"];
 export const VALID_ROLES = ["admin", "gerant", "vendeur"];
 
@@ -84,10 +94,10 @@ export const DEFAULT_STORE_INFO = {
   tel: "0676754124",
   tel2: "0676754124",
   email: "",
-  rc: "16/00-1284560B24",
-  nif: "002416012845690",
-  nis: "002416012800145",
-  ai: "16041285098",
+  rc: "",
+  nif: "",
+  nis: "",
+  ai: "",
   invoiceWaRecipients: DEFAULT_INVOICE_WA_RECIPIENTS,
   dispoWaRecipients: DEFAULT_DISPO_WA_RECIPIENTS,
 };
@@ -96,12 +106,12 @@ export const DEFAULT_SETTINGS = {
   printFormat: "A4",
   a5Density: "compact",
   hideBainTeinteFacture: true,
-  colorTheme: "ceramica_showroom",
+  colorTheme: "obsidian_vivid",
   touchFriendlyMode: true,
-  activeStore: "Depot Remchi",
+  activeStore: "Depot",
   enableSoundAlerts: true,
-  deviceSellerName: "",
-  deviceSellerPhone: "",
+  deviceSellerName: "Kader",
+  deviceSellerPhone: "0676754124",
 };
 
 export const DEFAULT_USERS = [
@@ -110,7 +120,7 @@ export const DEFAULT_USERS = [
     name: "Kader",
     role: "admin",
     pin: "1234",
-    magasin: "Depot Remchi",
+    magasin: "Depot",
     allowedTabs: [...ALL_TABS],
     canEditInvoices: true,
     canDeleteInvoices: true,
@@ -123,133 +133,8 @@ export const DEFAULT_USERS = [
     canViewPrixAchat: true,
     canModifyPrices: true,
   },
-  {
-    id: "u_walid",
-    name: "Walid",
-    role: "gerant",
-    pin: "2222",
-    magasin: "Depot Remchi",
-    allowedTabs: [...MANAGER_TABS],
-    canEditInvoices: true,
-    canDeleteInvoices: true,
-    canModifyStock: true,
-    canViewSuppliers: true,
-    canViewCaisse: true,
-    canManageUsers: false,
-    active: true,
-    phone: "",
-    canViewPrixAchat: true,
-    canModifyPrices: true,
-  },
-  {
-    id: "u_toufik",
-    name: "Toufik",
-    role: "gerant",
-    pin: "3333",
-    magasin: "Depot Remchi",
-    allowedTabs: [...MANAGER_TABS],
-    canEditInvoices: true,
-    canDeleteInvoices: true,
-    canModifyStock: true,
-    canViewSuppliers: true,
-    canViewCaisse: true,
-    canManageUsers: false,
-    active: true,
-    phone: "",
-    canViewPrixAchat: true,
-    canModifyPrices: true,
-  },
-  {
-    id: "u_ihab",
-    name: "Ihab",
-    role: "gerant",
-    pin: "4444",
-    magasin: "Magasin Ihab",
-    allowedTabs: [...MANAGER_TABS],
-    canEditInvoices: true,
-    canDeleteInvoices: true,
-    canModifyStock: true,
-    canViewSuppliers: true,
-    canViewCaisse: true,
-    canManageUsers: false,
-    active: true,
-    phone: "",
-    canViewPrixAchat: true,
-    canModifyPrices: true,
-  },
-  {
-    id: "u_zohir",
-    name: "Zohir",
-    role: "vendeur",
-    pin: "0001",
-    magasin: "Magasin Zohir",
-    allowedTabs: [...SELLER_TABS],
-    canEditInvoices: true,
-    canDeleteInvoices: false,
-    canModifyStock: false,
-    canViewSuppliers: false,
-    canViewCaisse: false,
-    canManageUsers: false,
-    active: true,
-    phone: "",
-    canViewPrixAchat: false,
-    canModifyPrices: false,
-  },
-  {
-    id: "u_celia",
-    name: "Celia",
-    role: "vendeur",
-    pin: "0002",
-    magasin: "Depot Remchi",
-    allowedTabs: [...SELLER_TABS],
-    canEditInvoices: true,
-    canDeleteInvoices: false,
-    canModifyStock: false,
-    canViewSuppliers: false,
-    canViewCaisse: false,
-    canManageUsers: false,
-    active: true,
-    phone: "",
-    canViewPrixAchat: false,
-    canModifyPrices: false,
-  },
-  {
-    id: "u_alae",
-    name: "Alae",
-    role: "vendeur",
-    pin: "0003",
-    magasin: "Depot Remchi",
-    allowedTabs: [...SELLER_TABS],
-    canEditInvoices: true,
-    canDeleteInvoices: false,
-    canModifyStock: false,
-    canViewSuppliers: false,
-    canViewCaisse: false,
-    canManageUsers: false,
-    active: true,
-    phone: "",
-    canViewPrixAchat: false,
-    canModifyPrices: false,
-  },
-  {
-    id: "u_amin",
-    name: "Amine",
-    role: "vendeur",
-    pin: "0004",
-    magasin: "Depot Remchi",
-    allowedTabs: [...SELLER_TABS],
-    canEditInvoices: true,
-    canDeleteInvoices: false,
-    canModifyStock: false,
-    canViewSuppliers: false,
-    canViewCaisse: false,
-    canManageUsers: false,
-    active: true,
-    phone: "",
-    canViewPrixAchat: false,
-    canModifyPrices: false,
-  },
 ];
+// Single admin Kader (Depot) configured above.
 
 export const DEFAULT_CUSTOMERS = [
   { id: "c1", nom: "Ahmed Benali", tel: "0550 12 34 56", adresse: "Remchi Centre", dette: 45000, totalAchats: 320000 },
@@ -389,34 +274,40 @@ export const TileCalculatorMath = {
     const cleanPrixM2 = Math.max(0, Number(prixPerM2) || 0);
     const cleanPrixPiece = Math.max(0, Number(prixParPiece) || 0);
     const m2Piece = safeM2Ctn / safePcsCtn;
-    const cartonsM2 = cleanCartons * safeM2Ctn;
-    const delivered = round2(cartonsM2 + cleanPieces * m2Piece);
-    const usePieceCost = cleanPieces > 0 && cleanPrixPiece > 0;
-    const piecesDa = usePieceCost ? round2(cleanPieces * cleanPrixPiece) : round2(cleanPieces * m2Piece * cleanPrixM2);
-    const total = usePieceCost
-      ? round2(cartonsM2 * cleanPrixM2 + cleanPieces * cleanPrixPiece)
-      : round2(delivered * cleanPrixM2);
+    // Main cartons m² stays untouched when adding loose pieces as a sub-branch!
+    const cartonsM2 = round2(cleanCartons * safeM2Ctn);
+    const cartonsDa = round2(cartonsM2 * cleanPrixM2);
+    const effectivePiecePrice = cleanPrixPiece > 0 ? cleanPrixPiece : Math.round(cleanPrixM2 * m2Piece);
+    const piecesDa = cleanPieces > 0 ? round2(cleanPieces * effectivePiecePrice) : 0;
+    const total = round2(cartonsDa + piecesDa);
 
     return {
-      requestedM2: delivered,
+      requestedM2: cartonsM2,
       marginPercent: 0,
-      targetM2WithMargin: delivered,
+      targetM2WithMargin: cartonsM2,
       cartons: cleanCartons,
       loosePieces: cleanPieces,
-      deliveredM2: delivered,
+      deliveredM2: cartonsM2,
       surplusM2: 0,
+      cartonsTotalDa: cartonsDa,
       totalDa: total,
       m2PerCarton: safeM2Ctn,
       pcsPerCarton: safePcsCtn,
       m2PerPiece: round2(m2Piece),
-      prixParPiece: cleanPrixPiece,
+      prixParPiece: effectivePiecePrice,
       piecesTotalDa: piecesDa,
     };
   },
 
   calculateCartItemTotals(cartons, pieces, m2PerCarton, pcsPerCarton, prixPerM2, prixParPiece = 0) {
     const res = this.calculateFromCartonsAndPieces(cartons, pieces, m2PerCarton, pcsPerCarton, prixPerM2, prixParPiece);
-    return { m2Total: res.deliveredM2, sousTotal: res.totalDa };
+    return {
+      m2Total: res.deliveredM2,
+      cartonsTotalDa: res.cartonsTotalDa,
+      piecesTotalDa: res.piecesTotalDa,
+      prixParPiece: res.prixParPiece,
+      sousTotal: res.totalDa,
+    };
   },
 
   calculateFromPiecesOnly(pieces, m2PerCarton, pcsPerCarton, prixParPiece, prixPerM2 = 0) {
@@ -927,10 +818,11 @@ export function computeSaleCommitPlan({
   const requestedRemise = canModifyPrices ? nonNegNum(remise) : nonNegNum(editingInvoice?.remise);
   const cleanRemise = Math.min(totalBrut, Math.max(0, requestedRemise));
   const totalNet = round2(Math.max(0, totalBrut - cleanRemise));
+  const isCreditMode = modePaiement === "Crédit" || modePaiement === "À Terme";
   const cleanPaye =
     modePaiement === "Crédit" ? 0 : Math.min(totalNet, Math.max(0, nonNegNum(montantPaye)));
   const reste = round2(Math.max(0, totalNet - cleanPaye));
-  const statut = reste <= 0.01 ? "Payé" : cleanPaye > 0 ? "Partiel" : "Crédit";
+  const statut = reste <= 0.01 ? "Payé" : cleanPaye > 0 ? "Partiel" : isCreditMode ? "À Terme" : "Crédit";
 
   const d = new Date();
   const dateCode =
@@ -940,12 +832,58 @@ export function computeSaleCommitPlan({
   const seq = String(existingInvoicesCount + 1).padStart(3, "0");
   const now = nowIso();
 
+  // Resolve or auto-create customer when paying À Terme / Crédit or named client
+  let resolvedClient = client;
+  let updatedCustomer = null;
+  let createdCustomer = null;
+  if (client?.id) {
+    const existingCust = customers.find((c) => c.id === client.id);
+    if (existingCust) {
+      if (editingInvoice && editingInvoice.client?.id === client.id) {
+        const debtDelta = reste - nonNegNum(editingInvoice.resteAPayer);
+        const totalDelta = totalNet - nonNegNum(editingInvoice.totalNet);
+        updatedCustomer = {
+          ...existingCust,
+          dette: round2(Math.max(0, nonNegNum(existingCust.dette) + debtDelta)),
+          totalAchats: round2(Math.max(0, nonNegNum(existingCust.totalAchats) + totalDelta)),
+        };
+      } else {
+        updatedCustomer = {
+          ...existingCust,
+          dette: round2(nonNegNum(existingCust.dette) + reste),
+          totalAchats: round2(nonNegNum(existingCust.totalAchats) + totalNet),
+        };
+      }
+    }
+  } else if (
+    (client?.nom || "").trim() &&
+    (client.nom || "").trim().toLowerCase() !== "client comptoir" &&
+    (reste > 0.01 || isCreditMode)
+  ) {
+    const newCustId = makeId("c");
+    createdCustomer = {
+      id: newCustId,
+      nom: client.nom.trim(),
+      tel: (client.tel || "").trim(),
+      adresse: (client.adresse || "").trim(),
+      dette: reste,
+      totalAchats: totalNet,
+    };
+    updatedCustomer = createdCustomer;
+    resolvedClient = {
+      id: newCustId,
+      nom: createdCustomer.nom,
+      tel: createdCustomer.tel,
+      adresse: createdCustomer.adresse,
+    };
+  }
+
   const invoice = editingInvoice
     ? {
         ...editingInvoice,
         vendeur: editingInvoice.vendeur || sellerName,
         vendeurTel: editingInvoice.vendeurTel || sellerPhone,
-        client,
+        client: resolvedClient,
         articles,
         lignesLibres: libres,
         totalBrut,
@@ -964,7 +902,7 @@ export function computeSaleCommitPlan({
         vendeur: sellerName,
         vendeurTel: sellerPhone,
         magasin,
-        client,
+        client: resolvedClient,
         articles,
         lignesLibres: libres,
         totalBrut,
@@ -976,6 +914,7 @@ export function computeSaleCommitPlan({
         statut,
         notes: notes || "",
         hidePrices: false,
+        printMode: "complet",
         whatsappSentBeforePrint: false,
       };
 
@@ -993,29 +932,6 @@ export function computeSaleCommitPlan({
     const c = itemStockCartons(newItem);
     if (newItem.productId && c > 0) {
       stockDeltas[newItem.productId] = (stockDeltas[newItem.productId] || 0) - c;
-    }
-  }
-
-  // Updated customer
-  let updatedCustomer = null;
-  if (client?.id) {
-    const existingCust = customers.find((c) => c.id === client.id);
-    if (existingCust) {
-      if (editingInvoice && editingInvoice.client?.id === client.id) {
-        const debtDelta = invoice.resteAPayer - nonNegNum(editingInvoice.resteAPayer);
-        const totalDelta = invoice.totalNet - nonNegNum(editingInvoice.totalNet);
-        updatedCustomer = {
-          ...existingCust,
-          dette: round2(Math.max(0, nonNegNum(existingCust.dette) + debtDelta)),
-          totalAchats: round2(Math.max(0, nonNegNum(existingCust.totalAchats) + totalDelta)),
-        };
-      } else {
-        updatedCustomer = {
-          ...existingCust,
-          dette: round2(nonNegNum(existingCust.dette) + invoice.resteAPayer),
-          totalAchats: round2(nonNegNum(existingCust.totalAchats) + invoice.totalNet),
-        };
-      }
     }
   }
 
@@ -1096,6 +1012,7 @@ export function computeSaleCommitPlan({
     invoice,
     stockDeltas,
     updatedCustomer,
+    createdCustomer,
     caisseMovement,
     notifications: [mainNotification, ...extraNotifications],
     isEdit: Boolean(editingInvoice),
@@ -1144,24 +1061,55 @@ export function computeDeleteInvoicePlan({ invoice, actorName = "Admin", custome
   return { restoredStockDeltas, updatedCustomer, notification };
 }
 
-// --- Casaceram Full-Card Ceramic Color Palette & Intelligent Cascading Facets ---
+// --- Casaceram Shade-Aware Ceramic Color Palette & Intelligent Cascading Facets ---
 
 export const CASACERAM_COLOR_SPECS = [
   { key: "blanc", label: "Blanc", aliases: ["blanc", "blanche", "white", "bianco", "ivoire"], cardBg: "#F1F5F9", cardBorder: "#CBD5E1", railColor: "#94A3B8", isLightCard: true, sortOrder: 1 },
   { key: "creme", label: "Crème", aliases: ["creme", "cream", "crema", "vanille"], cardBg: "#F5ECD7", cardBorder: "#D4BE8D", railColor: "#C5A86E", isLightCard: true, sortOrder: 2 },
-  { key: "beige", label: "Beige", aliases: ["beige", "sable", "sand", "camel", "perla"], cardBg: "#E6D0AE", cardBorder: "#C29E6B", railColor: "#B38A52", isLightCard: true, sortOrder: 3 },
+  { key: "beige", label: "Beige", aliases: ["beige", "sable", "sand", "camel", "perla"], cardBg: "#E3C79D", cardBorder: "#C29E6B", railColor: "#B38A52", isLightCard: true, sortOrder: 3 },
   { key: "mouchete", label: "Moucheté", aliases: ["mouchete", "mouchetee", "terrazzo", "granito", "tachete"], cardBg: "#D8CEC1", cardBorder: "#A69884", railColor: "#8C7D68", isLightCard: true, sortOrder: 4 },
   { key: "jaune", label: "Jaune", aliases: ["jaune", "yellow", "citron", "moutarde", "ocre"], cardBg: "#FCE488", cardBorder: "#D99E08", railColor: "#CA8A04", isLightCard: true, sortOrder: 5 },
   { key: "dore", label: "Doré", aliases: ["dore", "doree", "gold", "or", "golden"], cardBg: "#EEC968", cardBorder: "#C88A09", railColor: "#B45309", isLightCard: true, sortOrder: 6 },
   { key: "marron", label: "Marron", aliases: ["marron", "brown", "chocolat", "wenge", "noyer", "bois", "miel", "tabac", "cacao", "caramel", "taupe"], cardBg: "#4F2B16", cardBorder: "#D98A4E", railColor: "#D98A4E", isLightCard: false, sortOrder: 7 },
   { key: "gris", label: "Gris", aliases: ["gris", "grise", "grey", "gray", "anthracite", "argent", "silver", "ciment", "beton", "plomb"], cardBg: "#3B4759", cardBorder: "#94A3B8", railColor: "#94A3B8", isLightCard: false, sortOrder: 8 },
-  { key: "noir", label: "Noir", aliases: ["noir", "noire", "black", "nero", "ebene", "charbon"], cardBg: "#0F172A", cardBorder: "#64748B", railColor: "#94A3B8", isLightCard: false, sortOrder: 9 },
-  { key: "bleu", label: "Bleu", aliases: ["bleu", "bleue", "blue", "azul", "marine", "turquoise", "cyan", "petrole"], cardBg: "#0E376B", cardBorder: "#60A5FA", railColor: "#60A5FA", isLightCard: false, sortOrder: 10 },
+  { key: "noir", label: "Noir", aliases: ["noir", "noire", "black", "nero", "ebene", "charbon"], cardBg: "#0B1120", cardBorder: "#64748B", railColor: "#94A3B8", isLightCard: false, sortOrder: 9 },
+  { key: "bleu", label: "Bleu", aliases: ["bleu", "bleue", "blue", "azul", "marine", "turquoise", "cyan", "petrole"], cardBg: "#0E376B", cardBorder: "#38BDF8", railColor: "#38BDF8", isLightCard: false, sortOrder: 10 },
   { key: "vert", label: "Vert", aliases: ["vert", "verte", "green", "verde", "olive", "emeraude", "menthe"], cardBg: "#0F4A2D", cardBorder: "#4ADE80", railColor: "#4ADE80", isLightCard: false, sortOrder: 11 },
   { key: "rouge", label: "Rouge", aliases: ["rouge", "red", "bordeaux", "grenat", "terracotta", "corail", "brique"], cardBg: "#6A1420", cardBorder: "#F87171", railColor: "#F87171", isLightCard: false, sortOrder: 12 },
   { key: "rose", label: "Rose", aliases: ["rose", "pink", "saumon", "fuchsia"], cardBg: "#6B1A48", cardBorder: "#F472B6", railColor: "#F472B6", isLightCard: false, sortOrder: 13 },
   { key: "mauve", label: "Mauve", aliases: ["mauve", "violet", "violette", "purple", "lilas", "prune"], cardBg: "#451B6E", cardBorder: "#C084FC", railColor: "#C084FC", isLightCard: false, sortOrder: 14 },
 ];
+
+const SHADE_OVERRIDES = {
+  beige: {
+    clair: { label: "Beige Clair", cardBg: "#F6E9D2", cardBorder: "#D6BC92", railColor: "#C9A978", isLightCard: true },
+    fonce: { label: "Beige Foncé", cardBg: "#7D5933", cardBorder: "#D9B07E", railColor: "#D9B07E", isLightCard: false },
+  },
+  gris: {
+    clair: { label: "Gris Clair", cardBg: "#CBD5E1", cardBorder: "#94A3B8", railColor: "#64748B", isLightCard: true },
+    fonce: { label: "Gris Foncé", cardBg: "#1E293B", cardBorder: "#94A3B8", railColor: "#94A3B8", isLightCard: false },
+  },
+  marron: {
+    clair: { label: "Marron Clair", cardBg: "#9A5B2C", cardBorder: "#F0B98B", railColor: "#E59F67", isLightCard: false },
+    fonce: { label: "Marron Foncé", cardBg: "#361A0A", cardBorder: "#D98A4E", railColor: "#D98A4E", isLightCard: false },
+  },
+  bleu: {
+    clair: { label: "Bleu Clair", cardBg: "#0284C7", cardBorder: "#7DD3FC", railColor: "#7DD3FC", isLightCard: false },
+    fonce: { label: "Bleu Foncé", cardBg: "#0A234E", cardBorder: "#38BDF8", railColor: "#38BDF8", isLightCard: false },
+  },
+  vert: {
+    clair: { label: "Vert Clair", cardBg: "#15803D", cardBorder: "#86EFAC", railColor: "#86EFAC", isLightCard: false },
+    fonce: { label: "Vert Foncé", cardBg: "#082F1B", cardBorder: "#4ADE80", railColor: "#4ADE80", isLightCard: false },
+  },
+  rose: {
+    clair: { label: "Rose Clair", cardBg: "#FBCFE8", cardBorder: "#EC4899", railColor: "#DB2777", isLightCard: true },
+    fonce: { label: "Rose Foncé", cardBg: "#6B1A48", cardBorder: "#F472B6", railColor: "#F472B6", isLightCard: false },
+  },
+  creme: {
+    clair: { label: "Crème Clair", cardBg: "#FAF4E6", cardBorder: "#DEC89A", railColor: "#C5A86E", isLightCard: true },
+    fonce: { label: "Crème Foncé", cardBg: "#9C7E4C", cardBorder: "#E6CFA0", railColor: "#E6CFA0", isLightCard: false },
+  },
+};
 
 export function normalizeTextFr(value) {
   return String(value || "")
@@ -1170,6 +1118,41 @@ export function normalizeTextFr(value) {
     .toLowerCase()
     .replace(/[^a-z0-9/]+/g, " ")
     .trim();
+}
+
+export function normalizeFinitionLabel(raw) {
+  const n = normalizeTextFr(raw);
+  if (!n) return "";
+  if (n.includes("extra") && n.includes("poli")) return "Extra Poli";
+  if (n.includes("relief") || n.includes("3d")) return "Relief 3D";
+  if ((n.includes("rectif") && n.includes("poli")) || n === "rectifie_poli") return "Rectifié Poli";
+  if (n.includes("semi") && n.includes("mat")) return "Semi-Mat";
+  if (n.includes("rectif")) return "Rectifié";
+  if (n.includes("brill")) return "Brillant";
+  if (n.includes("poli")) return "Poli";
+  if (n.includes("mat")) return "Mat";
+  return String(raw || "").trim();
+}
+
+export function isMotifProduct(product) {
+  const n = normalizeTextFr(`${product?.name || ""} ${product?.categorie || ""}`);
+  return n.includes("motif") || n.includes("decor") || n.includes("listel");
+}
+
+export function isPieceOnlyProduct(product) {
+  if (!product) return false;
+  if (String(product.pricingUnit || "").toLowerCase() === "piece") return true;
+  const n = normalizeTextFr(`${product.name || ""} ${product.categorie || ""}`);
+  return (
+    n.includes("motif") ||
+    n.includes("plinthe") ||
+    n.includes("pleinthe") ||
+    n.includes("courdon") ||
+    n.includes("cordon") ||
+    n.includes("baguette") ||
+    n.includes("marche") ||
+    n.includes("contre marche")
+  );
 }
 
 export function canonicalDesktopUsine(raw) {
@@ -1192,21 +1175,62 @@ export function canonicalDesktopUsine(raw) {
 }
 
 export function resolveDesktopTileColorSpec(product) {
-  const hay = ` ${normalizeTextFr(product?.colorName || "")} ${normalizeTextFr(product?.name || "")} `;
+  const rawName = normalizeTextFr(product?.name || "");
+  const rawColor = normalizeTextFr(product?.colorName || "");
+  const hay = ` ${rawName} ${rawColor} `;
+  let baseSpec = null;
   for (const spec of CASACERAM_COLOR_SPECS) {
     for (const alias of spec.aliases) {
-      if (hay.includes(` ${alias} `)) return spec;
+      if (hay.includes(` ${alias} `)) {
+        baseSpec = spec;
+        break;
+      }
     }
+    if (baseSpec) break;
   }
-  return null;
+  if (!baseSpec) return null;
+
+  const isFonce =
+    hay.includes(" fonce ") ||
+    hay.includes(" foncee ") ||
+    hay.includes(" dark ") ||
+    hay.includes(" profond ") ||
+    hay.includes(" anthracite ") ||
+    hay.includes(" intenso ") ||
+    hay.includes(" b/f ") ||
+    hay.includes(" g/f ") ||
+    hay.includes(" f ");
+  const isClair =
+    !isFonce &&
+    (hay.includes(" clair ") ||
+      hay.includes(" claire ") ||
+      hay.includes(" light ") ||
+      hay.includes(" pale ") ||
+      hay.includes(" b/c ") ||
+      hay.includes(" g/c ") ||
+      hay.includes(" c "));
+
+  const override = SHADE_OVERRIDES[baseSpec.key]?.[isFonce ? "fonce" : isClair ? "clair" : ""];
+  if (override) {
+    return {
+      ...baseSpec,
+      ...override,
+      baseLabel: baseSpec.label,
+      shade: isFonce ? "fonce" : "clair",
+    };
+  }
+  return { ...baseSpec, baseLabel: baseSpec.label, shade: "normal" };
 }
 
-export function computeDesktopCascadingFacets(products, { search = "", usine = "Toutes", dimension = "Toutes", color = "Toutes", inStockOnly = false }) {
+export function computeDesktopCascadingFacets(
+  products,
+  { search = "", usine = "Toutes", dimension = "Toutes", color = "Toutes", finition = "Toutes", motifOnly = false }
+) {
   const q = normalizeTextFr(search);
   const matchesBase = (p, skip) => {
-    if (inStockOnly && (Number(p.stock) || 0) <= 0) return false;
+    if (motifOnly && !isMotifProduct(p)) return false;
     if (q) {
-      const hay = normalizeTextFr(`${p.name} ${p.usine} ${p.dimension} ${p.colorName || ""}`);
+      const hay = normalizeTextFr(`${p.name} ${p.usine} ${p.dimension} ${p.colorName || ""} ${p.finition || ""}`);
       if (!q.split(" ").every((tok) => hay.includes(tok))) return false;
     }
     const pUsine = canonicalDesktopUsine(p.usine);
@@ -1214,7 +1238,11 @@ export function computeDesktopCascadingFacets(products, { search = "", usine = "
     if (skip !== "dimension" && dimension !== "Toutes" && String(p.dimension || "").trim() !== dimension) return false;
     if (skip !== "color" && color !== "Toutes") {
       const spec = resolveDesktopTileColorSpec(p);
-      if (!spec || spec.label !== color) return false;
+      if (!spec || (spec.baseLabel !== color && spec.label !== color)) return false;
+    }
+    if (skip !== "finition" && finition !== "Toutes") {
+      const pFin = normalizeFinitionLabel(p.finition);
+      if (pFin !== finition) return false;
     }
     return true;
   };
@@ -1222,13 +1250,176 @@ export function computeDesktopCascadingFacets(products, { search = "", usine = "
   const usinePool = products.filter((p) => matchesBase(p, "usine"));
   const dimPool = products.filter((p) => matchesBase(p, "dimension"));
   const colorPool = products.filter((p) => matchesBase(p, "color"));
+  const finPool = products.filter((p) => matchesBase(p, "finition"));
 
   const usines = ["Toutes", ...Array.from(new Set(usinePool.map((p) => canonicalDesktopUsine(p.usine)).filter(Boolean))).sort()];
   const dims = ["Toutes", ...Array.from(new Set(dimPool.map((p) => String(p.dimension || "").trim()).filter(Boolean))).sort()];
-  const colorLabelsPresent = new Set(colorPool.map((p) => resolveDesktopTileColorSpec(p)?.label).filter(Boolean));
+  const colorLabelsPresent = new Set(colorPool.map((p) => resolveDesktopTileColorSpec(p)?.baseLabel).filter(Boolean));
   const colors = ["Toutes", ...CASACERAM_COLOR_SPECS.map((s) => s.label).filter((lbl) => colorLabelsPresent.has(lbl))];
+  const finitions = ["Toutes", ...Array.from(new Set(finPool.map((p) => normalizeFinitionLabel(p.finition)).filter(Boolean))).sort()];
   const filtered = products.filter((p) => matchesBase(p, null));
 
-  return { usines, dims, colors, filtered };
+  return { usines, dims, colors, finitions, filtered };
 }
+
+// --- DDS Auto-Plinthe Generator ---
+
+export function buildAssociatedDdsPlinthe(product) {
+  if (!product) return null;
+  const normAll = normalizeTextFr(`${product.usine || ""} ${product.name || ""} ${product.categorie || ""}`);
+  const cat = normalizeTextFr(product.categorie || "");
+  const isDds =
+    cat === "sol" ||
+    cat === "dds" ||
+    normAll.split(" ").includes("dds") ||
+    normAll.includes("dalle de sol");
+  const alreadyPlintheOrNonDds =
+    normAll.includes("plinthe") ||
+    normAll.includes("pleinthe") ||
+    cat === "plinthe" ||
+    cat === "faience" ||
+    cat === "motif" ||
+    cat === "divers" ||
+    product.pricingUnit === "piece";
+  if (!isDds || alreadyPlintheOrNonDds) return null;
+
+  const baseName = String(product.name || "").trim();
+  const dimParts = String(product.dimension || "60×60").match(/\d+/g);
+  const lengthCm = dimParts && dimParts.length > 0 ? Math.max(...dimParts.map(Number)) : 60;
+
+  return {
+    id: makeId("p_plinthe"),
+    name: `PLINTHE ${baseName}`,
+    usine: product.usine || "DDS",
+    dimension: `8×${lengthCm}`,
+    m2Carton: 1,
+    pcs: 1,
+    prix: 0,
+    prixAchat: 0,
+    stock: 0,
+    color: product.color || "#94a3b8",
+    colorName: product.colorName || "",
+    image: "",
+    finition: product.finition || "brillant",
+    choix: product.choix || "1er Choix",
+    categorie: "plinthe",
+    description: `Plinthe associée automatiquement à ${baseName}`,
+    pricingUnit: "piece",
+    prixPiece: 120,
+  };
+}
+
+// --- Clean Single-Line Invoice Designation (no duplicate "60/60 BATI") ---
+
+export function formatCleanInvoiceDesignation(article) {
+  const name = String(article?.name || "").trim();
+  const normName = normalizeTextFr(name);
+  const parts = [name];
+  const usine = canonicalDesktopUsine(article?.usine);
+  const dim = String(article?.dimension || "").trim();
+  const normDimSlash = normalizeTextFr(dim.replace(/[×xX]/g, "/"));
+  const normDimSpace = normalizeTextFr(dim.replace(/[×xX/]/g, " "));
+
+  if (dim && !normName.includes(normDimSlash) && !normName.includes(normDimSpace)) {
+    parts.push(dim);
+  }
+  if (usine && !normName.includes(normalizeTextFr(usine))) {
+    parts.push(usine);
+  }
+  return parts.filter(Boolean).join(" • ");
+}
+
+// --- Android-Grade Faïence + Motif + Courdon Calculator (mirrors FaienceMotifCalculator.kt) ---
+
+export const STANDARD_FAIENCE_FORMATS = [
+  { id: "30_60", label: "30/60", heightCm: 30, lengthCm: 60 },
+  { id: "25_60", label: "25/60", heightCm: 25, lengthCm: 60 },
+  { id: "25_70", label: "25/70", heightCm: 25, lengthCm: 70 },
+  { id: "25_75", label: "25/75", heightCm: 25, lengthCm: 75 },
+  { id: "30_65", label: "30/65", heightCm: 30, lengthCm: 65 },
+  { id: "25_50", label: "25/50", heightCm: 25, lengthCm: 50 },
+  { id: "20_60", label: "20/60", heightCm: 20, lengthCm: 60 },
+  { id: "30_90", label: "30/90", heightCm: 30, lengthCm: 90 },
+  { id: "45_90", label: "45/90", heightCm: 45, lengthCm: 90 },
+];
+
+export function calculateFaienceMotifPlan({
+  inputMode = "SURFACE_AND_HEIGHT", // "SURFACE_AND_HEIGHT" | "LINEAR_METER"
+  totalSurfaceInputM2 = 0,
+  wallHeightM = 2.5,
+  linearMeterInputMl = 0,
+  motifHeightCm = 30,
+  motifLengthCm = 60,
+  motifRows = 1,
+  courdonsPerRow = 2,
+  courdonLengthMode = "STANDARD_60CM", // "STANDARD_60CM" | "MATCH_MOTIF"
+}) {
+  const safeHeightM = Math.max(0, Number(wallHeightM) || 0);
+  const safeMotifH = Math.max(0, Number(motifHeightCm) || 0);
+  const safeMotifL = Math.max(0, Number(motifLengthCm) || 0);
+  const safeRows = Math.min(10, Math.max(0, Math.trunc(Number(motifRows) || 0)));
+  const safeCourdonsPerRow = Math.min(4, Math.max(0, Math.trunc(Number(courdonsPerRow) || 0)));
+
+  let linearMetersMl = 0;
+  let totalSurfaceM2 = 0;
+  let rawMl = 0;
+
+  if (inputMode === "SURFACE_AND_HEIGHT") {
+    const cleanSurf = Math.max(0, Number(totalSurfaceInputM2) || 0);
+    totalSurfaceM2 = round2(cleanSurf);
+    rawMl = cleanSurf > 0 && safeHeightM > 0 ? cleanSurf / safeHeightM : 0;
+    linearMetersMl = round2(rawMl);
+  } else {
+    const cleanMl = Math.max(0, Number(linearMeterInputMl) || 0);
+    rawMl = cleanMl;
+    linearMetersMl = round2(cleanMl);
+    totalSurfaceM2 = cleanMl > 0 && safeHeightM > 0 ? round2(cleanMl * safeHeightM) : 0;
+  }
+
+  const motifLengthM = safeMotifL / 100;
+  const motifHeightM = safeMotifH / 100;
+  const pieceAreaExact = motifHeightM * motifLengthM;
+  const motifPieceAreaM2 = round4(pieceAreaExact);
+
+  const motifPiecesPerRow =
+    rawMl > 0 && motifLengthM > 0 ? Math.max(1, Math.ceil(rawMl / motifLengthM - 1e-9)) : 0;
+  const totalMotifPieces = motifPiecesPerRow * safeRows;
+  const motifCoveredM2 = round2(totalMotifPieces * pieceAreaExact);
+
+  const hasNetFaience = totalSurfaceM2 > 0;
+  const netFaienceM2 = hasNetFaience ? round2(Math.max(0, totalSurfaceM2 - motifCoveredM2)) : 0;
+
+  const effectiveCourdonLengthCm =
+    courdonLengthMode === "MATCH_MOTIF" ? (safeMotifL > 0 ? safeMotifL : 60) : 60;
+  const effectiveCourdonLengthM = effectiveCourdonLengthCm / 100;
+
+  const courdonPiecesPerLine =
+    rawMl > 0 && effectiveCourdonLengthM > 0 && safeRows > 0 && safeCourdonsPerRow > 0
+      ? courdonLengthMode === "MATCH_MOTIF"
+        ? motifPiecesPerRow
+        : Math.max(1, Math.ceil(rawMl / effectiveCourdonLengthM - 1e-9))
+      : 0;
+  const totalCourdonPieces = courdonPiecesPerLine * safeCourdonsPerRow * safeRows;
+
+  return {
+    inputMode,
+    totalSurfaceM2,
+    wallHeightM: round2(safeHeightM),
+    linearMetersMl,
+    motifHeightCm: safeMotifH,
+    motifLengthCm: safeMotifL,
+    motifPieceAreaM2,
+    motifRows: safeRows,
+    motifPiecesPerRow,
+    totalMotifPieces,
+    motifCoveredM2,
+    netFaienceM2,
+    hasNetFaience,
+    courdonsPerRow: safeCourdonsPerRow,
+    courdonLengthCm: effectiveCourdonLengthCm,
+    courdonPiecesPerLine,
+    totalCourdonPieces,
+  };
+}
+
 
