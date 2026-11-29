@@ -145,7 +145,7 @@ function createDesktopMenu() {
           label: "Imprimer l'écran / Facture",
           accelerator: "CmdOrCtrl+P",
           click: () => {
-            if (mainWindow) mainWindow.webContents.print({ silent: false, printBackground: true });
+            if (mainWindow) mainWindow.webContents.print({ silent: false, printBackground: true, landscape: false });
           },
         },
         { type: "separator" },
@@ -269,18 +269,28 @@ ipcMain.handle("desktop:openDataFolder", async () => {
   return { ok: true, path: APP_DATA_DIR };
 });
 
-ipcMain.handle("desktop:printPage", async () => {
+ipcMain.handle("desktop:printPage", async (_event, options) => {
   if (!mainWindow) return { ok: false };
+  const landscape = Boolean(options?.landscape);
   return new Promise((resolve) => {
-    mainWindow.webContents.print({ silent: false, printBackground: true }, (success, failureReason) => {
-      resolve({ ok: success, error: failureReason || null });
-    });
+    mainWindow.webContents.print(
+      {
+        silent: false,
+        printBackground: true,
+        landscape,
+        pageSize: "A4",
+      },
+      (success, failureReason) => {
+        resolve({ ok: success, error: failureReason || null });
+      }
+    );
   });
 });
 
-ipcMain.handle("desktop:savePdf", async (_event, suggestedName) => {
+ipcMain.handle("desktop:savePdf", async (_event, suggestedName, options) => {
   if (!mainWindow) return { ok: false };
   ensureDataDirs();
+  const landscape = Boolean(options?.landscape);
   const safeName = String(suggestedName || `Casaceram_Facture_${new Date().toISOString().slice(0, 10)}.pdf`).replace(
     /[^a-zA-Z0-9._-]/g,
     "_"
@@ -293,6 +303,7 @@ ipcMain.handle("desktop:savePdf", async (_event, suggestedName) => {
   if (canceled || !filePath) return { ok: false, canceled: true };
   const pdfBuffer = await mainWindow.webContents.printToPDF({
     printBackground: true,
+    landscape,
     pageSize: "A4",
     margins: { top: 0.35, bottom: 0.35, left: 0.35, right: 0.35 },
   });

@@ -8,6 +8,6 @@ contextBridge.exposeInMainWorld("casaceramDesktop", {
   exportBackup: (snapshot) => ipcRenderer.invoke("desktop:exportBackup", snapshot),
   importBackup: () => ipcRenderer.invoke("desktop:importBackup"),
   openDataFolder: () => ipcRenderer.invoke("desktop:openDataFolder"),
-  printPage: () => ipcRenderer.invoke("desktop:printPage"),
-  savePdf: (suggestedName) => ipcRenderer.invoke("desktop:savePdf", suggestedName),
+  printPage: (options) => ipcRenderer.invoke("desktop:printPage", options),
+  savePdf: (suggestedName, options) => ipcRenderer.invoke("desktop:savePdf", suggestedName, options),
 });

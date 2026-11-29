@@ -581,10 +581,10 @@ button {
   box-shadow: 0 0 14px rgba(168, 85, 247, 0.55);
 }
 
-/* POS Split Screen */
+/* POS Split Screen (Wider, readable Cart Panel) */
 .pos-layout {
   display: grid;
-  grid-template-columns: 1fr 410px;
+  grid-template-columns: minmax(0, 1fr) 480px;
   gap: 16px;
   align-items: start;
 }
@@ -723,19 +723,64 @@ button {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 44vh;
+  gap: 10px;
+  max-height: 48vh;
   padding-right: 4px;
 }
 
 .cart-line {
   background: #2b426b;
-  border: 1px solid var(--border-strong);
+  border: 1.5px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  padding: 10px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+/* Favorite Clients Quick Bar in Cart */
+.fav-clients-bar {
+  background: #1a2c4d;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 7px 9px;
+}
+
+.fav-clients-scroll {
+  display: flex;
+  flex-wrap: nowrap;
   gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 3px;
+  scrollbar-width: thin;
+}
+
+.fav-client-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  background: #253b63;
+  border: 1.5px solid #446294;
+  color: #e2e8f0;
+  white-space: nowrap;
+  transition: all 0.12s;
+}
+
+.fav-client-chip:hover {
+  border-color: #22d3ee;
+  color: #ffffff;
+}
+
+.fav-client-chip.active {
+  background: linear-gradient(135deg, #10b981, #06b6d4);
+  border-color: #6ee7b7;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.42);
 }
 
 .cart-piece-branch {
@@ -1033,13 +1078,13 @@ tr:hover td {
   }
 }
 
-/* Clickable Filter Bands (Visible Strips) */
+/* Compact Single-Line Horizontal Scrollable Filter Strips */
 .filter-bands-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px 12px;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
   background: #1b2d4d;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
@@ -1047,26 +1092,51 @@ tr:hover td {
 
 .filter-band-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .filter-band-label {
   flex-shrink: 0;
-  min-width: 84px;
+  min-width: 78px;
   font-size: 11px;
   font-weight: 900;
   text-transform: uppercase;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.35px;
   color: #67e8f9;
-  padding-top: 6px;
+  line-height: 1.2;
 }
 
 .filter-band-chips {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
   gap: 5px;
   flex: 1;
+  min-width: 0;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.filter-band-chips::-webkit-scrollbar {
+  height: 5px;
+}
+
+.filter-band-chips::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.45);
+  border-radius: 6px;
+}
+
+.filter-band-chips::-webkit-scrollbar-thumb {
+  background: #466496;
+  border-radius: 6px;
+}
+
+.filter-band-chips::-webkit-scrollbar-thumb:hover {
+  background: #22d3ee;
 }
 
 .filter-chip {
@@ -1137,40 +1207,132 @@ tr:hover td {
   border-color: #67e8f9;
 }
 
+/* Clean Numeric Inputs (hide awkward browser spin arrows) */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
 .price-inline-input {
-  width: 78px;
-  padding: 3px 6px;
+  width: 86px;
+  padding: 5px 8px;
   border-radius: 7px;
   border: 1.5px solid #446294;
   background: #15243e;
   color: #34d399;
   font-weight: 900;
-  font-size: 12.5px;
+  font-size: 13.5px;
   text-align: right;
   outline: none;
 }
 
 .price-inline-input:focus {
   border-color: #22d3ee;
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.28);
 }
 
 /* Fast Inline Stock Entry Input */
 .stock-qty-input {
-  width: 78px;
+  width: 84px;
   padding: 5px 8px;
   border-radius: 8px;
-  border: 1.5px solid #38bdf8;
-  background: #162542;
+  border: 1.5px solid #22d3ee;
+  background: #101c33;
   color: #ffffff;
   font-weight: 900;
-  font-size: 13.5px;
+  font-size: 14px;
   text-align: center;
   outline: none;
 }
 
 .stock-qty-input:focus {
   border-color: #34d399;
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.30);
+}
+
+/* Stock Usine Category Cards & Stock Tile Cards */
+.factory-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.factory-cat-card {
+  background: linear-gradient(145deg, #273e68 0%, #1c2e50 100%);
+  border: 1.5px solid #466496;
+  border-left: 6px solid #06b6d4;
+  border-radius: var(--radius-md);
+  padding: 15px 16px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+}
+
+.factory-cat-card:hover {
+  transform: translateY(-2px);
+  border-color: #22d3ee;
+  box-shadow: 0 10px 24px rgba(6, 182, 212, 0.28);
+}
+
+.stock-tile-card {
+  cursor: default;
+}
+
+.stock-tile-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 8px;
+  margin-top: 4px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.35);
+}
+
+.product-card.tile-card-light .stock-tile-controls {
+  border-top-color: rgba(15, 23, 42, 0.24);
+}
+
+.product-card.tile-card-light .stock-qty-input {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #0284c7;
+}
+
+/* Guided Article Libre Sections */
+.guided-section {
+  background: #172745;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 11px 13px;
+  margin-bottom: 10px;
+}
+
+.guided-section-title {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #67e8f9;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-bottom: 7px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.guided-chips-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 6px;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
 }
 
 /* Multi-select Finition Toggle Chips in Product Form */
@@ -1247,11 +1409,24 @@ tr:hover td {
   text-align: center;
 }
 
-/* Print Styles */
+/* Print Styles — Explicit A4 Portrait by default so invoices never print sideways */
+@page {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
+@page landscapePage {
+  size: A4 landscape;
+  margin: 8mm;
+}
+
 @media print {
   body {
     background: #ffffff !important;
     color: #000000 !important;
+  }
+  body.print-landscape .invoice-sheet {
+    page: landscapePage;
   }
   .app-shell, .toast, .drawer-backdrop, .no-print {
     display: none !important;
@@ -1261,6 +1436,7 @@ tr:hover td {
     background: #ffffff !important;
     padding: 0 !important;
     backdrop-filter: none !important;
+    display: block !important;
   }
   .modal-box {
     box-shadow: none !important;
@@ -1270,10 +1446,12 @@ tr:hover td {
     max-height: none !important;
     overflow: visible !important;
     padding: 0 !important;
+    width: 100% !important;
   }
   .invoice-sheet, .eco-inventory-sheet {
     border: none !important;
     padding: 0 !important;
+    width: 100% !important;
   }
   .eco-inv-grid {
     column-count: 2;

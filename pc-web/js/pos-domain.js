@@ -1336,30 +1336,73 @@ export function computeDesktopCascadingFacets(
   return { usines, dims, colors, finitions: availableFinitions, filtered };
 }
 
-// --- DDS Auto-Plinthe Generator ---
+// --- Robust French/Decimal Number Parser & Guided Article Libre Designation ---
+
+export function parseFrNumber(value, fallback = 0) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : fallback;
+  const cleaned = String(value ?? "")
+    .trim()
+    .replace(/\s+/g, "")
+    .replace(/,/g, ".");
+  if (!cleaned) return fallback;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function buildGuidedFreeDesignation({ dimension = "", usine = "", modelName = "", finitions = [], colorName = "" }) {
+  const parts = [];
+  const dim = String(dimension || "").trim();
+  const u = String(usine || "").trim();
+  const m = String(modelName || "").trim();
+  const fins = (Array.isArray(finitions) ? finitions : [])
+    .map((f) => normalizeFinitionLabel(f) || String(f || "").trim())
+    .filter(Boolean);
+  const col = String(colorName || "").trim();
+
+  if (dim) parts.push(dim);
+  if (m) parts.push(m);
+  if (u && !normalizeTextFr(m).includes(normalizeTextFr(u))) parts.push(u);
+  if (col && !normalizeTextFr(m).includes(normalizeTextFr(col))) parts.push(col);
+  if (fins.length > 0) parts.push(fins.join(" / "));
+  return parts.join(" • ").trim();
+}
+
+// --- DDS Auto-Plinthe Generator (ONLY when category is Dalle de Sol / DDS) ---
 
 export function buildAssociatedDdsPlinthe(product) {
   if (!product) return null;
-  const normAll = normalizeTextFr(`${product.usine || ""} ${product.name || ""} ${product.categorie || ""}`);
   const cat = normalizeTextFr(product.categorie || "");
+  const normName = normalizeTextFr(product.name || "");
+  const normUsine = normalizeTextFr(product.usine || "");
+
+  const isExplicitNonDds =
+    cat === "faience" ||
+    cat === "mur" ||
+    cat === "motif" ||
+    cat === "plinthe" ||
+    cat === "frise" ||
+    cat === "divers" ||
+    normName.includes("plinthe") ||
+    normName.includes("pleinthe") ||
+    normName.includes("frise") ||
+    normName.includes("frize") ||
+    normName.includes("motif");
+
+  if (isExplicitNonDds) return null;
+
   const isDds =
     cat === "sol" ||
     cat === "dds" ||
-    normAll.split(" ").includes("dds") ||
-    normAll.includes("dalle de sol");
-  const alreadyPlintheOrNonDds =
-    normAll.includes("plinthe") ||
-    normAll.includes("pleinthe") ||
-    cat === "plinthe" ||
-    cat === "faience" ||
-    cat === "motif" ||
-    cat === "divers" ||
-    product.pricingUnit === "piece";
-  if (!isDds || alreadyPlintheOrNonDds) return null;
+    normUsine === "dds" ||
+    normName.includes("dalle de sol") ||
+    normName.split(" ").includes("dds");
+
+  if (!isDds) return null;
 
   const baseName = String(product.name || "").trim();
   const dimParts = String(product.dimension || "60×60").match(/\d+/g);
   const lengthCm = dimParts && dimParts.length > 0 ? Math.max(...dimParts.map(Number)) : 60;
+  const finList = parseProductFinitions(product);
 
   return {
     id: makeId("p_plinthe"),
@@ -1374,7 +1417,8 @@ export function buildAssociatedDdsPlinthe(product) {
     color: product.color || "#94a3b8",
     colorName: product.colorName || "",
     image: "",
-    finition: product.finition || "brillant",
+    finition: finList.join(", ") || product.finition || "Brillant",
+    finitions: finList.length ? finList : ["Brillant"],
     choix: product.choix || "1er Choix",
     categorie: "plinthe",
     description: `Plinthe associée automatiquement à ${baseName}`,
