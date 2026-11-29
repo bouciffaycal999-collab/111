@@ -97,6 +97,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -308,7 +309,6 @@ fun PosScreen(
     var selectedFinitions by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedColor by remember { mutableStateOf("Toutes") }
     var selectedAccessory by remember { mutableStateOf("Tous") }
-    var isGridView by remember { mutableStateOf(true) }
     var sortMode by remember { mutableStateOf(PosSortMode.DEFAULT) }
     var filtersExpanded by remember { mutableStateOf(false) }
 
@@ -789,41 +789,6 @@ fun PosScreen(
                                     )
                                 }
                             }
-
-                            // Grid / List segmented switch
-                            Surface(
-                                shape = RoundedCornerShape(9.dp),
-                                color = Slate950,
-                                border = BorderStroke(1.dp, Slate700),
-                                modifier = Modifier.height(34.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (isGridView) Amber500 else Slate950,
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .clickable { isGridView = true }
-                                            .testTag("pos_view_grid_btn")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
-                                            Icon(Icons.Default.GridView, contentDescription = "Vue Grille", tint = if (isGridView) OnGold else Slate400, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (!isGridView) Amber500 else Slate950,
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .clickable { isGridView = false }
-                                            .testTag("pos_view_list_btn")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
-                                            Icon(Icons.Default.TableRows, contentDescription = "Vue Liste", tint = if (!isGridView) OnGold else Slate400, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
                         }
 
                         // Collapsible Advanced Filter Drawer (Usine, Finitions, Couleur, Accessoires)
@@ -944,80 +909,9 @@ fun PosScreen(
                         }
                     }
 
-                    val (pinnedJetons, remainingProducts) = remember(sortedProducts, searchQuery) {
-                        if (searchQuery.isNotBlank()) {
-                            val jetons = sortedProducts.filter { isJetonProduct(it) }
-                            val rest = sortedProducts.filterNot { isJetonProduct(it) }
-                            jetons to rest
-                        } else {
-                            emptyList<TileProduct>() to sortedProducts
-                        }
-                    }
-                    val displayProducts = if (pinnedJetons.isNotEmpty()) remainingProducts else sortedProducts
+                    val displayProducts = sortedProducts
 
-                    if (pinnedJetons.isNotEmpty()) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = if (isNarrow) 6.dp else 10.dp, vertical = 4.dp)
-                                .testTag("pos_pinned_jeton_banner"),
-                            shape = RoundedCornerShape(12.dp),
-                            color = Yellow950,
-                            border = BorderStroke(1.8.dp, BannerGold),
-                            shadowElevation = 6.dp
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = BannerGold,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = "JETON ÉPINGLÉ (TOUJOURS EN HAUT)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = BannerGold,
-                                            fontWeight = FontWeight.Black
-                                        )
-                                    }
-                                    Text(
-                                        text = "${pinnedJetons.size} fixe",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Slate400
-                                    )
-                                }
-                                pinnedJetons.forEach { jetonProd ->
-                                    ProductTileListRow(
-                                        product = jetonProd,
-                                        precomputedDesignation = effectiveIndex.designationById[jetonProd.id],
-                                        isNarrow = isNarrow,
-                                        onOpenCalculator = { onOpenCalculatorForProduct(jetonProd) },
-                                        onCheckDepotDispo = {
-                                            onRequestDepotDispo(jetonProd)
-                                            dispoTargetProduct = jetonProd
-                                        },
-                                        onPreviewImage = { previewProduct = jetonProd }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (displayProducts.isEmpty() && pinnedJetons.isEmpty()) {
+                    if (displayProducts.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1029,8 +923,22 @@ fun PosScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(Icons.Default.Inventory2, contentDescription = null, tint = Slate400, modifier = Modifier.size(52.dp))
-                                Text("Aucun modèle trouvé", style = MaterialTheme.typography.titleMedium, color = Slate100, fontWeight = FontWeight.Bold)
-                                Text("Essayez d'ajuster les filtres ou créez un Article Libre.", style = MaterialTheme.typography.bodyMedium, color = Slate400)
+                                Text(
+                                    text = if (products.isEmpty()) "Catalogue vide" else "Aucun modèle trouvé",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Slate100,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (products.isEmpty()) {
+                                        "Ajoutez vos articles dans Stock, ou utilisez Article Libre / Accessoire ci-dessous."
+                                    } else {
+                                        "Essayez d'ajuster les filtres ou créez un Article Libre."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Slate400,
+                                    textAlign = TextAlign.Center
+                                )
                                 if (hasActiveFilter) {
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Button(
@@ -1053,48 +961,24 @@ fun PosScreen(
                                 }
                             }
                         }
-                    } else if (displayProducts.isNotEmpty()) {
-                        if (isGridView) {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(gridColumns),
-                                contentPadding = PaddingValues(if (isNarrow) 6.dp else 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 6.dp else 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(if (isNarrow) 6.dp else 8.dp),
-                                modifier = Modifier.weight(1f).fillMaxWidth().testTag("pos_catalog_grid")
-                            ) {
-                                items(displayProducts, key = { it.id }, contentType = { "tile_product" }) { product ->
-                                    ProductTileCard(
-                                        product = product,
-                                        precomputedDesignation = effectiveIndex.designationById[product.id],
-                                        isNarrow = isNarrow,
-                                        onOpenCalculator = { onOpenCalculatorForProduct(product) },
-                                        onCheckDepotDispo = {
-                                            onRequestDepotDispo(product)
-                                            dispoTargetProduct = product
-                                        },
-                                        onPreviewImage = { previewProduct = product }
-                                    )
-                                }
-                            }
-                        } else {
-                            LazyColumn(
-                                contentPadding = PaddingValues(horizontal = if (isNarrow) 6.dp else 10.dp, vertical = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.weight(1f).fillMaxWidth().testTag("pos_catalog_list")
-                            ) {
-                                itemsIndexed(displayProducts, key = { _, product -> product.id }, contentType = { _, _ -> "tile_product" }) { _, product ->
-                                    ProductTileListRow(
-                                        product = product,
-                                        precomputedDesignation = effectiveIndex.designationById[product.id],
-                                        isNarrow = isNarrow,
-                                        onOpenCalculator = { onOpenCalculatorForProduct(product) },
-                                        onCheckDepotDispo = {
-                                            onRequestDepotDispo(product)
-                                            dispoTargetProduct = product
-                                        },
-                                        onPreviewImage = { previewProduct = product }
-                                    )
-                                }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(horizontal = if (isNarrow) 6.dp else 10.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth().testTag("pos_catalog_list")
+                        ) {
+                            itemsIndexed(displayProducts, key = { _, product -> product.id }, contentType = { _, _ -> "tile_product" }) { _, product ->
+                                ProductTileListRow(
+                                    product = product,
+                                    precomputedDesignation = effectiveIndex.designationById[product.id],
+                                    isNarrow = isNarrow,
+                                    onOpenCalculator = { onOpenCalculatorForProduct(product) },
+                                    onCheckDepotDispo = {
+                                        onRequestDepotDispo(product)
+                                        dispoTargetProduct = product
+                                    },
+                                    onPreviewImage = { previewProduct = product }
+                                )
                             }
                         }
                     }
@@ -1957,37 +1841,22 @@ private fun ProductTileListRow(
     }
     val is8x45 = remember(product.dimension) { isPlinthe8x45(product.dimension) }
     val isBag = remember(product.name) { isSoldByBag(product.name) }
-    val isJeton = remember(product.id, product.name, product.usine, product.dimension) {
-        isJetonProduct(product)
-    }
     val finishBadge = remember(product.finition) { formatFinitionLabel(product.finition) }
     val visualColor = remember(product.id, product.name, product.colorName, designation) {
         resolvePrimaryTileVisualColor(product, designation)
     }
-    val isLightCard = !isJeton && visualColor?.isLightCard == true
-    val titleBaseColor = when {
-        isJeton -> BannerGold
-        isLightCard -> Color(0xFF111827)
-        else -> Color(0xFFF8FAFC)
-    }
-    val colorizedDesignation = remember(designation, isJeton, isLightCard) {
+    val isLightCard = visualColor?.isLightCard == true
+    val titleBaseColor = if (isLightCard) Color(0xFF111827) else Color(0xFFF8FAFC)
+    val colorizedDesignation = remember(designation, isLightCard) {
         buildColorizedDesignation(
             designation = designation,
             baseColor = titleBaseColor,
-            highlightEnabled = !isJeton,
+            highlightEnabled = true,
             isLightSurface = isLightCard
         )
     }
-    val rowBg = when {
-        isJeton -> Yellow950
-        visualColor != null -> visualColor.cardBackground
-        else -> Color(0xFF111B2E)
-    }
-    val rowBorder = when {
-        isJeton -> BannerGold
-        visualColor != null -> visualColor.cardBorderColor
-        else -> Color(0xFF22334F)
-    }
+    val rowBg = visualColor?.cardBackground ?: Color(0xFF111B2E)
+    val rowBorder = visualColor?.cardBorderColor ?: Color(0xFF22334F)
 
     Surface(
         onClick = onOpenCalculator,
@@ -1997,10 +1866,10 @@ private fun ProductTileListRow(
         shape = RoundedCornerShape(13.dp),
         color = rowBg,
         border = BorderStroke(
-            width = if (isJeton) 2.dp else if (visualColor != null) 1.4.dp else 1.2.dp,
+            width = if (visualColor != null) 1.4.dp else 1.2.dp,
             color = rowBorder
         ),
-        shadowElevation = if (isJeton) 4.dp else 2.dp
+        shadowElevation = 2.dp
     ) {
         Row(
             modifier = Modifier
@@ -2013,13 +1882,7 @@ private fun ProductTileListRow(
                     .width(5.dp)
                     .height(48.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(
-                        when {
-                            isJeton -> BannerGold
-                            visualColor != null -> visualColor.accentBorderColor
-                            else -> Color(0xFF2B3D5E)
-                        }
-                    )
+                    .background(visualColor?.accentBorderColor ?: Color(0xFF2B3D5E))
             )
             Row(
                 modifier = Modifier
@@ -2038,38 +1901,18 @@ private fun ProductTileListRow(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        if (isJeton) {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = BannerGold,
-                                modifier = Modifier.testTag("jeton_badge_${product.id}")
-                            ) {
-                                Text(
-                                    text = "★ JETON",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = OnGold,
-                                    fontWeight = FontWeight.Black,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = colorizedDesignation,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = if (isNarrow) 13.5.sp else 14.5.sp,
-                                lineHeight = 17.5.sp
-                            ),
-                            color = titleBaseColor,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    Text(
+                        text = colorizedDesignation,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = if (isNarrow) 13.5.sp else 14.5.sp,
+                            lineHeight = 17.5.sp
+                        ),
+                        color = titleBaseColor,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2190,23 +2033,7 @@ private fun ProductTileListRow(
                             }
                         }
 
-                        if (isJeton) {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = Amber950,
-                                border = BorderStroke(0.9.dp, Amber500)
-                            ) {
-                                Text(
-                                    text = "VIERGE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Amber300,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
-                                )
-                            }
-                        } else if (visualColor != null) {
+                        if (visualColor != null) {
                             Surface(
                                 shape = RoundedCornerShape(5.dp),
                                 color = if (isLightCard) visualColor.onLightPillBg else visualColor.pillBackground,

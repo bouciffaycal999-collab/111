@@ -13,6 +13,7 @@ import com.example.data.model.Customer
 import com.example.data.model.DailyCaisseCount
 import com.example.data.model.DepotNotification
 import com.example.data.model.EffectivePermissions
+import com.example.data.model.FactoryDimPackaging
 import com.example.data.model.FreeLineItem
 import com.example.data.model.HeldCart
 import com.example.data.model.InventoryAuditSummary
@@ -124,7 +125,8 @@ data class PosUiState(
     val totalInvoiceCount: Int = 0,
     val invoiceSqlSearchResults: List<Invoice>? = null,
     val topFavoriteProducts: List<TileProduct> = emptyList(),
-    val lastBackupTimestampMs: Long = 0L
+    val lastBackupTimestampMs: Long = 0L,
+    val factoryDimPackaging: Map<String, FactoryDimPackaging> = emptyMap()
 ) {
     val isBackupOverdue: Boolean
         get() = totalInvoiceCount > 0 && (
@@ -336,9 +338,10 @@ class PosViewModel(
         repository.autoEmailPdfFlow,
         repository.autoWhatsappPhotoFlow,
         repository.invoicesCountFlow,
-        repository.lastBackupTimestampFlow
-    ) { autoEmailPdf, autoWhatsappPhoto, totalInvoices, lastBackupTs ->
-        MetaFlagsBundle(autoEmailPdf, autoWhatsappPhoto, totalInvoices, lastBackupTs)
+        repository.lastBackupTimestampFlow,
+        repository.factoryDimPackagingFlow
+    ) { autoEmailPdf, autoWhatsappPhoto, totalInvoices, lastBackupTs, factoryDimPackaging ->
+        MetaFlagsBundle(autoEmailPdf, autoWhatsappPhoto, totalInvoices, lastBackupTs, factoryDimPackaging)
     }
 
     private val sessionDataFlow = combine(
@@ -348,7 +351,17 @@ class PosViewModel(
         repository.settingsFlow,
         autoDispatchFlagsFlow
     ) { cart, freeLines, storeInfo, settings, meta ->
-        SessionBundle(cart, freeLines, storeInfo, settings, meta.autoEmailPdf, meta.autoWhatsappPhoto, meta.totalInvoices, meta.lastBackupTs)
+        SessionBundle(
+            cart,
+            freeLines,
+            storeInfo,
+            settings,
+            meta.autoEmailPdf,
+            meta.autoWhatsappPhoto,
+            meta.totalInvoices,
+            meta.lastBackupTs,
+            meta.factoryDimPackaging
+        )
     }
 
     private val statusAndNavFlow = combine(
@@ -432,7 +445,8 @@ class PosViewModel(
             totalInvoiceCount = maxOf(session.totalInvoices, core.invoices.size),
             invoiceSqlSearchResults = nav.invoiceSqlSearchResults,
             topFavoriteProducts = core.favorites,
-            lastBackupTimestampMs = session.lastBackupTs
+            lastBackupTimestampMs = session.lastBackupTs,
+            factoryDimPackaging = session.factoryDimPackaging
         )
     }
         .flowOn(Dispatchers.Default)
@@ -1681,22 +1695,33 @@ class PosViewModel(
         product: TileProduct,
         autoCreateMatchingPlinthe: Boolean = false,
         matchingPlinthePrice: Double = 0.0,
-        autoCreateMotifs: Boolean = true,
-        autoCreateFrise: Boolean = true
+        autoCreateMotifs: Boolean = false,
+        autoCreateFrise: Boolean = false
     ) {
         val state = uiState.value
         val perms = state.effectivePermissions
         val existingProd = state.products.find { it.id == product.id }
         val existed = existingProd != null
+        val enforcedM2 = if (com.example.data.model.isTile60x60(product.dimension)) 1.44 else product.m2Carton
+        val baseProduct = product.copy(m2Carton = enforcedM2)
         val cleanProduct = if (!perms.canViewPrixAchat) {
-            product.copy(prixAchat = existingProd?.prixAchat ?: 0.0)
+            baseProduct.copy(prixAchat = existingProd?.prixAchat ?: 0.0)
         } else {
-            product
+            baseProduct
         }
         val actor = state.currentUser?.name ?: "Vendeur"
         val site = state.settings.activeStore
         viewModelScope.launch {
             repository.upsertProduct(cleanProduct)
+            if (cleanProduct.usine.isNotBlank() && cleanProduct.dimension.isNotBlank()) {
+                repository.rememberFactoryDimPackaging(
+                    usine = cleanProduct.usine,
+                    dimension = cleanProduct.dimension,
+                    m2Carton = cleanProduct.m2Carton,
+                    pcs = cleanProduct.pcs,
+                    unitsPerPalette = cleanProduct.unitsPerPalette
+                )
+            }
             var createdExtrasMsg = ""
             var createdPlintheProduct: TileProduct? = null
             if (!existed && autoCreateMatchingPlinthe) {
@@ -2150,7 +2175,8 @@ class PosViewModel(
         val autoEmailPdf: Boolean,
         val autoWhatsappPhoto: Boolean,
         val totalInvoices: Int,
-        val lastBackupTs: Long
+        val lastBackupTs: Long,
+        val factoryDimPackaging: Map<String, FactoryDimPackaging>
     )
 
     private data class SessionBundle(
@@ -2161,7 +2187,8 @@ class PosViewModel(
         val autoEmailPdf: Boolean,
         val autoWhatsappPhoto: Boolean,
         val totalInvoices: Int,
-        val lastBackupTs: Long
+        val lastBackupTs: Long,
+        val factoryDimPackaging: Map<String, FactoryDimPackaging>
     )
 
     private data class StatusNavBundle(

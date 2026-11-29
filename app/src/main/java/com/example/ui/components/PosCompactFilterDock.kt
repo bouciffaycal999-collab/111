@@ -160,6 +160,16 @@ fun PosCompactBottomFilterDrawer(
         }
     }
 
+    val hasUsines = usines.size > 1
+    val hasFinitions = finitions.size > 1
+    val hasColors = colorOptions.size > 1
+    val effectiveCategory = when (activeCategory) {
+        PosCompactFilterCategory.USINE -> if (hasUsines) activeCategory else PosCompactFilterCategory.FORMAT
+        PosCompactFilterCategory.FINITION -> if (hasFinitions) activeCategory else PosCompactFilterCategory.FORMAT
+        PosCompactFilterCategory.COLOR -> if (hasColors) activeCategory else PosCompactFilterCategory.FORMAT
+        else -> activeCategory
+    }
+
     // Expanded ultra-compact 2-row tabbed filter drawer
     AnimatedVisibility(
         visible = expanded,
@@ -172,7 +182,7 @@ fun PosCompactBottomFilterDrawer(
                 .testTag("pos_compact_filter_drawer"),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Row 1: 5 compact category selector tabs showing active selection right on each tab
+            // Row 1: Dynamic compact category selector tabs (Dimensions always visible; Usine/Finition/Couleur appear automatically when added)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -182,7 +192,7 @@ fun PosCompactBottomFilterDrawer(
             ) {
                 FilterCategoryTab(
                     label = if (selectedDimension == "Toutes") "Format" else "Format: $selectedDimension",
-                    selected = activeCategory == PosCompactFilterCategory.FORMAT,
+                    selected = effectiveCategory == PosCompactFilterCategory.FORMAT,
                     hasActiveValue = selectedDimension != "Toutes",
                     activeBg = Cyan950,
                     accent = Cyan500,
@@ -192,7 +202,7 @@ fun PosCompactBottomFilterDrawer(
                 )
                 FilterCategoryTab(
                     label = if (selectedAccessory == "Tous") "Access." else selectedAccessory,
-                    selected = activeCategory == PosCompactFilterCategory.ACCESSORY,
+                    selected = effectiveCategory == PosCompactFilterCategory.ACCESSORY,
                     hasActiveValue = selectedAccessory != "Tous",
                     activeBg = Yellow950,
                     accent = Yellow500,
@@ -200,43 +210,49 @@ fun PosCompactBottomFilterDrawer(
                     onClick = { activeCategory = PosCompactFilterCategory.ACCESSORY },
                     testTag = "pos_filter_tab_accessory"
                 )
-                FilterCategoryTab(
-                    label = if (selectedUsine == "Toutes") "Usine" else selectedUsine,
-                    selected = activeCategory == PosCompactFilterCategory.USINE,
-                    hasActiveValue = selectedUsine != "Toutes",
-                    activeBg = Amber950,
-                    accent = Amber500,
-                    accentText = Amber300,
-                    onClick = { activeCategory = PosCompactFilterCategory.USINE },
-                    testTag = "pos_filter_tab_usine"
-                )
-                val finitionTabLabel = when {
-                    selectedFinitions.isEmpty() -> "Finition"
-                    selectedFinitions.size <= 2 -> selectedFinitions.joinToString(" + ") { fin ->
-                        formatFinitionChipLabel(fin).ifBlank { fin }
-                    }
-                    else -> "Finition (${selectedFinitions.size})"
+                if (hasUsines) {
+                    FilterCategoryTab(
+                        label = if (selectedUsine == "Toutes") "Usine" else selectedUsine,
+                        selected = effectiveCategory == PosCompactFilterCategory.USINE,
+                        hasActiveValue = selectedUsine != "Toutes",
+                        activeBg = Amber950,
+                        accent = Amber500,
+                        accentText = Amber300,
+                        onClick = { activeCategory = PosCompactFilterCategory.USINE },
+                        testTag = "pos_filter_tab_usine"
+                    )
                 }
-                FilterCategoryTab(
-                    label = finitionTabLabel,
-                    selected = activeCategory == PosCompactFilterCategory.FINITION,
-                    hasActiveValue = selectedFinitions.isNotEmpty(),
-                    activeBg = Purple950,
-                    accent = Purple500,
-                    accentText = Purple300,
-                    onClick = { activeCategory = PosCompactFilterCategory.FINITION },
-                    testTag = "pos_filter_tab_finition"
-                )
-                FilterCategoryTab(
-                    label = if (selectedColor == "Toutes") "Couleur" else selectedColor,
-                    selected = activeCategory == PosCompactFilterCategory.COLOR,
-                    hasActiveValue = selectedColor != "Toutes",
-                    activeBg = Emerald950,
-                    accent = Emerald500,
-                    accentText = Emerald300,
-                    onClick = { activeCategory = PosCompactFilterCategory.COLOR },
-                    testTag = "pos_filter_tab_color"
-                )
+                if (hasFinitions) {
+                    val finitionTabLabel = when {
+                        selectedFinitions.isEmpty() -> "Finition"
+                        selectedFinitions.size <= 2 -> selectedFinitions.joinToString(" + ") { fin ->
+                            formatFinitionChipLabel(fin).ifBlank { fin }
+                        }
+                        else -> "Finition (${selectedFinitions.size})"
+                    }
+                    FilterCategoryTab(
+                        label = finitionTabLabel,
+                        selected = effectiveCategory == PosCompactFilterCategory.FINITION,
+                        hasActiveValue = selectedFinitions.isNotEmpty(),
+                        activeBg = Purple950,
+                        accent = Purple500,
+                        accentText = Purple300,
+                        onClick = { activeCategory = PosCompactFilterCategory.FINITION },
+                        testTag = "pos_filter_tab_finition"
+                    )
+                }
+                if (hasColors) {
+                    FilterCategoryTab(
+                        label = if (selectedColor == "Toutes") "Couleur" else selectedColor,
+                        selected = effectiveCategory == PosCompactFilterCategory.COLOR,
+                        hasActiveValue = selectedColor != "Toutes",
+                        activeBg = Emerald950,
+                        accent = Emerald500,
+                        accentText = Emerald300,
+                        onClick = { activeCategory = PosCompactFilterCategory.COLOR },
+                        testTag = "pos_filter_tab_color"
+                    )
+                }
             }
 
             // Row 2: Active category's horizontal option chips (single slim row!)
@@ -247,7 +263,7 @@ fun PosCompactBottomFilterDrawer(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                when (activeCategory) {
+                when (effectiveCategory) {
                     PosCompactFilterCategory.FORMAT -> {
                         dimensions.forEach { opt ->
                             val isSelected = normalizeDimensionKey(opt) == normalizeDimensionKey(selectedDimension)

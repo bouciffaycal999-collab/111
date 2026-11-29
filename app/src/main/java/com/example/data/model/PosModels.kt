@@ -538,65 +538,9 @@ object PosSeeds {
         )
     )
 
-    val DEFAULT_CUSTOMERS = listOf(
-        Customer("c1", "Ahmed Benali", "0550 12 34 56", "Remchi Centre", 45000.0, 320000.0),
-        Customer("c2", "Youcef Carreleur Professionnel", "0661 88 99 00", "Tlemcen Mansourah", 18500.0, 480000.0),
-        Customer("c3", "Mohamed Chérif", "0770 44 55 66", "Hennaya", 0.0, 145000.0),
-        Customer("c4", "Khaled Berrached", "0555 90 80 70", "Ain Temouchent", 62000.0, 750000.0)
-    )
+    val DEFAULT_CUSTOMERS: List<Customer> = emptyList()
 
-    val DEFAULT_SUPPLIERS = listOf(
-        Supplier(
-            id = "f1",
-            nom = "Sarl Usine BCRAM Céramique",
-            contact = "Direction Commerciale",
-            tel = "041 55 66 77",
-            adresse = "Zone Industrielle Oran",
-            usineRepresentee = "BCRAM",
-            soldeDette = 320000.0,
-            totalAchats = 1850000.0
-        ),
-        Supplier(
-            id = "f2",
-            nom = "NOVA Céramique Oran",
-            contact = "M. Kaddour",
-            tel = "0550 77 88 99",
-            adresse = "Es-Sénia, Oran",
-            usineRepresentee = "NOVA",
-            soldeDette = 150000.0,
-            totalAchats = 1200000.0
-        ),
-        Supplier(
-            id = "f3",
-            nom = "CEVICO Céramique Tlemcen",
-            contact = "Service Vente Usine",
-            tel = "043 22 33 44",
-            adresse = "Zone Industrielle Remchi",
-            usineRepresentee = "CEVICO",
-            soldeDette = 0.0,
-            totalAchats = 890000.0
-        ),
-        Supplier(
-            id = "f4",
-            nom = "Comptoir National Céramique NCM",
-            contact = "M. Boumediene",
-            tel = "0662 11 22 33",
-            adresse = "Sidi Bel Abbès",
-            usineRepresentee = "NCM",
-            soldeDette = 85000.0,
-            totalAchats = 650000.0
-        ),
-        Supplier(
-            id = "f5",
-            nom = "BATI Céramique Alger",
-            contact = "Représentant Ouest",
-            tel = "0771 33 44 55",
-            adresse = "Rouiba, Alger",
-            usineRepresentee = "BATI",
-            soldeDette = 210000.0,
-            totalAchats = 2400000.0
-        )
-    )
+    val DEFAULT_SUPPLIERS: List<Supplier> = emptyList()
 
     val DIVERS_PRESETS = listOf(
         DiversPreset("Colle Céramique C1 (25kg)", "sac", 750.0),
@@ -611,1169 +555,7 @@ object PosSeeds {
     val WHATSAPP_MANAGEMENT = "213676754124"
     val WHATSAPP_DEPOT = "213676754124"
 
-    val DEFAULT_USER_CATALOG_MODELS: List<TileProduct> = listOf(
-        // === ACCESSOIRES ===
-        TileProduct(
-            id = "p_user_plinthe_8_45",
-            name = "PLINTHE 8/45",
-            usine = "",
-            dimension = "8/45",
-            m2Carton = 1.0,
-            pcs = 20,
-            prix = 800.0,
-            prixAchat = 500.0,
-            stock = 150,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            categorie = "plinthe",
-            pricingUnit = "carton",
-            prixPiece = 0.0,
-            description = "Plinthe 8/45 vendue par carton (défaut 800 DA/crt)"
-        ),
-        TileProduct(
-            id = "p_user_plinthe_9_45",
-            name = "PLINTHE 9/45",
-            usine = "",
-            dimension = "9/45",
-            m2Carton = 1.0,
-            pcs = 20,
-            prix = 850.0,
-            prixAchat = 550.0,
-            stock = 120,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            categorie = "plinthe",
-            pricingUnit = "carton",
-            prixPiece = 0.0,
-            description = "Plinthe 9/45 vendue par carton (défaut 850 DA/crt)"
-        ),
-        TileProduct(
-            id = "p_user_plinthe_8_60",
-            name = "PLINTHE 8/60",
-            usine = "",
-            dimension = "8/60",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 150.0,
-            prixAchat = 90.0,
-            stock = 300,
-            color = "#94A3B8",
-            colorName = "Gris",
-            categorie = "plinthe",
-            pricingUnit = "piece",
-            prixPiece = 150.0,
-            description = "Plinthe 8/60 à la pièce (défaut 150 DA/pc)"
-        ),
-        TileProduct(
-            id = "p_user_plinthe_7_60",
-            name = "PLINTHE 7/60",
-            usine = "",
-            dimension = "7/60",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 150.0,
-            prixAchat = 90.0,
-            stock = 200,
-            color = "#94A3B8",
-            colorName = "Gris",
-            categorie = "plinthe",
-            pricingUnit = "piece",
-            prixPiece = 150.0,
-            description = "Plinthe 7/60 à la pièce (défaut 150 DA/pc)"
-        ),
-        TileProduct(
-            id = "p_user_friza_10_60",
-            name = "FRIZA 10/60",
-            usine = "",
-            dimension = "10/60",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 250.0,
-            prixAchat = 150.0,
-            stock = 150,
-            color = "#94A3B8",
-            colorName = "Gris",
-            categorie = "frise",
-            pricingUnit = "piece",
-            prixPiece = 250.0,
-            description = "Frise 10/60 à la pièce (défaut 250 DA/pc)"
-        ),
-        TileProduct(
-            id = "p_user_friza_10_60_dore",
-            name = "FRIZE 10/60 DORÉ",
-            usine = "",
-            dimension = "10/60",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 300.0,
-            prixAchat = 180.0,
-            stock = 150,
-            color = "#D4AF37",
-            colorName = "Doré",
-            categorie = "frise",
-            pricingUnit = "piece",
-            prixPiece = 300.0,
-            description = "Frise 10/60 Doré à la pièce (défaut 300 DA/pc)"
-        ),
-        TileProduct(
-            id = "p_user_motif_30_60",
-            name = "MOTIF 30/60",
-            usine = "",
-            dimension = "30/60",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 400.0,
-            prixAchat = 250.0,
-            stock = 100,
-            color = "#D97706",
-            colorName = "Beige/Décor",
-            categorie = "motif",
-            pricingUnit = "piece",
-            prixPiece = 400.0,
-            description = "Motif 30/60 douche/cuisine (défaut 400 DA/pc)"
-        ),
-        TileProduct(
-            id = "p_user_motif_30_60_acaro",
-            name = "MOTIF 3D ACARO RELIEF",
-            usine = "",
-            dimension = "30/60",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 400.0,
-            prixAchat = 250.0,
-            stock = 100,
-            color = "#D97706",
-            colorName = "Relief",
-            finition = "relief 3d",
-            categorie = "motif",
-            pricingUnit = "piece",
-            prixPiece = 400.0,
-            description = "Motif 3D Acaro Relief 30/60 (400 DA/pc)"
-        ),
-        TileProduct(
-            id = "p_user_motif_45_90",
-            name = "MOTIF 45/90",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 600.0,
-            prixAchat = 350.0,
-            stock = 60,
-            color = "#D97706",
-            colorName = "Décor",
-            categorie = "motif",
-            pricingUnit = "piece",
-            prixPiece = 600.0,
-            description = "Motif 45/90 (défaut 600 DA/pc)"
-        ),
-        TileProduct(
-            id = "p_user_motif_45_90_warda",
-            name = "MOTIF 45/90 WARDA",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 1200.0,
-            prixAchat = 700.0,
-            stock = 40,
-            color = "#D4AF37",
-            colorName = "Doré/Warda",
-            categorie = "motif",
-            pricingUnit = "piece",
-            prixPiece = 1200.0,
-            description = "Motif 45/90 Warda (1200 DA/pc)"
-        ),
-        TileProduct(
-            id = "p_user_baguette_f_argent",
-            name = "BAGUETTE F ARGENT",
-            usine = "",
-            dimension = "Pièce",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 500.0,
-            prixAchat = 300.0,
-            stock = 100,
-            color = "#C0C8D2",
-            colorName = "Argent",
-            categorie = "accessoire",
-            pricingUnit = "piece",
-            prixPiece = 500.0
-        ),
-        TileProduct(
-            id = "p_user_baguette_f_dore",
-            name = "BAGUETTE F DORÉ",
-            usine = "",
-            dimension = "Pièce",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 500.0,
-            prixAchat = 300.0,
-            stock = 100,
-            color = "#D4AF37",
-            colorName = "Doré",
-            categorie = "accessoire",
-            pricingUnit = "piece",
-            prixPiece = 500.0
-        ),
-        TileProduct(
-            id = "p_user_baguette_f_noir",
-            name = "BAGUETTE F NOIR",
-            usine = "",
-            dimension = "Pièce",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 600.0,
-            prixAchat = 350.0,
-            stock = 80,
-            color = "#1E293B",
-            colorName = "Noir",
-            categorie = "accessoire",
-            pricingUnit = "piece",
-            prixPiece = 600.0
-        ),
-        TileProduct(
-            id = "p_user_baguette_f_beige",
-            name = "BAGUETTE F BEIGE",
-            usine = "",
-            dimension = "Pièce",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 600.0,
-            prixAchat = 350.0,
-            stock = 80,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            categorie = "accessoire",
-            pricingUnit = "piece",
-            prixPiece = 600.0
-        ),
-        TileProduct(
-            id = "p_user_baguette_1coin",
-            name = "BAGUETTE 1 COIN",
-            usine = "",
-            dimension = "Pièce",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 300.0,
-            prixAchat = 180.0,
-            stock = 150,
-            color = "#C0C8D2",
-            colorName = "Argent",
-            categorie = "accessoire",
-            pricingUnit = "piece",
-            prixPiece = 300.0
-        ),
-        TileProduct(
-            id = "p_user_baguette_2coin",
-            name = "BAGUETTE 2 COINS",
-            usine = "",
-            dimension = "Pièce",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 350.0,
-            prixAchat = 200.0,
-            stock = 150,
-            color = "#C0C8D2",
-            colorName = "Argent",
-            categorie = "accessoire",
-            pricingUnit = "piece",
-            prixPiece = 350.0
-        ),
-        TileProduct(
-            id = "p_user_ciment_colle_25kg",
-            name = "CIMENT COLLE 25 KG",
-            usine = "",
-            dimension = "25 kg",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 500.0,
-            prixAchat = 350.0,
-            stock = 250,
-            color = "#64748B",
-            colorName = "Gris",
-            categorie = "accessoire",
-            pricingUnit = "piece",
-            prixPiece = 500.0,
-            description = "Ciment Colle sac de 25 kg vendu par sac unité (500 DA)"
-        ),
-        TileProduct(
-            id = "p_user_pate_a_joint_5kg",
-            name = "PÂTE À JOINT 5 KG",
-            usine = "",
-            dimension = "5 kg",
-            m2Carton = 1.0,
-            pcs = 1,
-            prix = 700.0,
-            prixAchat = 450.0,
-            stock = 200,
-            color = "#F8FAFC",
-            colorName = "Blanc",
-            categorie = "accessoire",
-            pricingUnit = "piece",
-            prixPiece = 700.0,
-            description = "Pâte à Joint sac de 5 kg vendu en unité (700 DA)"
-        ),
-
-        // === 120/60 & 80/80 ===
-        TileProduct(
-            id = "p_user_120_60_elva",
-            name = "ELVA",
-            usine = "ELVA",
-            dimension = "120/60",
-            m2Carton = 1.44,
-            pcs = 2,
-            prix = 1700.0,
-            prixAchat = 1200.0,
-            stock = 60,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            pricingUnit = "carton",
-            prixPiece = 1500.0
-        ),
-        TileProduct(
-            id = "p_user_120_60_bati",
-            name = "BATI",
-            usine = "BATI",
-            dimension = "120/60",
-            m2Carton = 1.44,
-            pcs = 2,
-            prix = 1500.0,
-            prixAchat = 1100.0,
-            stock = 80,
-            color = "#FFFFFF",
-            colorName = "Blanc",
-            pricingUnit = "piece",
-            prixPiece = 1500.0
-        ),
-        TileProduct(
-            id = "p_user_120_60_bcram",
-            name = "BCRAM",
-            usine = "BCRAM",
-            dimension = "120/60",
-            m2Carton = 1.44,
-            pcs = 2,
-            prix = 1500.0,
-            prixAchat = 1100.0,
-            stock = 80,
-            color = "#94A3B8",
-            colorName = "Gris",
-            pricingUnit = "piece",
-            prixPiece = 1500.0
-        ),
-        TileProduct(
-            id = "p_user_120_60_porcelaine",
-            name = "PORCELAINE",
-            usine = "PORCELAINE",
-            dimension = "120/60",
-            m2Carton = 1.44,
-            pcs = 2,
-            prix = 2500.0,
-            prixAchat = 1800.0,
-            stock = 50,
-            color = "#F8FAFC",
-            colorName = "Blanc Marbré",
-            finition = "polie",
-            pricingUnit = "piece",
-            prixPiece = 2500.0
-        ),
-        TileProduct(
-            id = "p_user_120_60_ncm",
-            name = "NCM MCM",
-            usine = "NCM",
-            dimension = "120/60",
-            m2Carton = 1.44,
-            pcs = 2,
-            prix = 1800.0,
-            prixAchat = 1300.0,
-            stock = 60,
-            color = "#CBD5E1",
-            colorName = "Gris Clair",
-            pricingUnit = "piece",
-            prixPiece = 1800.0
-        ),
-        TileProduct(
-            id = "p_user_120_60_tecno_ceram",
-            name = "TECNO CERAM",
-            usine = "TECNO CERAM",
-            dimension = "120/60",
-            m2Carton = 1.44,
-            pcs = 2,
-            prix = 1700.0,
-            prixAchat = 1200.0,
-            stock = 50,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            pricingUnit = "carton",
-            prixPiece = 1500.0
-        ),
-        TileProduct(
-            id = "p_user_80_80_porcelaine",
-            name = "PORCELAINE",
-            usine = "PORCELAINE",
-            dimension = "80/80",
-            m2Carton = 1.28,
-            pcs = 2,
-            prix = 1200.0,
-            prixAchat = 850.0,
-            stock = 50,
-            color = "#F8FAFC",
-            colorName = "Blanc Polie",
-            finition = "polie",
-            pricingUnit = "piece",
-            prixPiece = 1200.0
-        ),
-
-        // === 60/60 (tous 1.44 m²/crt) ===
-        TileProduct(
-            id = "p_user_60_60_bcram",
-            name = "BCRAM",
-            usine = "BCRAM",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 950.0,
-            prixAchat = 700.0,
-            stock = 100,
-            color = "#94A3B8",
-            colorName = "Gris",
-            prixPiece = 300.0
-        ),
-        TileProduct(
-            id = "p_user_60_60_bati",
-            name = "BATI",
-            usine = "BATI",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 1200.0,
-            prixAchat = 850.0,
-            stock = 100,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            finition = "rectifié",
-            prixPiece = 400.0
-        ),
-        TileProduct(
-            id = "p_user_60_60_nova",
-            name = "NOVA",
-            usine = "NOVA",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 900.0,
-            prixAchat = 650.0,
-            stock = 100,
-            color = "#CBD5E1",
-            colorName = "Gris Clair",
-            prixPiece = 300.0
-        ),
-        TileProduct(
-            id = "p_user_60_60_ncm",
-            name = "NCM",
-            usine = "NCM",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 900.0,
-            prixAchat = 650.0,
-            stock = 100,
-            color = "#CBD5E1",
-            colorName = "Gris",
-            prixPiece = 300.0
-        ),
-        TileProduct(
-            id = "p_user_60_60_royal_cc",
-            name = "ROYAL CC",
-            usine = "ROYAL",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 900.0,
-            prixAchat = 650.0,
-            stock = 80,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            choix = "CC",
-            prixPiece = 300.0
-        ),
-        TileProduct(
-            id = "p_user_60_60_royal",
-            name = "ROYAL",
-            usine = "ROYAL",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 1200.0,
-            prixAchat = 850.0,
-            stock = 90,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            finition = "rectifié",
-            prixPiece = 400.0
-        ),
-        TileProduct(
-            id = "p_user_60_60_nova_cc",
-            name = "NOVA CC",
-            usine = "NOVA",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 750.0,
-            prixAchat = 550.0,
-            stock = 80,
-            color = "#CBD5E1",
-            colorName = "Gris",
-            choix = "CC",
-            prixPiece = 300.0
-        ),
-        TileProduct(
-            id = "p_user_60_60_bcram_cc",
-            name = "BCRAM CC",
-            usine = "BCRAM",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 750.0,
-            prixAchat = 550.0,
-            stock = 80,
-            color = "#94A3B8",
-            colorName = "Gris",
-            choix = "CC",
-            prixPiece = 300.0
-        ),
-        TileProduct(
-            id = "p_user_60_60_ncm_cc",
-            name = "NCM CC",
-            usine = "NCM",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 750.0,
-            prixAchat = 550.0,
-            stock = 80,
-            color = "#94A3B8",
-            colorName = "Gris",
-            choix = "CC",
-            prixPiece = 300.0
-        ),
-        TileProduct(
-            id = "p_user_60_60_nest_gris",
-            name = "NEST GRIS",
-            usine = "",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 1100.0,
-            prixAchat = 800.0,
-            stock = 100,
-            color = "#94A3B8",
-            colorName = "Gris",
-            prixPiece = 400.0
-        ),
-        TileProduct(
-            id = "p_user_60_60_nest_cc",
-            name = "NEST CC",
-            usine = "",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 900.0,
-            prixAchat = 650.0,
-            stock = 60,
-            color = "#94A3B8",
-            colorName = "Gris",
-            choix = "CC",
-            prixPiece = 300.0
-        ),
-
-        // === 60/60 INOVA Porcelaine (4 Nouveaux modèles à 1000 DA/m²) ===
-        TileProduct(
-            id = "p_user_60_60_inova_parki_gris",
-            name = "PARKI GRIS",
-            usine = "INOVA",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 1000.0,
-            prixAchat = 750.0,
-            stock = 120,
-            color = "#94A3B8",
-            colorName = "Gris",
-            finition = "polie",
-            prixPiece = 400.0,
-            description = "60/60 Inova Porcelaine Parki Gris (1000 DA/m²)"
-        ),
-        TileProduct(
-            id = "p_user_60_60_inova_bleu_gauloise",
-            name = "BLEU GAULOISE",
-            usine = "INOVA",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 1000.0,
-            prixAchat = 750.0,
-            stock = 100,
-            color = "#3B82F6",
-            colorName = "Bleu",
-            finition = "polie",
-            prixPiece = 400.0,
-            description = "60/60 Inova Porcelaine Bleu Gauloise (1000 DA/m²)"
-        ),
-        TileProduct(
-            id = "p_user_60_60_inova_beige_fonce_marbre",
-            name = "BEIGE FONCÉ MARBRE",
-            usine = "INOVA",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 1000.0,
-            prixAchat = 750.0,
-            stock = 100,
-            color = "#C4AD8E",
-            colorName = "Beige Foncé",
-            finition = "polie",
-            prixPiece = 400.0,
-            description = "60/60 Inova Porcelaine Beige Foncé Marbre (1000 DA/m²)"
-        ),
-        TileProduct(
-            id = "p_user_60_60_inova_marin_mouchete",
-            name = "MARIN MOUCHETÉ",
-            usine = "INOVA",
-            dimension = "60/60",
-            m2Carton = 1.44,
-            pcs = 4,
-            prix = 1000.0,
-            prixAchat = 750.0,
-            stock = 100,
-            color = "#1E3A8A",
-            colorName = "Bleu Marine",
-            finition = "polie",
-            prixPiece = 400.0,
-            description = "60/60 Inova Porcelaine Marin Moucheté (1000 DA/m²)"
-        ),
-
-        // === 45/45 ===
-        TileProduct(
-            id = "p_user_45_45_cmc",
-            name = "CMC",
-            usine = "CMC",
-            dimension = "45/45",
-            m2Carton = 1.00,
-            pcs = 5,
-            prix = 700.0,
-            prixAchat = 500.0,
-            stock = 100,
-            color = "#CBD5E1",
-            colorName = "Gris",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_45_45_bcram",
-            name = "BCRAM",
-            usine = "BCRAM",
-            dimension = "45/45",
-            m2Carton = 1.42,
-            pcs = 7,
-            prix = 800.0,
-            prixAchat = 600.0,
-            stock = 120,
-            color = "#94A3B8",
-            colorName = "Gris",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_45_45_ncm",
-            name = "NCM",
-            usine = "NCM",
-            dimension = "45/45",
-            m2Carton = 1.42,
-            pcs = 7,
-            prix = 780.0,
-            prixAchat = 580.0,
-            stock = 100,
-            color = "#CBD5E1",
-            colorName = "Gris Clair",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_45_45_cbm",
-            name = "CBM",
-            usine = "CBM",
-            dimension = "45/45",
-            m2Carton = 1.45,
-            pcs = 7,
-            prix = 750.0,
-            prixAchat = 550.0,
-            stock = 100,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_45_45_safcer",
-            name = "SAFCER",
-            usine = "SAFCER",
-            dimension = "45/45",
-            m2Carton = 1.45,
-            pcs = 7,
-            prix = 750.0,
-            prixAchat = 550.0,
-            stock = 100,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_45_45_corso",
-            name = "CORSO",
-            usine = "CORSO",
-            dimension = "45/45",
-            m2Carton = 1.42,
-            pcs = 7,
-            prix = 800.0,
-            prixAchat = 600.0,
-            stock = 80,
-            color = "#C4AD8E",
-            colorName = "Beige",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_45_45_bati",
-            name = "BATI",
-            usine = "BATI",
-            dimension = "45/45",
-            m2Carton = 1.42,
-            pcs = 7,
-            prix = 750.0,
-            prixAchat = 550.0,
-            stock = 100,
-            color = "#CBD5E1",
-            colorName = "Gris",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_45_45_nova",
-            name = "NOVA",
-            usine = "NOVA",
-            dimension = "45/45",
-            m2Carton = 1.42,
-            pcs = 7,
-            prix = 780.0,
-            prixAchat = 580.0,
-            stock = 100,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            prixPiece = 150.0
-        ),
-
-        // === 30/60, 30/65, 25/60, 30/30, 33/33 ===
-        TileProduct(
-            id = "p_user_30_60_fcm",
-            name = "FCM",
-            usine = "FCM",
-            dimension = "30/60",
-            m2Carton = 1.08,
-            pcs = 6,
-            prix = 700.0,
-            prixAchat = 500.0,
-            stock = 100,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_30_60_bordj",
-            name = "BORDJ",
-            usine = "BORDJ",
-            dimension = "30/60",
-            m2Carton = 1.44,
-            pcs = 8,
-            prix = 700.0,
-            prixAchat = 500.0,
-            stock = 120,
-            color = "#CBD5E1",
-            colorName = "Gris",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_30_65_fcm",
-            name = "FCM",
-            usine = "FCM",
-            dimension = "30/65",
-            m2Carton = 1.17,
-            pcs = 6,
-            prix = 720.0,
-            prixAchat = 520.0,
-            stock = 100,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_30_60_cmc",
-            name = "CMC",
-            usine = "CMC",
-            dimension = "30/60",
-            m2Carton = 1.08,
-            pcs = 6,
-            prix = 700.0,
-            prixAchat = 500.0,
-            stock = 90,
-            color = "#CBD5E1",
-            colorName = "Gris",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_30_60_royal_cc",
-            name = "ROYAL CC",
-            usine = "ROYAL",
-            dimension = "30/60",
-            m2Carton = 1.08,
-            pcs = 6,
-            prix = 850.0,
-            prixAchat = 600.0,
-            stock = 70,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            choix = "CC",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_30_30_bati",
-            name = "BATI",
-            usine = "BATI",
-            dimension = "30/30",
-            m2Carton = 1.44,
-            pcs = 16,
-            prix = 900.0,
-            prixAchat = 650.0,
-            stock = 80,
-            color = "#CBD5E1",
-            colorName = "Gris",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_33_33_fc",
-            name = "FC",
-            usine = "FC",
-            dimension = "33/33",
-            m2Carton = 1.42,
-            pcs = 13,
-            prix = 850.0,
-            prixAchat = 600.0,
-            stock = 80,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_30_60_fcm_relief",
-            name = "FCM RELIEF 3D",
-            usine = "FCM",
-            dimension = "30/60",
-            m2Carton = 1.08,
-            pcs = 6,
-            prix = 750.0,
-            prixAchat = 550.0,
-            stock = 80,
-            color = "#E2D4C0",
-            colorName = "Beige Relief",
-            finition = "relief 3d",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_30_60_diva_fcm",
-            name = "DIVA FCM",
-            usine = "FCM",
-            dimension = "30/60",
-            m2Carton = 1.08,
-            pcs = 6,
-            prix = 900.0,
-            prixAchat = 650.0,
-            stock = 80,
-            color = "#CBD5E1",
-            colorName = "Gris",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_25_60_bordj",
-            name = "BORDJ",
-            usine = "BORDJ",
-            dimension = "25/60",
-            m2Carton = 1.50,
-            pcs = 10,
-            prix = 700.0,
-            prixAchat = 500.0,
-            stock = 100,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_25_60_nova",
-            name = "NOVA",
-            usine = "NOVA",
-            dimension = "25/60",
-            m2Carton = 1.50,
-            pcs = 10,
-            prix = 720.0,
-            prixAchat = 520.0,
-            stock = 100,
-            color = "#CBD5E1",
-            colorName = "Gris",
-            prixPiece = 150.0
-        ),
-        TileProduct(
-            id = "p_user_30_60_ncm",
-            name = "NCM",
-            usine = "NCM",
-            dimension = "30/60",
-            m2Carton = 1.26,
-            pcs = 7,
-            prix = 720.0,
-            prixAchat = 520.0,
-            stock = 90,
-            color = "#CBD5E1",
-            colorName = "Gris",
-            prixPiece = 150.0
-        ),
-
-        // === 45/90 (1.21 m²/crt sauf vendus en pièce) ===
-        TileProduct(
-            id = "p_user_45_90_brik",
-            name = "BRIK",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.21,
-            pcs = 3,
-            prix = 700.0,
-            prixAchat = 450.0,
-            stock = 60,
-            color = "#C4AD8E",
-            colorName = "Brique/Beige",
-            pricingUnit = "piece",
-            prixPiece = 700.0
-        ),
-        TileProduct(
-            id = "p_user_45_90_madera",
-            name = "MADERA",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.21,
-            pcs = 3,
-            prix = 700.0,
-            prixAchat = 450.0,
-            stock = 60,
-            color = "#854D0E",
-            colorName = "Bois/Marron",
-            pricingUnit = "piece",
-            prixPiece = 700.0
-        ),
-        TileProduct(
-            id = "p_user_45_90_duraston",
-            name = "DURASTON",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.21,
-            pcs = 3,
-            prix = 1700.0,
-            prixAchat = 1200.0,
-            stock = 70,
-            color = "#94A3B8",
-            colorName = "Gris Pierre",
-            prixPiece = 700.0
-        ),
-        TileProduct(
-            id = "p_user_45_90_savana",
-            name = "SAVANA",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.21,
-            pcs = 3,
-            prix = 1100.0,
-            prixAchat = 800.0,
-            stock = 80,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            prixPiece = 700.0
-        ),
-        TileProduct(
-            id = "p_user_45_90_rustic",
-            name = "RUSTIC",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.21,
-            pcs = 3,
-            prix = 1100.0,
-            prixAchat = 800.0,
-            stock = 80,
-            color = "#C4AD8E",
-            colorName = "Rustique",
-            finition = "rustique",
-            prixPiece = 700.0
-        ),
-        TileProduct(
-            id = "p_user_45_90_nero",
-            name = "NERO",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.21,
-            pcs = 3,
-            prix = 1100.0,
-            prixAchat = 800.0,
-            stock = 80,
-            color = "#1E293B",
-            colorName = "Noir",
-            prixPiece = 700.0
-        ),
-        TileProduct(
-            id = "p_user_45_90_blanc",
-            name = "BLANC",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.21,
-            pcs = 3,
-            prix = 1100.0,
-            prixAchat = 800.0,
-            stock = 80,
-            color = "#FFFFFF",
-            colorName = "Blanc",
-            prixPiece = 700.0
-        ),
-        TileProduct(
-            id = "p_user_45_90_oxford",
-            name = "OXFORD",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.21,
-            pcs = 3,
-            prix = 1100.0,
-            prixAchat = 800.0,
-            stock = 80,
-            color = "#CBD5E1",
-            colorName = "Gris Clair",
-            prixPiece = 700.0
-        ),
-        TileProduct(
-            id = "p_user_45_90_natura",
-            name = "NATURA",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.21,
-            pcs = 3,
-            prix = 1100.0,
-            prixAchat = 800.0,
-            stock = 80,
-            color = "#E2D4C0",
-            colorName = "Naturel Beige",
-            prixPiece = 700.0
-        ),
-        TileProduct(
-            id = "p_user_45_90_travertino",
-            name = "TRAVERTINO",
-            usine = "",
-            dimension = "45/90",
-            m2Carton = 1.21,
-            pcs = 3,
-            prix = 1100.0,
-            prixAchat = 800.0,
-            stock = 80,
-            color = "#E2D4C0",
-            colorName = "Travertin",
-            prixPiece = 700.0
-        ),
-
-        // === 15/60 (tous 1.00 m²/crt) ===
-        TileProduct(
-            id = "p_user_15_60_sit_ceram_rock_gris",
-            name = "SIT CERAM ROCK GRIS",
-            usine = "SIT CERAM",
-            dimension = "15/60",
-            m2Carton = 1.00,
-            pcs = 11,
-            prix = 1000.0,
-            prixAchat = 750.0,
-            stock = 100,
-            color = "#94A3B8",
-            colorName = "Gris",
-            description = "15/60 Sit Ceram Rock Gris (1.00 m²/crt, 1000 DA/m²)"
-        ),
-        TileProduct(
-            id = "p_user_15_60_sit_ceram_rock_blanc",
-            name = "SIT CERAM ROCK BLANC",
-            usine = "SIT CERAM",
-            dimension = "15/60",
-            m2Carton = 1.00,
-            pcs = 11,
-            prix = 1000.0,
-            prixAchat = 750.0,
-            stock = 100,
-            color = "#FFFFFF",
-            colorName = "Blanc",
-            description = "15/60 Sit Ceram Rock Blanc (1.00 m²/crt, 1000 DA/m²)"
-        ),
-        TileProduct(
-            id = "p_user_15_60_sit_ceram_rock_sauvage",
-            name = "SIT CERAM ROCK SAUVAGE",
-            usine = "SIT CERAM",
-            dimension = "15/60",
-            m2Carton = 1.00,
-            pcs = 11,
-            prix = 1000.0,
-            prixAchat = 750.0,
-            stock = 100,
-            color = "#854D0E",
-            colorName = "Sauvage",
-            description = "15/60 Sit Ceram Rock Sauvage (1.00 m²/crt, 1000 DA/m²)"
-        ),
-        TileProduct(
-            id = "p_user_15_60_inova_parki",
-            name = "INOVA PARKI PORCELAINE",
-            usine = "INOVA",
-            dimension = "15/60",
-            m2Carton = 1.00,
-            pcs = 11,
-            prix = 900.0,
-            prixAchat = 650.0,
-            stock = 100,
-            color = "#C4AD8E",
-            colorName = "Parquet Porcelaine",
-            description = "15/60 Inova Parki Porcelaine (1.00 m²/crt, 900 DA/m²)"
-        ),
-
-        // === AUTRES MODÈLES ===
-        TileProduct(
-            id = "p_user_pedra_gris",
-            name = "PEDRA",
-            usine = "",
-            dimension = "45/45",
-            m2Carton = 1.42,
-            pcs = 7,
-            prix = 700.0,
-            prixAchat = 500.0,
-            stock = 80,
-            color = "#94A3B8",
-            colorName = "Toutes Couleurs",
-            prixPiece = 150.0,
-            description = "Pedra toutes les couleurs (700 DA/m²)"
-        ),
-        TileProduct(
-            id = "p_user_alaves",
-            name = "ALAVES",
-            usine = "",
-            dimension = "45/45",
-            m2Carton = 1.42,
-            pcs = 7,
-            prix = 700.0,
-            prixAchat = 500.0,
-            stock = 80,
-            color = "#E2D4C0",
-            colorName = "Beige",
-            prixPiece = 150.0,
-            description = "Alaves (700 DA/m²)"
-        )
-    )
+    val DEFAULT_USER_CATALOG_MODELS: List<TileProduct> = emptyList()
 }
 
 private val daSymbols = DecimalFormatSymbols(Locale.US).apply {
@@ -1907,33 +689,7 @@ fun isAccessoryProduct(product: TileProduct): Boolean {
         normName.startsWith("motif ")
 }
 
-fun isJetonProduct(product: TileProduct): Boolean {
-    if (product.id.startsWith("p_jeton_") || product.id.contains("_jeton")) return true
-    val trimmed = product.name.trim()
-    val norm = normalizeSearchText(trimmed)
-    val normUsine = normalizeSearchText(product.usine)
-    val dimSlash = formatDimensionSlash(product.dimension)
-    return trimmed.equals("VIERGE", ignoreCase = true) ||
-        trimmed.equals("JETON", ignoreCase = true) ||
-        norm.startsWith("jeton ") ||
-        norm.contains(" jeton") ||
-        (product.usine.isNotBlank() && (
-            trimmed.equals(product.usine.trim(), ignoreCase = true) ||
-            trimmed.equals("$dimSlash ${product.usine.trim()}", ignoreCase = true) ||
-            (normUsine.isNotBlank() && (
-                norm == normUsine ||
-                norm == "ncm mcm" ||
-                norm == "60 $normUsine" ||
-                norm == "45 $normUsine" ||
-                norm == "120 $normUsine" ||
-                norm == "30 $normUsine" ||
-                norm == "80 $normUsine" ||
-                norm == "60 60 $normUsine" ||
-                norm == "45 45 $normUsine" ||
-                norm == "120 60 $normUsine"
-            ))
-        ))
-}
+fun isJetonProduct(product: TileProduct): Boolean = false
 
 private val EXCLUDED_NON_FACTORY_KEYS = setOf(
     "nest",
@@ -2313,6 +1069,77 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
         pcs = nextPcs,
         unitsPerPalette = nextPal,
         prixPiece = nextPrixPiece
+    )
+}
+
+/**
+ * Remembered packaging spec per (Usine, Dimension) pair.
+ * Rule: 60/60 is ALWAYS 1.44 m²/carton for EVERY factory.
+ * For any other dimension, each factory remembers its own m²/carton (and pcs/palette)
+ * learned whenever the user enters an article for that factory + dimension.
+ */
+data class FactoryDimPackaging(
+    val m2Carton: Double,
+    val pcsPerCarton: Int,
+    val unitsPerPalette: Int,
+    val fromUserMemory: Boolean = false
+)
+
+fun factoryDimRuleKey(usine: String, dimension: String): String {
+    val u = canonicalFactoryAlias(usine)
+    val d = normalizeDimensionKey(dimension)
+    return if (u.isBlank() || d.isBlank()) "" else "$u|$d"
+}
+
+fun resolveRememberedPackaging(
+    dimension: String,
+    usine: String,
+    name: String = "",
+    pricingUnit: String = "carton",
+    existingProducts: List<TileProduct> = emptyList(),
+    savedRules: Map<String, FactoryDimPackaging> = emptyMap()
+): FactoryDimPackaging {
+    val normDim = normalizeDimensionKey(dimension)
+    val normUsine = canonicalFactoryAlias(usine)
+    val key = factoryDimRuleKey(usine, dimension)
+
+    // 1. User-memorized rule for this exact (Usine, Dimension) pair
+    val saved = if (key.isNotBlank()) savedRules[key] else null
+    if (saved != null) {
+        return saved.copy(
+            m2Carton = if (normDim == "60/60") 1.44 else saved.m2Carton.coerceAtLeast(0.01),
+            fromUserMemory = true
+        )
+    }
+
+    // 2. Live memory from existing products of the same (Usine, Dimension)
+    if (normUsine.isNotBlank() && normDim.isNotBlank()) {
+        val matchingProd = existingProducts.lastOrNull { p ->
+            canonicalFactoryAlias(p.usine) == normUsine &&
+                normalizeDimensionKey(p.dimension) == normDim &&
+                p.m2Carton > 0.01
+        }
+        if (matchingProd != null) {
+            val effectivePal = if (matchingProd.unitsPerPalette > 0) matchingProd.unitsPerPalette
+            else resolveDefaultUnitsPerPalette(dimension, usine, name, pricingUnit)
+            return FactoryDimPackaging(
+                m2Carton = if (normDim == "60/60") 1.44 else matchingProd.m2Carton,
+                pcsPerCarton = matchingProd.pcs.coerceAtLeast(1),
+                unitsPerPalette = effectivePal,
+                fromUserMemory = true
+            )
+        }
+    }
+
+    // 3. Built-in depot defaults (60/60 always 1.44, BATI 45/45 = 1.42, Limouzine = 1.44/8pc/48pal, CMC = 1.0/72pal, FCM = 1.08-1.17/71pal, 120/60 = 70pc/pal)
+    val defM2 = if (normDim == "60/60") 1.44 else resolveDefaultColisage(dimension, usine, name)
+    val defPcs = resolveDefaultPcsPerCarton(dimension, usine, name, 0)
+    val defPal = resolveDefaultUnitsPerPalette(dimension, usine, name, pricingUnit)
+    return FactoryDimPackaging(
+        m2Carton = defM2,
+        pcsPerCarton = defPcs,
+        unitsPerPalette = defPal,
+        fromUserMemory = false
     )
 }
 
@@ -2700,7 +1527,7 @@ data class CatalogIndex(
     val dimensions: List<String> = listOf("Toutes") + POS_DIMENSIONS_ORDER,
     val tileDimensions: List<String> = listOf("Toutes") + POS_TILE_DIMENSIONS_ORDER,
     val usines: List<String> = listOf("Toutes"),
-    val finitions: List<String> = listOf("Toutes") + POS_FINITION_OPTIONS,
+    val finitions: List<String> = listOf("Toutes"),
     val vocabulary: Set<String> = emptySet()
 ) {
     fun filter(
@@ -2791,19 +1618,23 @@ data class CatalogIndex(
             if (okDim && okUsine && okFin && okAcc) forColor.add(entry)
         }
 
-        // 1. Dimensions: keep only tile dimensions with >= 1 matching entry (preserve standard showroom order)
-        val availDims = buildList {
-            add("Toutes")
-            tileDimensions.drop(1).forEach { dimOpt ->
-                val optNorm = normalizeDimensionKey(dimOpt)
-                val optRegex = compileDimensionMatchRegex(optNorm)
-                val isCurrent = checkDim && optNorm == normDim
-                if (isCurrent || forDim.any { matchesDimensionFilter(it, optNorm, optRegex) }) {
-                    add(dimOpt)
+        // 1. Dimensions: always keep standard dimensions + any custom dimension added by the user
+        val availDims = if (entries.isEmpty()) {
+            tileDimensions
+        } else {
+            buildList {
+                add("Toutes")
+                tileDimensions.drop(1).forEach { dimOpt ->
+                    val optNorm = normalizeDimensionKey(dimOpt)
+                    val optRegex = compileDimensionMatchRegex(optNorm)
+                    val isCurrent = checkDim && optNorm == normDim
+                    if (isCurrent || forDim.any { matchesDimensionFilter(it, optNorm, optRegex) }) {
+                        add(dimOpt)
+                    }
                 }
-            }
-            if (checkDim && none { normalizeDimensionKey(it) == normDim }) {
-                add(selectedDimension)
+                if (checkDim && none { normalizeDimensionKey(it) == normDim }) {
+                    add(selectedDimension)
+                }
             }
         }
 
@@ -2993,7 +1824,7 @@ fun buildCatalogIndex(products: List<TileProduct>): CatalogIndex {
         dimensions = listOf("Toutes") + POS_DIMENSIONS_ORDER + extraDimsMap.entries.sortedBy { it.key }.map { it.value },
         tileDimensions = listOf("Toutes") + POS_TILE_DIMENSIONS_ORDER + extraTileDims,
         usines = listOf("Toutes") + usinesMap.entries.sortedBy { it.key }.map { it.value },
-        finitions = listOf("Toutes") + extraFinMap.entries.sortedBy { it.key }.map { it.value } + POS_FINITION_OPTIONS,
+        finitions = listOf("Toutes") + extraFinMap.entries.sortedBy { it.key }.map { it.value },
         vocabulary = vocab
     )
 }
@@ -3187,15 +2018,8 @@ fun matchesAccessoryFilter(product: TileProduct, selectedAccessory: String): Boo
     }
 }
 
-val POS_FINITION_OPTIONS = listOf(
-    "brillant",
-    "mat",
-    "semi-mat",
-    "relief 3d",
-    "polie",
-    "rectifié",
-    "extra polie"
-)
+// Dynamic finitions only — user adds their own finitions, no artificial defaults
+val POS_FINITION_OPTIONS: List<String> = emptyList()
 
 val POS_COLOR_OPTIONS = listOf(
     ColorFilterOption("Beige", "#E2D4C0"),

@@ -101,6 +101,7 @@ enum class AccessoryCategory(
 ) {
     PLINTHE("Plinthe", "Plinthe", "piece", "pcs"),
     MOTIF("Motif", "Motif", "piece", "pcs"),
+    FRISE("Frise", "Frise", "piece", "pcs"),
     COURDON("Courdon", "Courdon", "piece", "pcs"),
     BAGUETTE("Baguette", "Baguette", "piece", "pcs"),
     CIMENT_COLLE("Ciment Colle 25 kg", "Ciment Colle", "piece", "sac(s)"),
@@ -472,6 +473,9 @@ private fun lookupTypicalAccessoryPrice(
             AccessoryCategory.MOTIF ->
                 (n.contains("motif") || n.contains("douche") || n.contains("cuisine")) &&
                     (normDim.isBlank() || normalizeDimensionKey(p.dimension) == normDim)
+            AccessoryCategory.FRISE ->
+                (n.contains("frise") || n.contains("frize") || n.contains("friza")) &&
+                    (normDim.isBlank() || normalizeDimensionKey(p.dimension) == normDim)
             AccessoryCategory.COURDON -> n.contains("courdon") || n.contains("cordon")
             AccessoryCategory.BAGUETTE -> n.contains("baguette")
             AccessoryCategory.CIMENT_COLLE -> n.contains("ciment") || n.contains("colle")
@@ -498,6 +502,7 @@ private fun lookupTypicalAccessoryPrice(
             "45/90" -> 600.0
             else -> 400.0
         }
+        AccessoryCategory.FRISE -> 250.0
         AccessoryCategory.COURDON -> 250.0
         AccessoryCategory.BAGUETTE -> 500.0
         AccessoryCategory.CIMENT_COLLE -> 500.0

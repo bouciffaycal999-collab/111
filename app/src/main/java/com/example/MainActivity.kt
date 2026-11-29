@@ -770,6 +770,7 @@ private fun ActiveTabContent(
         "stock" -> StockScreen(
             products = state.products,
             catalogIndex = state.catalogIndex,
+            factoryDimPackaging = state.factoryDimPackaging,
             storeInfo = state.storeInfo,
             canModifyStock = perms.canModifyStock,
             canAddProducts = perms.canAddProducts,

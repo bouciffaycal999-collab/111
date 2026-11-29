@@ -14,6 +14,7 @@ import com.example.data.model.CartItem
 import com.example.data.model.Customer
 import com.example.data.model.DailyCaisseCount
 import com.example.data.model.DepotNotification
+import com.example.data.model.FactoryDimPackaging
 import com.example.data.model.FreeLineItem
 import com.example.data.model.HeldCart
 import com.example.data.model.InventoryAuditSummary
@@ -28,7 +29,10 @@ import com.example.data.model.SupplierArrivalResult
 import com.example.data.model.SupplierMovement
 import com.example.data.model.TileProduct
 import com.example.data.model.VersementReceipt
+import com.example.data.model.factoryDimRuleKey
+import com.example.data.model.formatDimensionSlash
 import com.example.data.model.formatM2
+import com.example.data.model.isTile60x60
 import com.example.util.FullBackupPayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -104,6 +108,8 @@ class PosRepository(
         private const val KV_CATALOG_SEED_PATCH_V8 = "catalog_seed_patch_v8"
         private const val KV_CATALOG_DEDUP_CASACERAM_V9 = "catalog_dedup_casaceram_v9"
         private const val KV_CATALOG_CLEANUP_V10 = "catalog_cleanup_palettes_motifs_v10"
+        private const val KV_CLEAN_SLATE_V11 = "clean_slate_reset_v11"
+        private const val KV_FACTORY_DIM_COLISAGE = "factory_dim_colisage_v1"
         private const val KV_IMPORTED_CLOTURE_CATEGORIES = "imported_cloture_categories"
         private const val KV_HELD_CARTS = "held_carts_v1"
         private const val KV_INVOICE_SEQ_COUNTER = "invoice_seq_counter_v1"
@@ -238,11 +244,92 @@ class PosRepository(
             }
         }.flowOn(Dispatchers.Default).distinctUntilChanged()
 
+    val factoryDimPackagingFlow: Flow<Map<String, FactoryDimPackaging>> =
+        dao.observeKv(KV_FACTORY_DIM_COLISAGE).map { kv ->
+            parseFactoryDimPackagingJson(kv?.jsonValue)
+        }.flowOn(Dispatchers.Default).distinctUntilChanged()
+
+    private fun parseFactoryDimPackagingJson(raw: String?): Map<String, FactoryDimPackaging> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        return buildMap {
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val item = obj.optJSONObject(k) ?: continue
+                val dimFromKey = k.substringAfter('|', "")
+                val rawM2 = item.optDouble("m2Carton", 0.0)
+                val m2 = if (isTile60x60(dimFromKey)) 1.44 else rawM2
+                if (k.isNotBlank() && m2 > 0.0) {
+                    put(
+                        k,
+                        FactoryDimPackaging(
+                            m2Carton = m2,
+                            pcsPerCarton = item.optInt("pcsPerCarton", item.optInt("pcs", 0)),
+                            unitsPerPalette = item.optInt("unitsPerPalette", 0),
+                            fromUserMemory = true
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun rememberFactoryDimPackaging(
+        usine: String,
+        dimension: String,
+        m2Carton: Double,
+        pcs: Int = 0,
+        unitsPerPalette: Int = 0
+    ) = withContext(Dispatchers.IO) {
+        val cleanUsine = usine.trim()
+        val cleanDim = formatDimensionSlash(dimension)
+        if (cleanUsine.isBlank() || cleanDim.isBlank()) return@withContext
+        val effectiveM2 = if (isTile60x60(cleanDim)) 1.44 else m2Carton
+        if (effectiveM2 <= 0.0) return@withContext
+
+        val current = parseFactoryDimPackagingJson(dao.getKv(KV_FACTORY_DIM_COLISAGE)?.jsonValue).toMutableMap()
+        val key = factoryDimRuleKey(cleanUsine, cleanDim)
+        if (key.isBlank()) return@withContext
+        val prev = current[key]
+        val next = FactoryDimPackaging(
+            m2Carton = effectiveM2,
+            pcsPerCarton = if (pcs > 0) pcs else (prev?.pcsPerCarton ?: 0),
+            unitsPerPalette = if (unitsPerPalette > 0) unitsPerPalette else (prev?.unitsPerPalette ?: 0),
+            fromUserMemory = true
+        )
+        current[key] = next
+        val root = JSONObject()
+        current.forEach { (k, rule) ->
+            root.put(
+                k,
+                JSONObject().apply {
+                    put("m2Carton", rule.m2Carton)
+                    put("pcsPerCarton", rule.pcsPerCarton)
+                    put("unitsPerPalette", rule.unitsPerPalette)
+                }
+            )
+        }
+        dao.putKv(AppKvEntity(KV_FACTORY_DIM_COLISAGE, root.toString()))
+    }
+
     suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
-        if (dao.getKv(KV_EMPTY_CATALOG_RESET_V4) == null) {
-            // Clear active catalog cleanly once on upgrade/start while preserving ALL saved invoices, customers, suppliers & caisse
-            dao.clearProducts()
-            dao.putKv(AppKvEntity(KV_EMPTY_CATALOG_RESET_V4, "1"))
+        if (dao.getKv(KV_CLEAN_SLATE_V11) == null) {
+            // One-time clean slate reset: wipe all pre-seeded products, customers, suppliers, and active cart
+            db.withTransaction {
+                dao.clearProducts()
+                dao.clearCustomers()
+                dao.clearSuppliers()
+                dao.putKv(AppKvEntity(KV_CART, "[]"))
+                dao.putKv(AppKvEntity(KV_FREE_LINES, "[]"))
+                dao.putKv(AppKvEntity(KV_EMPTY_CATALOG_RESET_V4, "1"))
+                dao.putKv(AppKvEntity(KV_CATALOG_SEED_PATCH_V5, "1"))
+                dao.putKv(AppKvEntity(KV_CATALOG_SEED_PATCH_V6, "1"))
+                dao.putKv(AppKvEntity(KV_CATALOG_SEED_PATCH_V8, "1"))
+                dao.putKv(AppKvEntity(KV_CATALOG_DEDUP_CASACERAM_V9, "1"))
+                dao.putKv(AppKvEntity(KV_CATALOG_CLEANUP_V10, "1"))
+                dao.putKv(AppKvEntity(KV_CLEAN_SLATE_V11, "1"))
+            }
         }
         val existingUsers = dao.getUsersSnapshot()
         if (existingUsers.isEmpty()) {
@@ -287,12 +374,7 @@ class PosRepository(
             dao.clearRolePolicies()
             dao.insertRolePolicies(PosSeeds.DEFAULT_ROLE_POLICIES.map { it.toEntity() })
         }
-        if (dao.countCustomers() == 0) {
-            dao.insertCustomers(PosSeeds.DEFAULT_CUSTOMERS.map { it.toEntity() })
-        }
-        if (dao.countSuppliers() == 0) {
-            dao.insertSuppliers(PosSeeds.DEFAULT_SUPPLIERS.map { it.toEntity() })
-        }
+        // Clean-slate start: never seed artificial customers or suppliers
         // Start fresh installs cleanly at 0 DA in Caisse (never inject fake opening cash)
         val existingStoreKv = dao.getKv(KV_STORE_INFO)
         if (existingStoreKv == null) {
@@ -341,106 +423,6 @@ class PosRepository(
         }
         if (dao.getKv(KV_CURRENT_USER_ID) == null) {
             dao.putKv(AppKvEntity(KV_CURRENT_USER_ID, "u_kader"))
-        }
-        if (dao.countProducts() > 0 && dao.getKv(KV_CATALOG_SEED_PATCH_V6) == null) {
-            val existing = dao.getProductsSnapshot().map { it.toModel() }
-            val existingIds = existing.map { it.id }.toSet()
-            val existingNames = existing.map {
-                "${com.example.data.model.normalizeSearchText(it.name)}|${com.example.data.model.normalizeDimensionKey(it.dimension)}"
-            }.toSet()
-            val seedItems = loadCatalogFromAssets()
-            val seedById = seedItems.associateBy { it.id }
-            val toAdd = seedItems.filter { s ->
-                val isPackItem = s.id.startsWith("p_piece_") ||
-                    s.id.startsWith("p_plinthe_8_45_") ||
-                    s.id.startsWith("p_motif_") ||
-                    s.id.startsWith("p_30_65_") ||
-                    s.id.startsWith("p_frise_10_60_") ||
-                    s.id.startsWith("p_jeton_")
-                val key = "${com.example.data.model.normalizeSearchText(s.name)}|${com.example.data.model.normalizeDimensionKey(s.dimension)}"
-                isPackItem && s.id !in existingIds && key !in existingNames
-            }
-            if (toAdd.isNotEmpty()) {
-                dao.insertProducts(toAdd.map { it.toEntity() })
-            }
-            // Refresh visual metadata (motif/accessory colors & 8/45 carton-only unit) without touching prices/stock
-            existing.forEach { cur ->
-                val matchedSeed = seedById[cur.id]
-                val updated = when {
-                    com.example.data.model.isPlinthe8x45(cur.dimension) && cur.pricingUnit != "carton" ->
-                        cur.copy(pricingUnit = "carton", categorie = "plinthe")
-                    matchedSeed != null && (cur.id.startsWith("p_motif_") || cur.id.startsWith("p_piece_")) &&
-                        (cur.color != matchedSeed.color || cur.colorName != matchedSeed.colorName) ->
-                        cur.copy(color = matchedSeed.color, colorName = matchedSeed.colorName)
-                    else -> null
-                }
-                if (updated != null) dao.upsertProduct(updated.toEntity())
-            }
-            dao.putKv(AppKvEntity(KV_CATALOG_SEED_PATCH_V5, "1"))
-            dao.putKv(AppKvEntity(KV_CATALOG_SEED_PATCH_V6, "1"))
-        }
-
-        // V8: Upsert user-specified products, prices, colisages, accessories and models
-        if (dao.getKv(KV_CATALOG_SEED_PATCH_V8) == null) {
-            val userModels = PosSeeds.DEFAULT_USER_CATALOG_MODELS
-            val existing = dao.getProductsSnapshot().map { it.toModel() }
-            val existingById = existing.associateBy { it.id }
-            val existingByNameAndDim = existing.associateBy {
-                "${com.example.data.model.normalizeSearchText(it.name)}|${com.example.data.model.normalizeDimensionKey(it.dimension)}"
-            }
-
-            userModels.forEach { target ->
-                val targetKey = "${com.example.data.model.normalizeSearchText(target.name)}|${com.example.data.model.normalizeDimensionKey(target.dimension)}"
-                val matched = existingById[target.id] ?: existingByNameAndDim[targetKey]
-                if (matched != null) {
-                    val updated = matched.copy(
-                        prix = target.prix,
-                        prixPiece = target.prixPiece,
-                        m2Carton = target.m2Carton,
-                        pricingUnit = target.pricingUnit,
-                        categorie = target.categorie,
-                        finition = target.finition.ifBlank { matched.finition },
-                        choix = target.choix.ifBlank { matched.choix },
-                        usine = target.usine.ifBlank { matched.usine }
-                    )
-                    dao.upsertProduct(updated.toEntity())
-                } else {
-                    dao.upsertProduct(target.toEntity())
-                }
-            }
-            dao.putKv(AppKvEntity(KV_CATALOG_SEED_PATCH_V8, "1"))
-        }
-
-        // V9 (Casaceram Final): Remove all duplicate jetons (p_jeton_* overlapping p_user_* or factory aliases)
-        if (dao.getKv(KV_CATALOG_DEDUP_CASACERAM_V9) == null) {
-            val currentProducts = dao.getProductsSnapshot().map { it.toModel() }
-            if (currentProducts.isNotEmpty()) {
-                val cleaned = com.example.data.model.deduplicateCatalogProducts(currentProducts)
-                if (cleaned.size != currentProducts.size) {
-                    db.withTransaction {
-                        dao.clearProducts()
-                        dao.insertProducts(cleaned.map { it.toEntity() })
-                    }
-                }
-            }
-            dao.putKv(AppKvEntity(KV_CATALOG_DEDUP_CASACERAM_V9, "1"))
-        }
-
-        // V10: Apply depot palette/colisage specs (120/60=70pc, Limouzine=48crt/1.44m²/8pc, CMC=72crt/1m²,
-        // 60/60=36crt/1.44m², FCM=71crt/1.08-1.17m², 80/80 & Motif=piece) and clean up invalid motifs
-        // (uni-color 30/60 motifs, Rose Cuisine, Bleu Cuisine/Mozaik, blanket Mozaik)
-        if (dao.getKv(KV_CATALOG_CLEANUP_V10) == null) {
-            val currentProducts = dao.getProductsSnapshot().map { it.toModel() }
-            if (currentProducts.isNotEmpty()) {
-                val cleaned = currentProducts
-                    .filterNot { com.example.data.model.shouldDeleteInvalidCatalogMotif(it) }
-                    .map { com.example.data.model.applyDepotPackagingRules(it) }
-                db.withTransaction {
-                    dao.clearProducts()
-                    dao.insertProducts(cleaned.map { it.toEntity() })
-                }
-            }
-            dao.putKv(AppKvEntity(KV_CATALOG_CLEANUP_V10, "1"))
         }
     }
 
@@ -676,17 +658,12 @@ class PosRepository(
     }
 
     suspend fun resetCatalogToDefault(): List<TileProduct> = withContext(Dispatchers.IO) {
-        val seeded = loadCatalogFromAssets()
-        val userModels = PosSeeds.DEFAULT_USER_CATALOG_MODELS
-        val combined = com.example.data.model.deduplicateCatalogProducts(userModels + seeded)
         db.withTransaction {
             dao.clearProducts()
-            dao.insertProducts(combined.map { it.toEntity() })
             dao.putKv(AppKvEntity(KV_EMPTY_CATALOG_RESET_V4, "1"))
-            dao.putKv(AppKvEntity(KV_CATALOG_SEED_PATCH_V8, "1"))
-            dao.putKv(AppKvEntity(KV_CATALOG_DEDUP_CASACERAM_V9, "1"))
+            dao.putKv(AppKvEntity(KV_CLEAN_SLATE_V11, "1"))
         }
-        combined
+        emptyList()
     }
 
     suspend fun clearActiveCatalogOnly() = withContext(Dispatchers.IO) {

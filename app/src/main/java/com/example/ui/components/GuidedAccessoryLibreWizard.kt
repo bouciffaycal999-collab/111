@@ -148,11 +148,26 @@ private data class MotifTypePreset(
 )
 
 private val MOTIF_TYPE_PRESETS = listOf(
-    MotifTypePreset("Douche / SDB", "Mur & Bain", "douche"),
     MotifTypePreset("Cuisine", "Crédence", "cuisine"),
-    MotifTypePreset("Mozaïk", "Décor / Relief", "mozaik")
+    MotifTypePreset("Douche", "SDB / Mur", "douche"),
+    MotifTypePreset("Mosaïque", "Décor", "mosaique"),
+    MotifTypePreset("Relief", "3D / Structuré", "relief"),
+    MotifTypePreset("Autre", "Libre", "autre")
 )
-private val MOTIF_DIM_OPTIONS = listOf("30/60", "25/60", "25/70", "25/75", "45/90")
+private val MOTIF_DIM_OPTIONS = listOf("30/60", "30/65", "25/60", "25/70", "25/75", "45/90")
+private val FRISE_DIM_OPTIONS = listOf("10/60", "8/60", "10/45", "10/30", "7/60")
+private val FRISE_COLOR_OPTIONS = listOf(
+    "Beige" to "#E2D4C0",
+    "Gris" to "#94A3B8",
+    "Blanc" to "#F8FAFC",
+    "Noir" to "#111827",
+    "Doré" to "#D4AF37",
+    "Argent" to "#C0C8D2",
+    "Bleu" to "#3B82F6",
+    "Rose" to "#F472B6",
+    "Marron" to "#A16207",
+    "Vert" to "#22C55E"
+)
 private val MOTIF_COLOR_OPTIONS = listOf(
     "Beige" to "#E2D4C0",
     "Blanc" to "#F8FAFC",
@@ -202,6 +217,9 @@ fun resolveAccessoryDefaultPrice(
         AccessoryCategory.MOTIF -> when (normalizeDimensionKey(dimension)) {
             "45/90" -> "600"
             else -> "400"
+        }
+        AccessoryCategory.FRISE -> {
+            if (colorLabel.contains("Doré", ignoreCase = true) || colorLabel.contains("Dore", ignoreCase = true)) "300" else "250"
         }
         AccessoryCategory.COURDON -> when (normalizeDimensionKey(dimension)) {
             "2/60" -> if (subtype.equals("Modèle", ignoreCase = true) || subtype.equals("Modele", ignoreCase = true)) "200" else "150"
@@ -267,8 +285,8 @@ fun GuidedAccessoryLibreWizardDialog(
     val initialCategory = remember(activeTile) {
         val dim = activeTile?.normDim ?: ""
         when {
-            dim in setOf("30/60", "25/60", "25/70", "25/75", "45/90") -> AccessoryCategory.MOTIF
-            else -> AccessoryCategory.PLINTHE
+            dim in setOf("30/60", "30/65", "25/60", "25/70", "25/75", "45/90") -> AccessoryCategory.MOTIF
+            else -> AccessoryCategory.MOTIF
         }
     }
 
@@ -277,6 +295,7 @@ fun GuidedAccessoryLibreWizardDialog(
         mutableStateOf(
             when (initialCategory) {
                 AccessoryCategory.MOTIF -> activeTile?.dimension?.takeIf { it in MOTIF_DIM_OPTIONS } ?: "30/60"
+                AccessoryCategory.FRISE -> "10/60"
                 AccessoryCategory.PLINTHE -> when (activeTile?.normDim) {
                     "45/45" -> "8/45"
                     "33/33", "30/30" -> "8/33"
@@ -286,16 +305,18 @@ fun GuidedAccessoryLibreWizardDialog(
             }
         )
     }
+    var customDimInput by remember { mutableStateOf("") }
     var selectedSubtype by remember {
         mutableStateOf(
             when (initialCategory) {
-                AccessoryCategory.MOTIF -> "Douche / SDB"
+                AccessoryCategory.MOTIF -> "Douche"
                 AccessoryCategory.COURDON -> "Simple"
                 AccessoryCategory.BAGUETTE -> "Baguette F"
                 else -> ""
             }
         )
     }
+    var customMotifTypeInput by remember { mutableStateOf("") }
     var selectedColorLabel by remember {
         mutableStateOf(
             when (initialCategory) {
@@ -324,6 +345,7 @@ fun GuidedAccessoryLibreWizardDialog(
         mutableStateOf(
             when (initialCategory) {
                 AccessoryCategory.MOTIF -> "6"
+                AccessoryCategory.FRISE -> "10"
                 AccessoryCategory.PLINTHE -> if (selectedDimension == "8/45" || selectedDimension == "9/45") "2" else "15"
                 else -> "10"
             }
@@ -342,6 +364,8 @@ fun GuidedAccessoryLibreWizardDialog(
     fun selectCategory(cat: AccessoryCategory) {
         selectedCategory = cat
         modelNameInput = ""
+        customDimInput = ""
+        customMotifTypeInput = ""
         val tone = activeTile?.tone
         when (cat) {
             AccessoryCategory.PLINTHE -> {
@@ -359,11 +383,19 @@ fun GuidedAccessoryLibreWizardDialog(
             }
             AccessoryCategory.MOTIF -> {
                 selectedDimension = activeTile?.dimension?.takeIf { it in MOTIF_DIM_OPTIONS } ?: "30/60"
-                selectedSubtype = "Douche / SDB"
+                selectedSubtype = "Douche"
                 selectedColorLabel = tone?.plintheColorLabel ?: "Beige"
                 selectedColorHex = tone?.plintheHex ?: "#E2D4C0"
                 qtyStr = "6"
-                priceStr = resolveAccessoryDefaultPrice(cat, selectedDimension, "Douche / SDB", selectedColorLabel)
+                priceStr = resolveAccessoryDefaultPrice(cat, selectedDimension, "Douche", selectedColorLabel)
+            }
+            AccessoryCategory.FRISE -> {
+                selectedDimension = "10/60"
+                selectedSubtype = ""
+                selectedColorLabel = tone?.plintheColorLabel ?: "Beige"
+                selectedColorHex = tone?.plintheHex ?: "#E2D4C0"
+                qtyStr = "10"
+                priceStr = resolveAccessoryDefaultPrice(cat, "10/60", "", selectedColorLabel)
             }
             AccessoryCategory.COURDON -> {
                 selectedDimension = "2/60"
@@ -408,19 +440,29 @@ fun GuidedAccessoryLibreWizardDialog(
         showNumericKeypad = false
     }
 
-    val autoPrefix = remember(selectedCategory, selectedDimension, selectedSubtype, selectedColorLabel) {
+    val effectiveDimension = remember(selectedDimension, customDimInput) {
+        customDimInput.trim().ifBlank { selectedDimension }
+    }
+    val effectiveMotifType = remember(selectedSubtype, customMotifTypeInput) {
+        if (selectedSubtype == "Autre") customMotifTypeInput.trim() else selectedSubtype
+    }
+
+    val autoPrefix = remember(selectedCategory, effectiveDimension, effectiveMotifType, selectedSubtype, selectedColorLabel) {
         when (selectedCategory) {
             AccessoryCategory.PLINTHE ->
-                listOf("PLINTHE", selectedDimension, selectedColorLabel.uppercase(Locale.ROOT))
+                listOf("PLINTHE", effectiveDimension, selectedColorLabel.uppercase(Locale.ROOT))
                     .filter { it.isNotBlank() }.joinToString(" ")
             AccessoryCategory.MOTIF ->
-                listOf("MOTIF", selectedDimension, selectedSubtype.uppercase(Locale.ROOT), selectedColorLabel.uppercase(Locale.ROOT))
+                listOf("MOTIF", effectiveDimension, effectiveMotifType.uppercase(Locale.ROOT), selectedColorLabel.uppercase(Locale.ROOT))
+                    .filter { it.isNotBlank() }.joinToString(" ")
+            AccessoryCategory.FRISE ->
+                listOf("FRISE", effectiveDimension, selectedColorLabel.uppercase(Locale.ROOT))
                     .filter { it.isNotBlank() }.joinToString(" ")
             AccessoryCategory.COURDON ->
                 listOf(
                     "COURDON",
-                    selectedDimension,
-                    if (selectedDimension == "2/60" && selectedSubtype.equals("Simple", ignoreCase = true)) "SIMPLE" else "",
+                    effectiveDimension,
+                    if (effectiveDimension == "2/60" && selectedSubtype.equals("Simple", ignoreCase = true)) "SIMPLE" else "",
                     selectedColorLabel.uppercase(Locale.ROOT)
                 ).filter { it.isNotBlank() }.joinToString(" ")
             AccessoryCategory.BAGUETTE -> {
@@ -444,7 +486,7 @@ fun GuidedAccessoryLibreWizardDialog(
         if (extraModel.isBlank()) autoPrefix else "$autoPrefix ${extraModel.uppercase(Locale.ROOT)}"
     }
 
-    val isCartonMode = selectedCategory == AccessoryCategory.PLINTHE && (isPlinthe8x45(selectedDimension) || normalizeDimensionKey(selectedDimension) == "9/45")
+    val isCartonMode = selectedCategory == AccessoryCategory.PLINTHE && (isPlinthe8x45(effectiveDimension) || normalizeDimensionKey(effectiveDimension) == "9/45")
     val isBagCategory = selectedCategory == AccessoryCategory.CIMENT_COLLE || selectedCategory == AccessoryCategory.PATE_A_JOINT
     val qtyInt = qtyStr.toIntOrNull()?.coerceAtLeast(0) ?: 0
     val unitPrice = priceStr.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
@@ -464,11 +506,17 @@ fun GuidedAccessoryLibreWizardDialog(
     fun submitAccessory(keepOpenForAnother: Boolean) {
         if (qtyInt <= 0 || unitPrice <= 0.0) return
         val prodId = "onetime_acc_${UUID.randomUUID().toString().take(8)}"
+        val resolvedCategory = when (selectedCategory) {
+            AccessoryCategory.MOTIF -> "motif"
+            AccessoryCategory.FRISE -> "frise"
+            AccessoryCategory.PLINTHE -> "plinthe"
+            else -> "accessoire"
+        }
         val product = TileProduct(
             id = prodId,
             name = finalDesignation,
             usine = "",
-            dimension = selectedDimension.ifBlank { "Pièce" },
+            dimension = effectiveDimension.ifBlank { "Pièce" },
             m2Carton = 1.0,
             pcs = 1,
             prix = unitPrice,
@@ -477,7 +525,7 @@ fun GuidedAccessoryLibreWizardDialog(
             color = selectedColorHex,
             colorName = selectedColorLabel,
             finition = "",
-            categorie = "accessoire",
+            categorie = resolvedCategory,
             pricingUnit = if (isCartonMode) "carton" else "piece",
             prixPiece = if (isCartonMode) 0.0 else unitPrice
         )
@@ -489,6 +537,7 @@ fun GuidedAccessoryLibreWizardDialog(
         if (keepOpenForAnother) {
             addedConfirmationBanner = "✓ $finalDesignation ($qtyInt $unitSuffix) ajouté !"
             modelNameInput = ""
+            customMotifTypeInput = ""
             qtyPristine = true
             pricePristine = true
             showNumericKeypad = false
@@ -606,10 +655,22 @@ fun GuidedAccessoryLibreWizardDialog(
                                     }
                                 }
 
-                                // 6 Category Tabs (2 rows x 3)
-                                val categories = AccessoryCategory.entries
+                                // 7 Category Tabs (Row 1: Motif, Frise, Plinthe, Courdon • Row 2: Baguette, Ciment Colle, Pâte à Joint)
+                                val categoryRows = listOf(
+                                    listOf(
+                                        AccessoryCategory.MOTIF,
+                                        AccessoryCategory.FRISE,
+                                        AccessoryCategory.PLINTHE,
+                                        AccessoryCategory.COURDON
+                                    ),
+                                    listOf(
+                                        AccessoryCategory.BAGUETTE,
+                                        AccessoryCategory.CIMENT_COLLE,
+                                        AccessoryCategory.PATE_A_JOINT
+                                    )
+                                )
                                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    categories.chunked(3).forEach { rowCats ->
+                                    categoryRows.forEach { rowCats ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -619,6 +680,7 @@ fun GuidedAccessoryLibreWizardDialog(
                                                 val accent = when (cat) {
                                                     AccessoryCategory.PLINTHE -> Cyan500
                                                     AccessoryCategory.MOTIF -> Purple500
+                                                    AccessoryCategory.FRISE -> Amber400
                                                     AccessoryCategory.COURDON -> BannerGold
                                                     AccessoryCategory.BAGUETTE -> Amber500
                                                     AccessoryCategory.CIMENT_COLLE -> Emerald500
@@ -723,32 +785,7 @@ fun GuidedAccessoryLibreWizardDialog(
 
                                 AccessoryCategory.MOTIF -> {
                                     AccessorySectionHeader(
-                                        title = "TYPE DE MOTIF",
-                                        accentColor = Purple300
-                                    )
-                                    val motifTypeCards = remember {
-                                        MOTIF_TYPE_PRESETS.map { preset ->
-                                            AccessoryCardOption(
-                                                title = preset.label,
-                                                subtitle = preset.subtitle,
-                                                key = preset.label,
-                                                tagKey = "acc_motif_type_${preset.tagKey}"
-                                            )
-                                        }
-                                    }
-                                    AccessoryOptionCardGrid(
-                                        options = motifTypeCards,
-                                        selectedKey = selectedSubtype.ifBlank { "Douche / SDB" },
-                                        columns = 3,
-                                        accent = Purple500,
-                                        activeBg = Purple950,
-                                        activeText = Purple300,
-                                        cardMinHeightDp = 62,
-                                        onSelect = { selectedSubtype = it }
-                                    )
-
-                                    AccessorySectionHeader(
-                                        title = "FORMAT & PRIX MOTIF",
+                                        title = "1. DIMENSION MOTIF (UNIVERSEL • HORS STOCK)",
                                         accentColor = Cyan400
                                     )
                                     val motifDimCards = remember {
@@ -764,20 +801,85 @@ fun GuidedAccessoryLibreWizardDialog(
                                     }
                                     AccessoryOptionCardGrid(
                                         options = motifDimCards,
-                                        selectedKey = selectedDimension,
+                                        selectedKey = if (customDimInput.isBlank()) selectedDimension else "",
                                         columns = 3,
                                         accent = Cyan500,
                                         activeBg = Cyan950,
                                         activeText = Cyan300,
                                         onSelect = { dim ->
+                                            customDimInput = ""
                                             selectedDimension = dim
                                             priceStr = resolveAccessoryDefaultPrice(selectedCategory, dim, selectedSubtype, selectedColorLabel)
                                             pricePristine = true
                                         }
                                     )
+                                    ClearableOutlinedTextField(
+                                        value = customDimInput,
+                                        onValueChange = { customDimInput = it },
+                                        label = { Text("Autre dimension (optionnel)") },
+                                        placeholder = { Text("Ex: 20/50, 30/90...") },
+                                        onDismissKeypad = { showNumericKeypad = false },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("guided_acc_motif_custom_dim")
+                                    )
 
                                     AccessorySectionHeader(
-                                        title = "COULEUR MOTIF",
+                                        title = "2. NOM DU MOTIF",
+                                        accentColor = Purple300
+                                    )
+                                    ClearableOutlinedTextField(
+                                        value = modelNameInput,
+                                        onValueChange = { modelNameInput = it },
+                                        label = { Text("Nom du modèle / motif") },
+                                        placeholder = { Text("Ex: LUNA, WARDA, ACARO, FLORAL...") },
+                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                        onDismissKeypad = { showNumericKeypad = false },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("guided_acc_model_input")
+                                    )
+
+                                    AccessorySectionHeader(
+                                        title = "3. TYPE DE MOTIF",
+                                        accentColor = Purple300
+                                    )
+                                    val motifTypeCards = remember {
+                                        MOTIF_TYPE_PRESETS.map { preset ->
+                                            AccessoryCardOption(
+                                                title = preset.label,
+                                                subtitle = preset.subtitle,
+                                                key = preset.label,
+                                                tagKey = "acc_motif_type_${preset.tagKey}"
+                                            )
+                                        }
+                                    }
+                                    AccessoryOptionCardGrid(
+                                        options = motifTypeCards,
+                                        selectedKey = selectedSubtype.ifBlank { "Douche" },
+                                        columns = 3,
+                                        accent = Purple500,
+                                        activeBg = Purple950,
+                                        activeText = Purple300,
+                                        cardMinHeightDp = 56,
+                                        onSelect = { selectedSubtype = it }
+                                    )
+                                    if (selectedSubtype == "Autre") {
+                                        ClearableOutlinedTextField(
+                                            value = customMotifTypeInput,
+                                            onValueChange = { customMotifTypeInput = it },
+                                            label = { Text("Préciser le type de motif") },
+                                            placeholder = { Text("Ex: Salon, 3D, Floral, Géométrique...") },
+                                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                            onDismissKeypad = { showNumericKeypad = false },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("guided_acc_motif_custom_type")
+                                        )
+                                    }
+
+                                    AccessorySectionHeader(
+                                        title = "4. COULEUR MOTIF",
                                         accentColor = Purple300
                                     )
                                     AccessoryColorGrid(
@@ -788,6 +890,81 @@ fun GuidedAccessoryLibreWizardDialog(
                                         onSelect = { lbl, hex ->
                                             selectedColorLabel = lbl
                                             selectedColorHex = hex
+                                        }
+                                    )
+                                }
+
+                                AccessoryCategory.FRISE -> {
+                                    AccessorySectionHeader(
+                                        title = "1. FORMAT FRISE (UNIVERSEL • HORS STOCK)",
+                                        accentColor = Amber400
+                                    )
+                                    val friseDimCards = remember(selectedColorLabel) {
+                                        FRISE_DIM_OPTIONS.map { dim ->
+                                            val p = resolveAccessoryDefaultPrice(AccessoryCategory.FRISE, dim, "", selectedColorLabel)
+                                            AccessoryCardOption(
+                                                title = dim,
+                                                subtitle = "$p DA/pc",
+                                                key = dim,
+                                                tagKey = "acc_frise_dim_${normalizeSearchText(dim).replace("/", "_")}"
+                                            )
+                                        }
+                                    }
+                                    AccessoryOptionCardGrid(
+                                        options = friseDimCards,
+                                        selectedKey = if (customDimInput.isBlank()) selectedDimension else "",
+                                        columns = 3,
+                                        accent = Amber500,
+                                        activeBg = Amber950,
+                                        activeText = Amber300,
+                                        onSelect = { dim ->
+                                            customDimInput = ""
+                                            selectedDimension = dim
+                                            priceStr = resolveAccessoryDefaultPrice(AccessoryCategory.FRISE, dim, "", selectedColorLabel)
+                                            pricePristine = true
+                                        }
+                                    )
+                                    ClearableOutlinedTextField(
+                                        value = customDimInput,
+                                        onValueChange = { customDimInput = it },
+                                        label = { Text("Autre dimension frise (optionnel)") },
+                                        placeholder = { Text("Ex: 12/60, 5/45...") },
+                                        onDismissKeypad = { showNumericKeypad = false },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("guided_acc_frise_custom_dim")
+                                    )
+
+                                    AccessorySectionHeader(
+                                        title = "2. NOM / MODÈLE FRISE (OPTIONNEL)",
+                                        accentColor = Amber400
+                                    )
+                                    ClearableOutlinedTextField(
+                                        value = modelNameInput,
+                                        onValueChange = { modelNameInput = it },
+                                        label = { Text("Nom de la frise (optionnel)") },
+                                        placeholder = { Text("Ex: GRECQUE, DORÉE, MARBRE...") },
+                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                        onDismissKeypad = { showNumericKeypad = false },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("guided_acc_model_input")
+                                    )
+
+                                    AccessorySectionHeader(
+                                        title = "3. COULEUR FRISE",
+                                        accentColor = Amber400
+                                    )
+                                    AccessoryColorGrid(
+                                        options = FRISE_COLOR_OPTIONS,
+                                        selected = selectedColorLabel,
+                                        columns = colorColumns,
+                                        tagPrefix = "acc_color",
+                                        onSelect = { lbl, hex ->
+                                            selectedColorLabel = lbl
+                                            selectedColorHex = hex
+                                            priceStr = resolveAccessoryDefaultPrice(AccessoryCategory.FRISE, effectiveDimension, "", lbl)
+                                            pricePristine = true
                                         }
                                     )
                                 }
@@ -957,8 +1134,11 @@ fun GuidedAccessoryLibreWizardDialog(
                                 }
                             }
 
-                            // Optional Model Name Input (stays empty by default)
-                            if (selectedCategory != AccessoryCategory.CIMENT_COLLE) {
+                            // Optional Model Name Input for categories that don't already show it prominently above
+                            if (selectedCategory != AccessoryCategory.CIMENT_COLLE &&
+                                selectedCategory != AccessoryCategory.MOTIF &&
+                                selectedCategory != AccessoryCategory.FRISE
+                            ) {
                                 ClearableOutlinedTextField(
                                     value = modelNameInput,
                                     onValueChange = { modelNameInput = it },
