@@ -47,7 +47,8 @@ data class ProductEntity(
     val prixPiece: Double = 0.0,
     val bain: String = "",
     val calibre: String = "",
-    val prixGros: Double = 0.0
+    val prixGros: Double = 0.0,
+    val unitsPerPalette: Int = 0
 )
 
 @Entity(
@@ -223,7 +224,8 @@ object PosJsonMapper {
         prixPiece = prixPiece,
         bain = bain,
         calibre = calibre,
-        prixGros = prixGros
+        prixGros = prixGros,
+        unitsPerPalette = unitsPerPalette
     )
 
     fun ProductEntity.toModel() = TileProduct(
@@ -247,7 +249,8 @@ object PosJsonMapper {
         prixPiece = prixPiece,
         bain = bain,
         calibre = calibre,
-        prixGros = prixGros
+        prixGros = prixGros,
+        unitsPerPalette = unitsPerPalette
     )
 
     fun Customer.toEntity() = CustomerEntity(id, nom, tel, adresse, dette, totalAchats, tier.ifBlank { "Particulier" })

@@ -208,7 +208,7 @@ class PosViewModel(
         }
         viewModelScope.launch {
             repository.ensureSeeded()
-            repository.setCurrentUserId("u_vendeur")
+            repository.setCurrentUserId("u_kader")
             val code = repository.getOrCreateLanPairingCode()
             val started = lanSyncServer.start()
             val eps = LocalLanSyncServer.getDeviceLanEndpoints(lanSyncServer.port)
@@ -224,7 +224,7 @@ class PosViewModel(
                     isReady = true,
                     isLocked = false,
                     activeTab = "pos",
-                    activeUserIdOverride = "u_vendeur"
+                    activeUserIdOverride = "u_kader"
                 )
             }
         }
@@ -320,7 +320,7 @@ class PosViewModel(
     ) { (products, catalogIndex), invoices, customers, suppliers, supMoves ->
         val favorites = computeTopFavoriteProducts(products, invoices, limit = 12)
         CoreBundle(products, catalogIndex, invoices, customers, suppliers, supMoves, favorites)
-    }
+    }.flowOn(Dispatchers.Default)
 
     private val opsDataFlow = combine(
         repository.caisseFlow,
@@ -372,9 +372,10 @@ class PosViewModel(
         val isNetworkAvailable = statusBundle.isNetworkAvailable
         val importedCategoryMap = statusBundle.importedCategoryMap
         val resolvedPolicies = rolePolicies.ifEmpty { PosSeeds.DEFAULT_ROLE_POLICIES }
-        val effectiveUserId = nav.activeUserIdOverride ?: ops.currentUserId
-        val matchedUser = ops.users.find { it.id == effectiveUserId && it.active }
-            ?: ops.users.firstOrNull { it.active }
+        val effectiveUserId = nav.activeUserIdOverride ?: ops.currentUserId ?: "u_kader"
+        val matchedUser = ops.users.find { it.id == "u_kader" && it.active }
+            ?: ops.users.find { it.id == effectiveUserId && it.active }
+            ?: PosSeeds.DEFAULT_USERS.first { it.id == "u_kader" }
         val resolvedPerms = PosSeeds.resolveEffectivePermissions(matchedUser, resolvedPolicies)
         val resolvedTab = if (matchedUser != null && !resolvedPerms.allowedTabs.contains(nav.activeTab)) {
             resolvedPerms.allowedTabs.firstOrNull() ?: "pos"
@@ -468,9 +469,8 @@ class PosViewModel(
     }
 
     fun switchToSellerMode() {
-        val seller = uiState.value.users.find { it.role != "admin" }
-            ?: PosSeeds.DEFAULT_USERS.first { it.role != "admin" }
-        attemptUnlock(seller, "")
+        // Single admin mode active until seller rules are configured
+        showMessage("Mode Administrateur (Accès complet)")
     }
 
     fun changeAdminPin(newPin: String): Boolean {
@@ -494,7 +494,8 @@ class PosViewModel(
     }
 
     fun lockSession() {
-        navState.value = navState.value.copy(isLocked = true, pinError = null)
+        // No PIN lock required in single-admin mode
+        navState.value = navState.value.copy(isLocked = false, pinError = null)
     }
 
     fun clearPinError() {
@@ -725,6 +726,122 @@ class PosViewModel(
                 it.copy(
                     activeTab = "pos",
                     statusMessage = packSummary
+                )
+            }
+        }
+    }
+
+    /**
+     * Atomically adds paired Faience Clair + Foncé cartons (and optional matching motifs) to the cart in one tap.
+     */
+    fun addDuoToneCartItems(
+        primaryProduct: TileProduct,
+        primaryCartons: Int,
+        primaryLoosePieces: Int,
+        companionProduct: TileProduct,
+        companionCartons: Int,
+        prixPerM2: Double,
+        prixPiece: Double,
+        extraMotifs: List<Pair<TileProduct, Int>> = emptyList()
+    ) {
+        viewModelScope.launch {
+            cartMutex.withLock {
+                val currentCart = repository.getCartSnapshot().toMutableList()
+
+                fun appendTileLine(prod: TileProduct, cartons: Int, loosePcs: Int, unitPrixM2: Double) {
+                    if (cartons <= 0 && loosePcs <= 0) return
+                    val m2Ctn = prod.m2Carton.coerceAtLeast(0.01)
+                    val pcsPerCtn = prod.pcs.coerceAtLeast(1)
+                    val effPrixPiece = if (loosePcs > 0) {
+                        if (prixPiece > 0.0) prixPiece
+                        else if (prod.prixPiece > 0.0) prod.prixPiece
+                        else kotlin.math.round(unitPrixM2 * (m2Ctn / pcsPerCtn))
+                    } else 0.0
+                    val (cleanM2, calcTotal) = TileCalculatorMath.calculateCartItemTotals(
+                        cartons = cartons,
+                        pieces = loosePcs,
+                        m2PerCarton = m2Ctn,
+                        pcsPerCarton = pcsPerCtn,
+                        prixPerM2 = unitPrixM2,
+                        prixParPiece = effPrixPiece
+                    )
+                    currentCart.add(
+                        CartItem(
+                            id = "line_${UUID.randomUUID().toString().take(8)}",
+                            productId = prod.id,
+                            name = prod.name,
+                            usine = prod.usine,
+                            dimension = prod.dimension,
+                            m2Carton = m2Ctn,
+                            pcs = pcsPerCtn,
+                            prixUnitaire = unitPrixM2,
+                            prixAchat = prod.prixAchat,
+                            cartons = cartons,
+                            pieces = loosePcs,
+                            m2Total = cleanM2,
+                            sousTotal = calcTotal,
+                            bain = "",
+                            calibre = "",
+                            color = prod.color,
+                            colorName = prod.colorName,
+                            image = prod.image,
+                            pricingUnit = "carton",
+                            prixPiece = effPrixPiece
+                        )
+                    )
+                }
+
+                appendTileLine(primaryProduct, primaryCartons, primaryLoosePieces, prixPerM2)
+                if (companionCartons > 0) {
+                    val compPrix = if (prixPerM2 > 0.0) prixPerM2 else companionProduct.prix
+                    appendTileLine(companionProduct, companionCartons, 0, compPrix)
+                }
+                extraMotifs.forEach { (motifProd, qtyPcs) ->
+                    if (qtyPcs > 0) {
+                        val unitRate = if (motifProd.prixPiece > 0.0) motifProd.prixPiece else motifProd.prix
+                        currentCart.add(
+                            CartItem(
+                                id = "line_${UUID.randomUUID().toString().take(8)}",
+                                productId = motifProd.id,
+                                name = motifProd.name,
+                                usine = motifProd.usine,
+                                dimension = motifProd.dimension,
+                                m2Carton = motifProd.m2Carton.coerceAtLeast(0.01),
+                                pcs = motifProd.pcs.coerceAtLeast(1),
+                                prixUnitaire = unitRate,
+                                prixAchat = motifProd.prixAchat,
+                                cartons = 0,
+                                pieces = qtyPcs,
+                                m2Total = 0.0,
+                                sousTotal = round2(qtyPcs * unitRate),
+                                bain = "",
+                                calibre = "",
+                                color = motifProd.color,
+                                colorName = motifProd.colorName,
+                                image = motifProd.image,
+                                pricingUnit = "piece",
+                                prixPiece = unitRate
+                            )
+                        )
+                    }
+                }
+                repository.saveCart(currentCart)
+            }
+            val summary = buildString {
+                if (primaryCartons > 0 && companionCartons > 0) {
+                    append("Duo ajouté : $primaryCartons crt + $companionCartons crt")
+                } else if (primaryCartons > 0) {
+                    append("${primaryProduct.name} : $primaryCartons crt ajouté")
+                } else {
+                    append("${companionProduct.name} : $companionCartons crt ajouté")
+                }
+                val motifTotal = extraMotifs.sumOf { it.second }
+                if (motifTotal > 0) append(" + $motifTotal motif(s)")
+            }
+            navState.update {
+                it.copy(
+                    calculatorTarget = null,
+                    statusMessage = summary
                 )
             }
         }

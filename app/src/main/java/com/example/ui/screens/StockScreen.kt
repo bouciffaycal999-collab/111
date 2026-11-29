@@ -139,6 +139,10 @@ import com.example.data.model.matchesProductSearch
 import com.example.data.model.STANDARD_USER_COLISAGES
 import com.example.data.model.normalizeDimensionKey
 import com.example.data.model.normalizeSearchText
+import com.example.data.model.resolveDefaultColisage
+import com.example.data.model.resolveDefaultPcsPerCarton
+import com.example.data.model.resolveDefaultUnitsPerPalette
+import com.example.data.model.resolveEffectiveUnitsPerPalette
 import com.example.data.model.splitFinitions
 import com.example.data.model.suggestSearchCorrections
 import com.example.data.model.toggleFinitionSelection
@@ -230,7 +234,8 @@ fun StockScreen(
     var usineFilter by remember { mutableStateOf("Toutes") }
     var finitionFilter by remember { mutableStateOf("Toutes") }
     var colorFilter by remember { mutableStateOf("Toutes") }
-    var filtersExpanded by remember { mutableStateOf(true) }
+    var onlyInStock by remember { mutableStateOf(false) }
+    var filtersExpanded by remember { mutableStateOf(false) }
     var isGridView by remember { mutableStateOf(true) }
 
     var ficheProduct by remember { mutableStateOf<TileProduct?>(null) }
@@ -301,7 +306,7 @@ fun StockScreen(
         }
     }
 
-    val hasActiveFilter = searchQuery.isNotBlank() ||
+    val hasActiveFilter = searchQuery.isNotBlank() || onlyInStock ||
         dimFilter != "Toutes" || accessoryFilter != "Tous" || usineFilter != "Toutes" || finitionFilter != "Toutes" || colorFilter != "Toutes"
 
     val effectiveIndex = remember(catalogIndex, products) {
@@ -315,36 +320,77 @@ fun StockScreen(
         POS_COLOR_OPTIONS.associate { it.label to it.hex }
     }
 
-    val queryTokens = remember(searchQuery) {
-        normalizeSearchText(searchQuery).split(' ').filter { it.isNotBlank() }
+    var stockStats by remember { mutableStateOf(Triple(0, 0, 0.0)) } // (inStockCount, totalCartons, totalM2)
+    var totalPiecesStock by remember { mutableStateOf(0) }
+    LaunchedEffect(products) {
+        val computed = withContext(Dispatchers.Default) {
+            var countPos = 0
+            var sumCrt = 0
+            var sumPc = 0
+            var sumM2 = 0.0
+            for (p in products) {
+                if (p.stock > 0) {
+                    countPos++
+                    if (p.isSoldByPiece) {
+                        sumPc += p.stock
+                    } else {
+                        sumCrt += p.stock
+                        sumM2 += p.stock * p.m2Carton
+                    }
+                }
+            }
+            Pair(Triple(countPos, sumCrt, sumM2), sumPc)
+        }
+        stockStats = computed.first
+        totalPiecesStock = computed.second
     }
 
-    val facets = remember(effectiveIndex, queryTokens, dimFilter, accessoryFilter, usineFilter, finitionFilter, colorFilter) {
-        effectiveIndex.computeAvailableFacets(
-            queryTokens = queryTokens,
-            selectedDimension = dimFilter,
-            selectedUsine = usineFilter,
-            selectedFinition = finitionFilter,
-            selectedColor = colorFilter,
-            selectedAccessory = accessoryFilter
+    var facets by remember {
+        mutableStateOf(
+            effectiveIndex.computeAvailableFacets(
+                queryTokens = emptyList(),
+                selectedDimension = "Toutes",
+                selectedUsine = "Toutes",
+                selectedFinition = "Toutes",
+                selectedColor = "Toutes",
+                selectedAccessory = "Tous"
+            )
         )
     }
+    var filtered by remember { mutableStateOf(products) }
+
+    LaunchedEffect(effectiveIndex, searchQuery, dimFilter, accessoryFilter, usineFilter, finitionFilter, colorFilter, onlyInStock) {
+        if (searchQuery.isNotBlank()) delay(75L)
+        val (nextFacets, nextFiltered) = withContext(Dispatchers.Default) {
+            val tokens = normalizeSearchText(searchQuery).split(' ').filter { it.isNotBlank() }
+            val f = effectiveIndex.computeAvailableFacets(
+                queryTokens = tokens,
+                selectedDimension = dimFilter,
+                selectedUsine = usineFilter,
+                selectedFinition = finitionFilter,
+                selectedColor = colorFilter,
+                selectedAccessory = accessoryFilter
+            )
+            val baseList = effectiveIndex.filter(
+                queryTokens = tokens,
+                selectedDimension = dimFilter,
+                selectedUsine = usineFilter,
+                selectedFinition = finitionFilter,
+                selectedColor = colorFilter,
+                selectedAccessory = accessoryFilter
+            )
+            val list = if (onlyInStock) baseList.filter { it.stock > 0 } else baseList
+            f to list
+        }
+        facets = nextFacets
+        filtered = nextFiltered
+    }
+
     val dimensions = facets.dimensions
     val accessoryOptions = facets.accessories
     val usines = facets.usines
     val finitions = facets.finitions
     val colorOptions = facets.colors
-
-    val filtered = remember(effectiveIndex, queryTokens, dimFilter, accessoryFilter, usineFilter, finitionFilter, colorFilter) {
-        effectiveIndex.filter(
-            queryTokens = queryTokens,
-            selectedDimension = dimFilter,
-            selectedUsine = usineFilter,
-            selectedFinition = finitionFilter,
-            selectedColor = colorFilter,
-            selectedAccessory = accessoryFilter
-        )
-    }
 
     var searchSuggestions by remember { mutableStateOf<List<SearchCorrectionSuggestion>>(emptyList()) }
     LaunchedEffect(searchQuery, filtered.size, effectiveIndex) {
@@ -387,7 +433,7 @@ fun StockScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Catalogue Articles",
+                                    text = "Stock & Palettes",
                                     style = if (isNarrow) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                                     color = Slate100,
                                     fontWeight = FontWeight.Black,
@@ -416,6 +462,7 @@ fun StockScreen(
                                             .clip(RoundedCornerShape(7.dp))
                                             .clickable {
                                                 searchQuery = ""
+                                                onlyInStock = false
                                                 dimFilter = "Toutes"
                                                 accessoryFilter = "Tous"
                                                 usineFilter = "Toutes"
@@ -433,16 +480,6 @@ fun StockScreen(
                                         )
                                     }
                                 }
-                            }
-                            if (!canModifyStock) {
-                                Text(
-                                    text = if (canAddProducts) "Mode Vendeur • Ajout produits actif" else "Consultation catalogue",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Cyan300,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
 
@@ -582,7 +619,7 @@ fun StockScreen(
                         onValueChange = { searchQuery = it },
                         placeholder = {
                             Text(
-                                "Ex: 120 bati, bleu 120, 60 arbe...",
+                                "Ex: 120 bati, limouzine, cmc, fcm, hogar...",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -590,6 +627,70 @@ fun StockScreen(
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Amber400) },
                         modifier = Modifier.fillMaxWidth().testTag("stock_search_input")
                     )
+
+                    // Compact Depot KPI & Quick Stock Filter Strip
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (onlyInStock) Emerald500 else Slate950,
+                            border = BorderStroke(1.dp, if (onlyInStock) Emerald400 else Emerald500.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onlyInStock = !onlyInStock }
+                                .testTag("stock_filter_instock_chip")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
+                                Text(
+                                    text = if (onlyInStock) "✓ En stock (${stockStats.first})" else "En stock (${stockStats.first})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (onlyInStock) OnDark else Emerald300,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Slate950,
+                            border = BorderStroke(1.dp, Cyan500.copy(alpha = 0.35f)),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
+                                Text(
+                                    text = "${stockStats.second} crt • ${formatM2(stockStats.third)} m²",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Cyan300,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        if (totalPiecesStock > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Slate950,
+                                border = BorderStroke(1.dp, Amber500.copy(alpha = 0.35f)),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
+                                    Text(
+                                        text = "$totalPiecesStock pc",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Amber300,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     if (searchSuggestions.isNotEmpty()) {
                         Surface(
@@ -888,8 +989,12 @@ fun StockScreen(
         DepotStockInputDialog(
             product = target,
             onDismiss = { stockEditProduct = null },
-            onSaveStock = { qty ->
-                onSetStock(target.id, qty)
+            onSaveStock = { qty, updatedPal ->
+                if (updatedPal != null && updatedPal != target.unitsPerPalette && updatedPal >= 0) {
+                    onSaveProduct(target.copy(stock = qty, unitsPerPalette = updatedPal))
+                } else {
+                    onSetStock(target.id, qty)
+                }
                 stockEditProduct = null
             }
         )
@@ -1373,8 +1478,26 @@ private fun StockGridProductCard(
                 overflow = TextOverflow.Ellipsis
             )
 
+            val effectivePal = remember(product.id, product.unitsPerPalette, product.dimension, product.usine, product.name, product.pricingUnit) {
+                resolveEffectiveUnitsPerPalette(product)
+            }
+            val packagingLine = remember(product.id, product.isSoldByPiece, product.m2Carton, product.pcs, effectivePal) {
+                buildString {
+                    if (product.isSoldByPiece) {
+                        append("Vente pièce")
+                        if (product.name.contains("motif", ignoreCase = true) && product.pcs > 1) {
+                            append(" • ${product.pcs} pc/crt")
+                        }
+                        if (effectivePal > 0) append(" • 1 pal = $effectivePal pc")
+                    } else {
+                        append("${formatM2(product.m2Carton)} m²/ctn")
+                        if (product.pcs > 1) append(" • ${product.pcs} pc")
+                        if (effectivePal > 0) append(" • 1 pal = $effectivePal crt")
+                    }
+                }
+            }
             Text(
-                text = "${formatM2(product.m2Carton)} m²/ctn",
+                text = packagingLine,
                 style = MaterialTheme.typography.labelSmall,
                 color = Cyan300,
                 fontWeight = FontWeight.Black,
@@ -1410,7 +1533,7 @@ private fun StockGridProductCard(
                 }
             }
 
-            // Fast Depot Stock Quantity Control (tap box to type exact qty, or - / +)
+            // Fast Depot Stock & Palette Control (tap box for exact qty / palette calculator, or - / + / +1 Pal)
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = if (hasStock) Emerald950 else Slate950,
@@ -1422,7 +1545,7 @@ private fun StockGridProductCard(
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -1430,11 +1553,15 @@ private fun StockGridProductCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "STOCK DÉPÔT",
+                            text = if (effectivePal > 0 && hasStock) {
+                                val palEq = product.stock.toDouble() / effectivePal.toDouble()
+                                "DÉPÔT • ${String.format(java.util.Locale.US, "%.1f", palEq)} pal"
+                            } else "STOCK DÉPÔT",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (hasStock) Emerald300 else Amber300,
                             fontWeight = FontWeight.Black,
-                            fontSize = 9.5.sp
+                            fontSize = 9.5.sp,
+                            maxLines = 1
                         )
                         if (!product.isSoldByPiece && hasStock) {
                             Text(
@@ -1498,7 +1625,7 @@ private fun StockGridProductCard(
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Icon(
                                     imageVector = Icons.Default.Edit,
-                                    contentDescription = "Saisir quantité dépôt",
+                                    contentDescription = "Saisir quantité ou palette",
                                     tint = if (hasStock) Emerald400 else Amber400,
                                     modifier = Modifier.size(12.dp)
                                 )
@@ -1521,6 +1648,35 @@ private fun StockGridProductCard(
                                     tint = OnDark,
                                     modifier = Modifier.size(18.dp)
                                 )
+                            }
+                        }
+                    }
+
+                    if (effectivePal > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = Amber950,
+                                border = BorderStroke(1.dp, Amber500.copy(alpha = 0.75f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .clickable { onAdjustStock(effectivePal) }
+                                    .testTag("stock_add_pal_${product.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "+1 Pal (+$effectivePal $unitShort)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Amber300,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -1681,13 +1837,22 @@ private fun StockListProductCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val effectivePal = remember(product.id, product.unitsPerPalette, product.dimension, product.usine, product.name, product.pricingUnit) {
+                        resolveEffectiveUnitsPerPalette(product)
+                    }
                     val priceStr = if (product.isSoldByPiece && product.prixPiece > 0.0) {
-                        "${formatDa(product.prixPiece)}/pc (${formatDa(product.prix)}/m²)"
+                        "${formatDa(product.prixPiece)}/pc"
                     } else {
                         "${formatDa(product.prix)}/m²"
                     }
+                    val specPrefix = if (product.isSoldByPiece) {
+                        if (effectivePal > 0) "1 pal = $effectivePal pc • " else ""
+                    } else {
+                        val palTxt = if (effectivePal > 0) " • 1 pal = $effectivePal crt" else ""
+                        "${formatM2(product.m2Carton)} m²/ctn$palTxt • "
+                    }
                     Text(
-                        text = "${formatM2(product.m2Carton)} m²/ctn • $priceStr",
+                        text = "$specPrefix$priceStr",
                         style = MaterialTheme.typography.bodySmall,
                         color = Emerald400,
                         fontWeight = FontWeight.Bold,
@@ -1884,6 +2049,58 @@ private fun StockListProductCard(
                 }
             }
 
+            val listEffectivePal = remember(product.id, product.unitsPerPalette, product.dimension, product.usine, product.name, product.pricingUnit) {
+                resolveEffectiveUnitsPerPalette(product)
+            }
+            if (listEffectivePal > 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = Amber950,
+                        border = BorderStroke(1.dp, Amber500.copy(alpha = 0.75f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { onAdjustStock(listEffectivePal) }
+                            .testTag("stock_list_add_pal_${product.id}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "+1 Palette (+$listEffectivePal $unitShort)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Amber300,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = Slate950,
+                        border = BorderStroke(1.dp, Cyan500.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(onClick = onOpenStockInput)
+                            .testTag("stock_list_pal_calc_${product.id}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Text(
+                                text = "Palettes / Recalcul",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Cyan300,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1938,12 +2155,18 @@ private fun StockListProductCard(
 private fun DepotStockInputDialog(
     product: TileProduct,
     onDismiss: () -> Unit,
-    onSaveStock: (Int) -> Unit
+    onSaveStock: (Int, Int?) -> Unit
 ) {
     val unitLabel = if (product.isSoldByPiece) "pièces" else "cartons"
     val unitShort = if (product.isSoldByPiece) "pc" else "crt"
+    val initialPalSize = remember(product.id) { resolveEffectiveUnitsPerPalette(product) }
     var qtyText by remember(product.id) { mutableStateOf(product.stock.coerceAtLeast(0).toString()) }
+    var palCountText by remember(product.id) { mutableStateOf("1") }
+    var palSizeText by remember(product.id) { mutableStateOf(if (initialPalSize > 0) initialPalSize.toString() else "") }
     val currentQty = (qtyText.toIntOrNull() ?: 0).coerceAtLeast(0)
+    val palCount = (palCountText.toIntOrNull() ?: 0).coerceAtLeast(0)
+    val palSize = (palSizeText.toIntOrNull() ?: 0).coerceAtLeast(0)
+    val palTotalUnits = palCount * palSize
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1953,7 +2176,7 @@ private fun DepotStockInputDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Quantité Présente au Dépôt",
+                    text = "Gestion Stock & Palettes",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Black,
                     color = Emerald400
@@ -1969,8 +2192,10 @@ private fun DepotStockInputDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
                     value = qtyText,
@@ -1981,7 +2206,7 @@ private fun DepotStockInputDialog(
                     suffix = { Text(unitShort, fontWeight = FontWeight.Black, color = Emerald400) },
                     singleLine = true,
                     textStyle = PosNumericTextStyle.copy(
-                        fontSize = 26.sp,
+                        fontSize = 24.sp,
                         textAlign = TextAlign.Center,
                         color = Slate100
                     ),
@@ -1990,7 +2215,10 @@ private fun DepotStockInputDialog(
                         imeAction = ImeAction.Done
                     ),
                     keyboardActions = KeyboardActions(
-                        onDone = { onSaveStock(currentQty) }
+                        onDone = {
+                            val updatedPal = palSize.takeIf { it > 0 && it != initialPalSize }
+                            onSaveStock(currentQty, updatedPal)
+                        }
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Emerald400,
@@ -2005,13 +2233,174 @@ private fun DepotStockInputDialog(
                         .testTag("depot_stock_dialog_input")
                 )
 
-                if (!product.isSoldByPiece) {
-                    Text(
-                        text = "Surface équivalente : ${formatM2(currentQty * product.m2Carton)} m² (${formatM2(product.m2Carton)} m²/crt)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Cyan300,
-                        fontWeight = FontWeight.Bold
-                    )
+                val summaryInfo = buildString {
+                    if (!product.isSoldByPiece) {
+                        append("Surface : ${formatM2(currentQty * product.m2Carton)} m² (${formatM2(product.m2Carton)} m²/crt)")
+                    } else {
+                        append("$currentQty pièces au dépôt")
+                    }
+                    if (palSize > 0 && currentQty > 0) {
+                        val palEq = currentQty.toDouble() / palSize.toDouble()
+                        append(" • ${String.format(java.util.Locale.US, "%.2f", palEq)} pal")
+                    }
+                }
+                Text(
+                    text = summaryInfo,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Cyan300,
+                    fontWeight = FontWeight.Bold
+                )
+
+                // Dedicated Palette Reception & Adjustment Card
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Amber950.copy(alpha = 0.45f),
+                    border = BorderStroke(1.2.dp, Amber500.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Réception / Ajustement par Palette",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Amber300,
+                            fontWeight = FontWeight.Black
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = palCountText,
+                                onValueChange = { palCountText = it.filter { ch -> ch.isDigit() }.take(3) },
+                                label = { Text("Nb Palettes") },
+                                singleLine = true,
+                                textStyle = PosNumericTextStyle.copy(fontSize = 18.sp, textAlign = TextAlign.Center, color = Slate100),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Amber400,
+                                    unfocusedBorderColor = Slate700,
+                                    focusedContainerColor = Navy950,
+                                    unfocusedContainerColor = Navy950
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).testTag("depot_pal_count_input")
+                            )
+                            OutlinedTextField(
+                                value = palSizeText,
+                                onValueChange = { palSizeText = it.filter { ch -> ch.isDigit() }.take(4) },
+                                label = { Text("$unitShort / Pal") },
+                                singleLine = true,
+                                textStyle = PosNumericTextStyle.copy(fontSize = 18.sp, textAlign = TextAlign.Center, color = Amber300),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Amber400,
+                                    unfocusedBorderColor = Slate700,
+                                    focusedContainerColor = Navy950,
+                                    unfocusedContainerColor = Navy950
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).testTag("depot_pal_size_input")
+                            )
+                        }
+
+                        // Quick palette count presets (1, 2, 3, 5)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(1, 2, 3, 5).forEach { pNum ->
+                                val isSel = palCount == pNum
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isSel) Amber500 else Slate900,
+                                    border = BorderStroke(1.dp, if (isSel) Amber300 else Slate700),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { palCountText = pNum.toString() }
+                                        .testTag("depot_pal_quick_$pNum")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "$pNum pal",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isSel) OnGold else Slate200,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (palTotalUnits > 0) {
+                            val m2Preview = if (!product.isSoldByPiece) " (${formatM2(palTotalUnits * product.m2Carton)} m²)" else ""
+                            Text(
+                                text = "$palCount pal × $palSize $unitShort = $palTotalUnits $unitShort$m2Preview",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Amber300,
+                                fontWeight = FontWeight.Black
+                            )
+                        } else {
+                            Text(
+                                text = "Indiquez le nombre de $unitLabel par palette (ex: 70, 48, 72, 36, 71).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate400
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (palTotalUnits > 0) {
+                                        qtyText = (currentQty + palTotalUnits).toString()
+                                    }
+                                },
+                                enabled = palTotalUnits > 0,
+                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                modifier = Modifier.weight(1f).height(40.dp).testTag("depot_pal_add_btn")
+                            ) {
+                                Text("+ Ajouter", fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (palTotalUnits > 0) {
+                                        qtyText = (currentQty - palTotalUnits).coerceAtLeast(0).toString()
+                                    }
+                                },
+                                enabled = palTotalUnits > 0 && currentQty > 0,
+                                border = BorderStroke(1.dp, Rose500),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                modifier = Modifier.weight(1f).height(40.dp).testTag("depot_pal_sub_btn")
+                            ) {
+                                Text("− Retirer", color = Rose300, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (palTotalUnits > 0) {
+                                        qtyText = palTotalUnits.toString()
+                                    }
+                                },
+                                enabled = palTotalUnits > 0,
+                                border = BorderStroke(1.dp, Cyan500),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                modifier = Modifier.weight(1f).height(40.dp).testTag("depot_pal_set_btn")
+                            ) {
+                                Text("= Fixer", color = Cyan300, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                    }
                 }
 
                 // Quick increment / reset chips
@@ -2046,7 +2435,7 @@ private fun DepotStockInputDialog(
                                 }
                             ),
                             modifier = Modifier
-                                .height(40.dp)
+                                .height(38.dp)
                                 .clip(RoundedCornerShape(9.dp))
                                 .clickable {
                                     val next = if (delta == 0) 0 else (currentQty + delta).coerceAtLeast(0)
@@ -2072,12 +2461,6 @@ private fun DepotStockInputDialog(
                         }
                     }
                 }
-
-                Text(
-                    text = "La nouvelle quantité est enregistrée immédiatement et synchronisée automatiquement avec votre PC.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Slate400
-                )
             }
         },
         dismissButton = {
@@ -2090,7 +2473,10 @@ private fun DepotStockInputDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSaveStock(currentQty) },
+                onClick = {
+                    val updatedPal = palSize.takeIf { it > 0 && it != initialPalSize }
+                    onSaveStock(currentQty, updatedPal)
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
@@ -2099,13 +2485,13 @@ private fun DepotStockInputDialog(
             ) {
                 Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Enregistrer & Synchro PC", fontWeight = FontWeight.Black)
+                Text("Enregistrer & Synchro", fontWeight = FontWeight.Black)
             }
         }
     )
 }
 
-private enum class FicheNumField(val decimal: Boolean) { M2_CTN(true), PRIX(false), PRIX_PIECE(false), PRIX_ACHAT(false), STOCK(false), PLINTHE_PRIX(false) }
+private enum class FicheNumField(val decimal: Boolean) { M2_CTN(true), PCS_CTN(false), UNITS_PALETTE(false), PRIX(false), PRIX_PIECE(false), PRIX_ACHAT(false), STOCK(false), PLINTHE_PRIX(false) }
 private enum class FicheAlphaField { NAME, USINE, DIMENSION, FINITION }
 
 @Composable
@@ -2131,6 +2517,14 @@ private fun ProductFicheDialog(
     var photoPath by remember { mutableStateOf(initial?.image ?: "") }
     var m2CtnStr by remember { mutableStateOf(formatM2(initial?.m2Carton ?: 1.44)) }
     var pcsStr by remember { mutableStateOf((initial?.pcs ?: 4).toString()) }
+    var unitsPerPaletteStr by remember {
+        val initPal = if (initial != null) {
+            resolveEffectiveUnitsPerPalette(initial)
+        } else {
+            resolveDefaultUnitsPerPalette("60×60", "", "", "carton")
+        }
+        mutableStateOf(if (initPal > 0) initPal.toString() else "")
+    }
     var prixStr by remember { mutableStateOf((initial?.prix ?: 1200.0).toInt().toString()) }
     var prixPieceStr by remember { mutableStateOf((initial?.prixPiece ?: 0.0).toInt().toString()) }
     var prixAchatStr by remember { mutableStateOf((initial?.prixAchat ?: 950.0).toInt().toString()) }
@@ -2160,40 +2554,30 @@ private fun ProductFicheDialog(
         }
     }
 
+    fun applySmartPackagingSpecs(rawDim: String, rawUsine: String = usine, rawName: String = name) {
+        val normDim = normalizeDimensionKey(rawDim)
+        val isMotif = normalizeSearchText(rawName).contains("motif")
+        val nextUnit = when {
+            isPlinthe8x60(rawDim) || isTile120x60(rawDim) || normDim == "80/80" || isMotif -> "piece"
+            isPlinthe8x45(rawDim) -> "carton"
+            else -> "carton"
+        }
+        pricingUnit = nextUnit
+        if (isPlinthe8x60(rawDim) || isPlinthe8x45(rawDim)) {
+            usine = ""
+        }
+        m2CtnStr = formatM2(resolveDefaultColisage(rawDim, rawUsine, rawName))
+        pcsStr = resolveDefaultPcsPerCarton(rawDim, rawUsine, rawName, pcsStr.toIntOrNull() ?: 4).toString()
+        val pal = resolveDefaultUnitsPerPalette(rawDim, rawUsine, rawName, nextUnit)
+        unitsPerPaletteStr = if (pal > 0) pal.toString() else ""
+        if (isTile60x60(rawDim)) plinthePrixStr = "250"
+        if (isTile45x45(rawDim)) plinthePrixStr = "950"
+    }
+
     fun applyDimensionAutoSpecs(rawDim: String) {
         dimension = rawDim
         if (initial == null) {
-            when {
-                isPlinthe8x60(rawDim) -> {
-                    pricingUnit = "piece"
-                    usine = ""
-                    m2CtnStr = "1.0"
-                    pcsStr = "15"
-                }
-                isPlinthe8x45(rawDim) -> {
-                    pricingUnit = "carton"
-                    usine = ""
-                    m2CtnStr = "1.0"
-                    pcsStr = "20"
-                }
-                isTile120x60(rawDim) -> {
-                    pricingUnit = "piece"
-                    m2CtnStr = "1.44"
-                    pcsStr = "2"
-                }
-                isTile60x60(rawDim) -> {
-                    pricingUnit = "carton"
-                    m2CtnStr = "1.44"
-                    pcsStr = "4"
-                    plinthePrixStr = "250"
-                }
-                isTile45x45(rawDim) -> {
-                    pricingUnit = "carton"
-                    m2CtnStr = "1.42"
-                    pcsStr = "7"
-                    plinthePrixStr = "950"
-                }
-            }
+            applySmartPackagingSpecs(rawDim, usine, name)
         }
     }
 
@@ -2407,7 +2791,11 @@ private fun ProductFicheDialog(
                             FilterChip(
                                 selected = selectedFac,
                                 onClick = {
-                                    usine = if (selectedFac) "" else fac
+                                    val nextUsine = if (selectedFac) "" else fac
+                                    usine = nextUsine
+                                    if (initial == null && nextUsine.isNotBlank()) {
+                                        applySmartPackagingSpecs(dimension, nextUsine, name)
+                                    }
                                     showKeypad = false
                                 },
                                 label = { Text(fac, fontWeight = FontWeight.Bold) },
@@ -2609,38 +2997,104 @@ private fun ProductFicheDialog(
                     )
                 }
 
-                NumericDisplayField(
-                    label = "Colisage (m² / Carton)",
-                    value = m2CtnStr,
-                    isActive = showKeypad && activeField == FicheNumField.M2_CTN,
-                    onSelect = { activeField = FicheNumField.M2_CTN; isPristine = true; showKeypad = true; showAlphaKeypad = false },
-                    onClear = { m2CtnStr = ""; isPristine = false },
-                    suffix = "m²/ctn",
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "fiche_m2ctn_field"
-                )
+                if (pricingUnit != "piece") {
+                    NumericDisplayField(
+                        label = "Colisage (m² / Carton)",
+                        value = m2CtnStr,
+                        isActive = showKeypad && activeField == FicheNumField.M2_CTN,
+                        onSelect = { activeField = FicheNumField.M2_CTN; isPristine = true; showKeypad = true; showAlphaKeypad = false },
+                        onClear = { m2CtnStr = ""; isPristine = false },
+                        suffix = "m²/ctn",
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "fiche_m2ctn_field"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val parsedColis = m2CtnStr.replace(',', '.').toDoubleOrNull() ?: 0.0
+                        STANDARD_USER_COLISAGES.forEach { preset ->
+                            val isSel = kotlin.math.abs(parsedColis - preset) < 0.005
+                            FilterChip(
+                                selected = isSel,
+                                onClick = {
+                                    m2CtnStr = formatM2(preset)
+                                    showKeypad = false
+                                },
+                                label = { Text(formatM2(preset), fontWeight = FontWeight.Black) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Cyan500,
+                                    selectedLabelColor = OnGold,
+                                    containerColor = Slate950,
+                                    labelColor = Slate200
+                                ),
+                                modifier = Modifier.testTag("fiche_colisage_chip_${formatM2(preset).replace(".", "_")}")
+                            )
+                        }
+                    }
+                }
+
+                // Palette capacity & Pieces per carton (editable per article for Limouzine, CMC, FCM, 120/60, Motifs...)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumericDisplayField(
+                        label = if (pricingUnit == "piece") "Pièces / Palette" else "Cartons / Palette",
+                        value = unitsPerPaletteStr,
+                        isActive = showKeypad && activeField == FicheNumField.UNITS_PALETTE,
+                        onSelect = { activeField = FicheNumField.UNITS_PALETTE; isPristine = true; showKeypad = true; showAlphaKeypad = false },
+                        onClear = { unitsPerPaletteStr = ""; isPristine = false },
+                        suffix = if (pricingUnit == "piece") "pc/pal" else "crt/pal",
+                        accentColor = Amber500,
+                        modifier = Modifier.weight(1f),
+                        testTag = "fiche_units_palette_field"
+                    )
+                    NumericDisplayField(
+                        label = "Pièces / Carton",
+                        value = pcsStr,
+                        isActive = showKeypad && activeField == FicheNumField.PCS_CTN,
+                        onSelect = { activeField = FicheNumField.PCS_CTN; isPristine = true; showKeypad = true; showAlphaKeypad = false },
+                        onClear = { pcsStr = ""; isPristine = false },
+                        suffix = "pc/ctn",
+                        accentColor = Cyan500,
+                        modifier = Modifier.weight(1f),
+                        testTag = "fiche_pcs_carton_field"
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val parsedColis = m2CtnStr.replace(',', '.').toDoubleOrNull() ?: 0.0
-                    STANDARD_USER_COLISAGES.forEach { preset ->
-                        val isSel = kotlin.math.abs(parsedColis - preset) < 0.005
+                    Text("Pal:", style = MaterialTheme.typography.labelSmall, color = Amber300, fontWeight = FontWeight.Black)
+                    listOf(36, 48, 70, 71, 72).forEach { palPreset ->
+                        val isSel = unitsPerPaletteStr.toIntOrNull() == palPreset
                         FilterChip(
                             selected = isSel,
-                            onClick = {
-                                m2CtnStr = formatM2(preset)
-                                showKeypad = false
-                            },
-                            label = { Text(formatM2(preset), fontWeight = FontWeight.Black) },
+                            onClick = { unitsPerPaletteStr = palPreset.toString(); showKeypad = false },
+                            label = { Text("$palPreset", fontWeight = FontWeight.Black) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Amber500,
+                                selectedLabelColor = OnGold,
+                                containerColor = Slate950,
+                                labelColor = Amber300
+                            ),
+                            modifier = Modifier.testTag("fiche_pal_preset_$palPreset")
+                        )
+                    }
+                    Text("Pc/ctn:", style = MaterialTheme.typography.labelSmall, color = Cyan300, fontWeight = FontWeight.Black)
+                    listOf(4, 6, 8, 10).forEach { pcPreset ->
+                        val isSel = pcsStr.toIntOrNull() == pcPreset
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { pcsStr = pcPreset.toString(); showKeypad = false },
+                            label = { Text("$pcPreset", fontWeight = FontWeight.Black) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Cyan500,
                                 selectedLabelColor = OnGold,
                                 containerColor = Slate950,
-                                labelColor = Slate200
+                                labelColor = Cyan300
                             ),
-                            modifier = Modifier.testTag("fiche_colisage_chip_${formatM2(preset).replace(".", "_")}")
+                            modifier = Modifier.testTag("fiche_pcs_preset_$pcPreset")
                         )
                     }
                 }
@@ -2761,13 +3215,13 @@ private fun ProductFicheDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
-                                    text = "Créer Motifs Cuisine / Douche / Mozaik",
+                                    text = "Créer Motifs (Douche / Cuisine selon couleur)",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = if (autoCreateMotifs) Cyan300 else Slate100,
                                     fontWeight = FontWeight.Black
                                 )
                                 Text(
-                                    text = "Ajoute les motifs vendus à la pièce (sans doublon Clair/Foncé)",
+                                    text = "Sans motif sur 30/60 uni, Douche seule pour Rose/Bleu, sans Mozaik auto",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Slate400
                                 )
@@ -2862,6 +3316,8 @@ private fun ProductFicheDialog(
                         onKeyPress = { key ->
                             val cur = when (activeField) {
                                 FicheNumField.M2_CTN -> m2CtnStr
+                                FicheNumField.PCS_CTN -> pcsStr
+                                FicheNumField.UNITS_PALETTE -> unitsPerPaletteStr
                                 FicheNumField.PRIX -> prixStr
                                 FicheNumField.PRIX_PIECE -> prixPieceStr
                                 FicheNumField.PRIX_ACHAT -> prixAchatStr
@@ -2871,6 +3327,8 @@ private fun ProductFicheDialog(
                             val (next, nextPristine) = applyKeypadInput(cur, key, activeField.decimal, isPristine)
                             when (activeField) {
                                 FicheNumField.M2_CTN -> m2CtnStr = next
+                                FicheNumField.PCS_CTN -> pcsStr = next
+                                FicheNumField.UNITS_PALETTE -> unitsPerPaletteStr = next
                                 FicheNumField.PRIX -> prixStr = next
                                 FicheNumField.PRIX_PIECE -> prixPieceStr = next
                                 FicheNumField.PRIX_ACHAT -> prixAchatStr = next
@@ -2933,7 +3391,8 @@ private fun ProductFicheDialog(
                                             prixPiece = (prixPieceStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
                                             bain = "",
                                             calibre = "",
-                                            prixGros = 0.0
+                                            prixGros = 0.0,
+                                            unitsPerPalette = (unitsPerPaletteStr.toIntOrNull() ?: 0).coerceAtLeast(0)
                                         ),
                                         isEligibleForAutoPlinthe && autoCreatePlinthe,
                                         plinthePrixVal,

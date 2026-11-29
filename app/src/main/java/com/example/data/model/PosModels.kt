@@ -31,7 +31,8 @@ data class TileProduct(
     val prixPiece: Double = 0.0,
     val bain: String = "",
     val calibre: String = "",
-    val prixGros: Double = 0.0
+    val prixGros: Double = 0.0,
+    val unitsPerPalette: Int = 0 // cartons/palette (ou pièces/palette si pricingUnit == "piece")
 ) {
     val isSoldByPiece: Boolean get() = pricingUnit == "piece"
 }
@@ -2158,19 +2159,26 @@ fun resolveDefaultPricingUnitForDimension(dimension: String): String = when {
  * - 80/80: vendu par pièce
  * - 15/60: 1.00 m²/carton
  */
-fun resolveDefaultColisage(dimension: String, usine: String = ""): Double {
+fun resolveDefaultColisage(dimension: String, usine: String = "", name: String = ""): Double {
     val normDim = normalizeDimensionKey(dimension)
     val normUsine = normalizeSearchText(usine)
+    val normName = normalizeSearchText(name)
+    val isLimouzine = normName.contains("limouzine") || normName.contains("limousine") || normUsine.contains("limouzine")
+    val isCmc = normUsine.contains("cmc") || normName.contains("cmc")
+    val isFcm = normUsine.contains("fcm") || normUsine.contains("fc maleh") || normName.contains("fcm")
+    if (isLimouzine) return 1.44
+    if (isCmc) return 1.00
     return when (normDim) {
         "60/60" -> 1.44
         "45/45" -> when {
-            normUsine.contains("cmc") -> 1.00
+            isCmc -> 1.00
             normUsine.contains("cbm") || normUsine.contains("safcer") -> 1.45
             normUsine.contains("bcram") || normUsine.contains("bati") || normUsine.contains("ncm") || normUsine.contains("nova") -> 1.42
             else -> 1.42
         }
         "30/65" -> 1.17
         "30/60" -> when {
+            isFcm -> 1.08
             normUsine.contains("bordj") -> 1.44
             normUsine.contains("ncm") -> 1.26
             else -> 1.08
@@ -2183,6 +2191,129 @@ fun resolveDefaultColisage(dimension: String, usine: String = ""): Double {
         "33/33", "30/30" -> 1.44
         else -> 1.44
     }
+}
+
+/**
+ * Real-world depot palette capacity rules:
+ * - 120/60: 70 pièces / palette (vendu en pièce)
+ * - LIMOUZINE (30/60): 48 cartons / palette (1.44 m²/crt, 8 pièces/crt)
+ * - CMC: 72 cartons / palette (1.00 m²/crt)
+ * - 60/60: 36 cartons / palette (1.44 m²/crt)
+ * - FCM (30/60 = 1.08 m², 30/65 = 1.17 m²): 71 cartons / palette
+ */
+fun resolveDefaultUnitsPerPalette(
+    dimension: String,
+    usine: String = "",
+    name: String = "",
+    pricingUnit: String = "carton"
+): Int {
+    val normDim = normalizeDimensionKey(dimension)
+    val normUsine = normalizeSearchText(usine)
+    val normName = normalizeSearchText(name)
+    if (normName.contains("motif") || isPlinthe8x60(dimension) || isPlinthe8x45(dimension) ||
+        isFrise10x60(dimension) || isCordonDimension(dimension)
+    ) {
+        return 0
+    }
+    return when {
+        isTile120x60(dimension) -> 70
+        normName.contains("limouzine") || normName.contains("limousine") || normUsine.contains("limouzine") -> 48
+        normUsine.contains("cmc") || normName.contains("cmc") -> 72
+        normUsine.contains("fcm") || normUsine.contains("fc maleh") || normName.contains("fcm") -> 71
+        normDim == "60/60" -> 36
+        normDim == "30/65" -> 71
+        normDim == "30/60" && normUsine.contains("bordj") -> 48
+        normDim == "45/45" -> 52
+        pricingUnit == "piece" -> 0
+        else -> 0
+    }
+}
+
+fun resolveDefaultPcsPerCarton(dimension: String, usine: String = "", name: String = "", currentPcs: Int = 0): Int {
+    val normDim = normalizeDimensionKey(dimension)
+    val normUsine = normalizeSearchText(usine)
+    val normName = normalizeSearchText(name)
+    if (normName.contains("motif")) {
+        // Motifs come in cartons of 6, 8, or 10 depending on factory — keep existing valid value
+        return if (currentPcs in 1..20) currentPcs else 8
+    }
+    if (normName.contains("limouzine") || normName.contains("limousine") || normUsine.contains("limouzine")) {
+        return 8
+    }
+    if (currentPcs > 1) return currentPcs
+    return when (normDim) {
+        "120/60", "60/120" -> 2
+        "60/60" -> 4
+        "80/80" -> 2
+        "45/45" -> if (normUsine.contains("cmc") || normName.contains("cmc")) 5 else 7
+        "30/60" -> if (normUsine.contains("bordj")) 8 else 6
+        "30/65" -> 6
+        "45/90" -> 3
+        else -> currentPcs.coerceAtLeast(1)
+    }
+}
+
+fun resolveEffectiveUnitsPerPalette(product: TileProduct): Int {
+    return if (product.unitsPerPalette > 0) {
+        product.unitsPerPalette
+    } else {
+        resolveDefaultUnitsPerPalette(product.dimension, product.usine, product.name, product.pricingUnit)
+    }
+}
+
+fun applyDepotPackagingRules(product: TileProduct): TileProduct {
+    val normDim = normalizeDimensionKey(product.dimension)
+    val normName = normalizeSearchText(product.name)
+    val normUsine = normalizeSearchText(product.usine)
+    val isMotif = normName.contains("motif") || product.id.startsWith("p_motif_")
+    val is120x60 = isTile120x60(product.dimension)
+    val is80x80 = normDim == "80/80"
+    val isLimouzine = normName.contains("limouzine") || normName.contains("limousine") || normUsine.contains("limouzine")
+    val isCmc = normUsine.contains("cmc") || normName.contains("cmc")
+    val isFcm = normUsine.contains("fcm") || normUsine.contains("fc maleh") || normName.contains("fcm")
+
+    val nextUnit = when {
+        is120x60 || is80x80 || isMotif -> "piece"
+        isPlinthe8x60(product.dimension) || isFrise10x60(product.dimension) || isCordonDimension(product.dimension) -> "piece"
+        isPlinthe8x45(product.dimension) -> "carton"
+        else -> product.pricingUnit.ifBlank { "carton" }
+    }
+
+    val nextM2 = when {
+        is120x60 || is80x80 || isMotif -> if (product.m2Carton > 0.01) product.m2Carton else 1.0
+        isLimouzine -> 1.44
+        isCmc -> 1.00
+        normDim == "60/60" -> 1.44
+        isFcm && normDim == "30/60" -> 1.08
+        isFcm && normDim == "30/65" -> 1.17
+        normDim == "30/65" -> 1.17
+        else -> product.m2Carton.coerceAtLeast(0.01)
+    }
+
+    val nextPcs = when {
+        isLimouzine -> 8
+        isMotif -> if (product.pcs in 1..20) product.pcs else 8
+        else -> resolveDefaultPcsPerCarton(product.dimension, product.usine, product.name, product.pcs)
+    }
+
+    val defaultPal = resolveDefaultUnitsPerPalette(product.dimension, product.usine, product.name, nextUnit)
+    val nextPal = when {
+        product.unitsPerPalette > 0 -> product.unitsPerPalette
+        else -> defaultPal
+    }
+
+    val nextPrixPiece = when {
+        nextUnit == "piece" && product.prixPiece <= 0.0 && product.prix > 0.0 -> product.prix
+        else -> product.prixPiece
+    }
+
+    return product.copy(
+        pricingUnit = nextUnit,
+        m2Carton = nextM2,
+        pcs = nextPcs,
+        unitsPerPalette = nextPal,
+        prixPiece = nextPrixPiece
+    )
 }
 
 /**
@@ -3262,6 +3393,133 @@ private fun formatMotifTitleWord(token: String): String {
     }
 }
 
+private val SIMPLE_UNI_COLOR_TOKENS = setOf(
+    "blanc", "blanche", "white",
+    "rose", "pink",
+    "bleu", "bleue", "blue", "ciel", "marine", "azur",
+    "noir", "noire", "black",
+    "beige", "creme", "ivoire",
+    "gris", "grise", "grey", "gray",
+    "clair", "claire", "fonce", "foncee",
+    "uni", "lisse", "simple", "mat", "brillant", "brillante",
+    "rectifie", "rectifiee", "poli", "polie", "extra", "relief", "3d",
+    "faience", "mur", "sol", "1er", "2eme", "choix", "30", "60"
+)
+
+fun isSimpleUniColor30x60(name: String, dimension: String, usine: String = ""): Boolean {
+    if (normalizeDimensionKey(dimension) != "30/60") return false
+    val base = extractMotifBaseKey(name, dimension, usine)
+    val tokens = normalizeSearchText(base)
+        .split(' ')
+        .filter { it.isNotBlank() && it != "/" && it != "-" }
+    if (tokens.isEmpty()) return true
+    return tokens.all { it in SIMPLE_UNI_COLOR_TOKENS }
+}
+
+fun isRoseModel(name: String, colorName: String = ""): Boolean {
+    val words = normalizeSearchText("$name $colorName").split(' ').toSet()
+    return "rose" in words || "pink" in words
+}
+
+fun isBlueModel(name: String, colorName: String = ""): Boolean {
+    val words = normalizeSearchText("$name $colorName").split(' ').toSet()
+    return "bleu" in words || "bleue" in words || "blue" in words || "azur" in words
+}
+
+/**
+ * Returns true for auto-generated or invalid catalog motifs that should be removed per user catalog rules:
+ * - Simple uni-color 30/60 models (Blanc, Rose, Bleu, Noir, Beige, Gris — Clair or Foncé) have NO motifs
+ * - Rose models have NO Motif Cuisine
+ * - Bleu models have ONLY Douche (NO Cuisine, NO Mosaïque)
+ * - Blanket auto-generated Mosaïque (Mozaik) entries are removed so user keeps only manually chosen mosaics
+ */
+fun shouldDeleteInvalidCatalogMotif(product: TileProduct): Boolean {
+    val normName = normalizeSearchText(product.name)
+    val words = normName.split(' ').toSet()
+    val isMotif = product.id.startsWith("p_motif_") || "motif" in words || "motifs" in words
+    if (!isMotif) return false
+
+    val isMozaik = product.id.endsWith("_mozaik") ||
+        "mozaik" in words || "mosaik" in words || "mosaic" in words || "mosaique" in words
+    if (isMozaik) return true
+
+    if (isSimpleUniColor30x60(product.name, product.dimension, product.usine)) {
+        return true
+    }
+
+    val isCuisine = "cuisine" in words
+    if (isCuisine && (isRoseModel(product.name, product.colorName) || isBlueModel(product.name, product.colorName))) {
+        return true
+    }
+    return false
+}
+
+enum class FaienceTone { CLAIR, FONCE, NONE }
+
+fun detectFaienceTone(product: TileProduct): FaienceTone {
+    val words = normalizeSearchText("${product.name} ${product.colorName}").split(' ').toSet()
+    val hasClair = "clair" in words || "claire" in words
+    val hasFonce = "fonce" in words || "foncee" in words
+    return when {
+        hasClair && !hasFonce -> FaienceTone.CLAIR
+        hasFonce && !hasClair -> FaienceTone.FONCE
+        else -> FaienceTone.NONE
+    }
+}
+
+fun extractTonePairBaseKey(product: TileProduct): String {
+    val stripped = extractMotifBaseKey(product.name, product.dimension, product.usine)
+    return normalizeSearchText(stripped)
+}
+
+fun isFaienceWallTile(product: TileProduct): Boolean {
+    if (product.isSoldByPiece) return false
+    val normName = normalizeSearchText(product.name)
+    if (normName.contains("motif") || normName.contains("plinthe") || normName.contains("frise") || normName.contains("cordon")) {
+        return false
+    }
+    val dimKey = normalizeDimensionKey(product.dimension)
+    return product.categorie.equals("faience", ignoreCase = true) ||
+        dimKey in setOf("30/60", "30/65", "25/60", "25/70", "25/50", "20/60", "20/50", "30/90")
+}
+
+/**
+ * Finds the paired CLAIR <-> FONCE companion tile for a faience model (e.g., HOGAR BEIGE CLAIR <-> HOGAR BEIGE FONCE).
+ */
+fun findPairedToneCompanion(product: TileProduct, allProducts: List<TileProduct>): TileProduct? {
+    if (!isFaienceWallTile(product)) return null
+    val tone = detectFaienceTone(product)
+    if (tone == FaienceTone.NONE) return null
+    val wantedTone = if (tone == FaienceTone.CLAIR) FaienceTone.FONCE else FaienceTone.CLAIR
+    val targetDim = normalizeDimensionKey(product.dimension)
+    val targetBase = extractTonePairBaseKey(product)
+    if (targetBase.isBlank()) return null
+    val targetUsine = normalizeSearchText(product.usine)
+
+    val candidates = allProducts.filter { candidate ->
+        candidate.id != product.id &&
+            isFaienceWallTile(candidate) &&
+            normalizeDimensionKey(candidate.dimension) == targetDim &&
+            detectFaienceTone(candidate) == wantedTone &&
+            extractTonePairBaseKey(candidate) == targetBase
+    }
+    if (candidates.isEmpty()) return null
+    return candidates.firstOrNull { normalizeSearchText(it.usine) == targetUsine } ?: candidates.first()
+}
+
+fun findMatchingMotifsForFaience(product: TileProduct, allProducts: List<TileProduct>): List<TileProduct> {
+    if (!isFaienceWallTile(product)) return emptyList()
+    val targetDim = normalizeDimensionKey(product.dimension)
+    val targetBase = extractTonePairBaseKey(product)
+    if (targetBase.isBlank()) return emptyList()
+    return allProducts.filter { candidate ->
+        val normName = normalizeSearchText(candidate.name)
+        (normName.contains("motif") || candidate.id.startsWith("p_motif_")) &&
+            normalizeDimensionKey(candidate.dimension) == targetDim &&
+            extractTonePairBaseKey(candidate) == targetBase
+    }
+}
+
 fun buildMotifProductsForProduct(
     source: TileProduct,
     existingProducts: List<TileProduct>
@@ -3273,6 +3531,10 @@ fun buildMotifProductsForProduct(
     val normName = normalizeSearchText(source.name)
     val nameWords = normName.split(' ').toSet()
     if (nameWords.any { it in MOTIF_SKIP_TOKENS } || EDGE_CC_TOKEN_REGEX.containsMatchIn(source.name)) {
+        return emptyList()
+    }
+    // Simple uni-color 30/60 tiles (Blanc, Rose, Bleu, Noir, Beige, Gris — Clair or Foncé) have NO motifs
+    if (isSimpleUniColor30x60(source.name, source.dimension, source.usine)) {
         return emptyList()
     }
 
@@ -3297,15 +3559,21 @@ fun buildMotifProductsForProduct(
         }
     }
 
+    // Rose & Bleu models only get Douche (no Cuisine, no Mozaik); other models get Cuisine + Douche (no blanket Mozaik)
+    val allowedKinds = when {
+        isBlueModel(source.name, source.colorName) -> listOf("Douche")
+        isRoseModel(source.name, source.colorName) -> listOf("Douche")
+        else -> listOf("Cuisine", "Douche")
+    }
+
     val safeSlugBase = normBaseKey.replace(' ', '_').replace(Regex("""[^a-z0-9_]"""), "")
     val safeDimSlug = dimKey.replace('/', '_')
-    return listOf("Cuisine", "Douche", "Mozaik").mapNotNull { kind ->
+    return allowedKinds.mapNotNull { kind ->
         if (hasExistingMotif(kind)) null
         else {
             val kindSlug = kind.lowercase(Locale.ROOT)
             val motifName = "Motif $dimDisplay $prettyBase $kind"
             val semanticColor = when (kindSlug) {
-                "mozaik" -> "#7C3AED"
                 "douche" -> "#0284C7"
                 else -> "#D97706"
             }
@@ -3327,7 +3595,8 @@ fun buildMotifProductsForProduct(
                 categorie = "faience",
                 description = "$motifName — Décor assorti $dimDisplay",
                 pricingUnit = "piece",
-                prixPiece = 450.0
+                prixPiece = 450.0,
+                unitsPerPalette = 0
             )
         }
     }

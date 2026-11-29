@@ -177,7 +177,6 @@ import com.example.ui.components.PosCartPanel
 import com.example.ui.components.PosCompactBottomFilterDrawer
 import com.example.ui.components.ProductPhotoLightboxDialog
 import com.example.ui.components.SuppressSystemSoftKeyboard
-import com.example.ui.components.VoiceOrderAssistantDialog
 import com.example.ui.components.applyAlphanumericKeypadInput
 import com.example.ui.components.applyKeypadInput
 import com.example.ui.components.applyKeypadQuickDelta
@@ -319,7 +318,6 @@ fun PosScreen(
     var showDiversDialog by remember { mutableStateOf(false) }
     var showGuidedArticleLibre by remember { mutableStateOf(false) }
     var showGuidedAccessoryLibre by remember { mutableStateOf(false) }
-    var showVoiceOrderAssistant by remember { mutableStateOf(false) }
     var lastCreatedTileContext by remember { mutableStateOf<ActiveTileContext?>(null) }
     var editingFreeLine by remember { mutableStateOf<FreeLineItem?>(null) }
     var quickEditCartItem by remember { mutableStateOf<CartItem?>(null) }
@@ -355,72 +353,95 @@ fun PosScreen(
     }
 
     val catalogById = effectiveIndex.byId
-    val queryTokens = remember(searchQuery) {
-        normalizeSearchText(searchQuery).split(' ').filter { it.isNotBlank() }
-    }
-
     val selectedFinitionCombined = remember(selectedFinitions) {
         if (selectedFinitions.isEmpty()) "Toutes" else selectedFinitions.joinToString(" + ")
     }
 
-    val facets = remember(
-        effectiveIndex, queryTokens, selectedDimension, selectedUsine, selectedFinitionCombined, selectedColor, selectedAccessory
-    ) {
-        effectiveIndex.computeAvailableFacets(
-            queryTokens = queryTokens,
-            selectedDimension = selectedDimension,
-            selectedUsine = selectedUsine,
-            selectedFinition = selectedFinitionCombined,
-            selectedColor = selectedColor,
-            selectedAccessory = selectedAccessory
+    // Off-main-thread filtering, faceting, and sorting so typing & scrolling never freeze the UI
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            debouncedQuery = ""
+        } else {
+            delay(75L)
+            debouncedQuery = searchQuery
+        }
+    }
+
+    val queryTokens = remember(debouncedQuery) {
+        normalizeSearchText(debouncedQuery).split(' ').filter { it.isNotBlank() }
+    }
+
+    var facets by remember(effectiveIndex) {
+        mutableStateOf(
+            effectiveIndex.computeAvailableFacets(
+                queryTokens = emptyList(),
+                selectedDimension = "Toutes",
+                selectedUsine = "Toutes",
+                selectedFinition = "Toutes",
+                selectedColor = "Toutes",
+                selectedAccessory = "Tous"
+            )
         )
     }
+    var sortedProducts by remember(effectiveIndex) { mutableStateOf(products) }
+
+    LaunchedEffect(
+        effectiveIndex, queryTokens, selectedDimension, selectedUsine, selectedFinitionCombined, selectedColor, selectedAccessory, sortMode
+    ) {
+        val (computedFacets, computedSorted) = withContext(Dispatchers.Default) {
+            val nextFacets = effectiveIndex.computeAvailableFacets(
+                queryTokens = queryTokens,
+                selectedDimension = selectedDimension,
+                selectedUsine = selectedUsine,
+                selectedFinition = selectedFinitionCombined,
+                selectedColor = selectedColor,
+                selectedAccessory = selectedAccessory
+            )
+            val filtered = effectiveIndex.filter(
+                queryTokens = queryTokens,
+                selectedDimension = selectedDimension,
+                selectedUsine = selectedUsine,
+                selectedFinition = selectedFinitionCombined,
+                selectedColor = selectedColor,
+                selectedAccessory = selectedAccessory
+            )
+            val sorted = when (sortMode) {
+                PosSortMode.DEFAULT -> filtered
+                PosSortMode.COLOR -> filtered.sortedWith(
+                    compareBy<TileProduct> {
+                        colorSortRank(it, effectiveIndex.designationById[it.id] ?: it.name)
+                    }.thenBy { normalizeDimensionKey(it.dimension) }
+                        .thenBy { (effectiveIndex.designationById[it.id] ?: it.name).lowercase(Locale.ROOT) }
+                )
+                PosSortMode.PRICE_ASC -> filtered.sortedBy {
+                    if (it.isSoldByPiece && it.prixPiece > 0.0) it.prixPiece else it.prix
+                }
+                PosSortMode.NAME_AZ -> filtered.sortedBy {
+                    (effectiveIndex.designationById[it.id] ?: it.name).lowercase(Locale.ROOT)
+                }
+            }
+            nextFacets to sorted
+        }
+        facets = computedFacets
+        sortedProducts = computedSorted
+    }
+
     val dimensions = facets.dimensions
     val accessoryOptions = facets.accessories
     val usines = facets.usines
     val finitions = facets.finitions
     val colorOptions = facets.colors
 
-    val filteredProducts = remember(
-        effectiveIndex, queryTokens, selectedDimension, selectedUsine, selectedFinitionCombined, selectedColor, selectedAccessory
-    ) {
-        effectiveIndex.filter(
-            queryTokens = queryTokens,
-            selectedDimension = selectedDimension,
-            selectedUsine = selectedUsine,
-            selectedFinition = selectedFinitionCombined,
-            selectedColor = selectedColor,
-            selectedAccessory = selectedAccessory
-        )
-    }
-
-    val sortedProducts = remember(filteredProducts, sortMode, effectiveIndex) {
-        when (sortMode) {
-            PosSortMode.DEFAULT -> filteredProducts
-            PosSortMode.COLOR -> filteredProducts.sortedWith(
-                compareBy<TileProduct> {
-                    colorSortRank(it, effectiveIndex.designationById[it.id] ?: it.name)
-                }.thenBy { normalizeDimensionKey(it.dimension) }
-                    .thenBy { (effectiveIndex.designationById[it.id] ?: it.name).lowercase(Locale.ROOT) }
-            )
-            PosSortMode.PRICE_ASC -> filteredProducts.sortedBy {
-                if (it.isSoldByPiece && it.prixPiece > 0.0) it.prixPiece else it.prix
-            }
-            PosSortMode.NAME_AZ -> filteredProducts.sortedBy {
-                (effectiveIndex.designationById[it.id] ?: it.name).lowercase(Locale.ROOT)
-            }
-        }
-    }
-
     var searchSuggestions by remember { mutableStateOf<List<SearchCorrectionSuggestion>>(emptyList()) }
-    LaunchedEffect(searchQuery, filteredProducts.size, effectiveIndex) {
-        if (searchQuery.trim().length < 2 || filteredProducts.isNotEmpty()) {
+    LaunchedEffect(debouncedQuery, sortedProducts.size, effectiveIndex) {
+        if (debouncedQuery.trim().length < 2 || sortedProducts.isNotEmpty()) {
             searchSuggestions = emptyList()
             return@LaunchedEffect
         }
-        delay(160L)
+        delay(120L)
         searchSuggestions = withContext(Dispatchers.Default) {
-            suggestSearchCorrections(searchQuery, products, effectiveIndex.searchPairs, effectiveIndex.vocabulary)
+            suggestSearchCorrections(debouncedQuery, products, effectiveIndex.searchPairs, effectiveIndex.vocabulary)
         }
     }
 
@@ -490,7 +511,28 @@ fun PosScreen(
                     .fillMaxHeight()
                     .imePadding()
             ) {
-                // Ultra-slim Top Showroom Header Bar (elevated obsidian-indigo with subtle gold hairline)
+                // Reinvented Fast POS Top Command Bar: Search + Filtres + Single-Row Quick Formats/Actions
+                val applySmartFilterUpdate: (String, String, String, Set<String>, String, String) -> Unit = { nextDim, nextAcc, nextUsine, nextFins, nextColor, changed ->
+                    var dim = nextDim
+                    var acc = nextAcc
+                    var usine = nextUsine
+                    var fins = nextFins
+                    var color = nextColor
+                    val finsCombined = if (fins.isEmpty()) "Toutes" else fins.joinToString(" + ")
+                    if (effectiveIndex.entries.isNotEmpty() && effectiveIndex.filter(queryTokens, dim, usine, finsCombined, color, acc).isEmpty()) {
+                        dim = if (changed == "dim") nextDim else "Toutes"
+                        acc = if (changed == "acc") nextAcc else "Tous"
+                        usine = if (changed == "usine") nextUsine else "Toutes"
+                        fins = if (changed == "finition") nextFins else emptySet()
+                        color = if (changed == "color") nextColor else "Toutes"
+                    }
+                    selectedDimension = dim
+                    selectedAccessory = acc
+                    selectedUsine = usine
+                    selectedFinitions = fins
+                    selectedColor = color
+                }
+
                 Surface(
                     color = showroomPanelBg,
                     border = BorderStroke(1.dp, showroomBorder)
@@ -499,30 +541,32 @@ fun PosScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
-                                horizontal = if (isNarrow) 10.dp else 12.dp,
-                                vertical = if (isCompactHeight) 4.dp else 6.dp
+                                horizontal = if (isNarrow) 8.dp else 10.dp,
+                                vertical = if (isCompactHeight) 5.dp else 7.dp
                             ),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (editingInvoice != null) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = Amber950,
-                                border = BorderStroke(1.5.dp, Amber500)
+                                border = BorderStroke(1.4.dp, Amber500)
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = "Modification Facture #${editingInvoice.reference}",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.labelLarge,
                                         color = Amber300,
                                         fontWeight = FontWeight.Black,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     TextButton(onClick = onClearCart) {
                                         Text("Annuler", color = Rose400, fontWeight = FontWeight.Black)
@@ -531,198 +575,330 @@ fun PosScreen(
                             }
                         }
 
+                        // Row 1: Fast POS Search + Filtres Toggle + View/Sort Controls
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = if (isNarrow) "Showroom" else "Catalogue Showroom",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = Slate100,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(7.dp),
-                                    color = Amber950,
-                                    border = BorderStroke(1.dp, Amber500.copy(alpha = 0.45f))
-                                ) {
+                            ClearableOutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = {
                                     Text(
-                                        text = "${filteredProducts.size}/${products.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Amber300,
-                                        fontWeight = FontWeight.Black,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        "Rechercher • Ex: hogar, 60 bati, 120...",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Amber400) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(searchFocusRequester)
+                                    .testTag("pos_search_input")
+                            )
+
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (filtersExpanded || activeFilterCount > 0) Amber950 else Slate850,
+                                border = BorderStroke(
+                                    1.3.dp,
+                                    if (filtersExpanded || activeFilterCount > 0) Amber500 else Slate700
+                                ),
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { filtersExpanded = !filtersExpanded }
+                                    .testTag("pos_toggle_filters_btn")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FilterList,
+                                        contentDescription = "Filtres",
+                                        tint = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate200,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    if (!isNarrow || activeFilterCount > 0) {
+                                        Text(
+                                            text = if (activeFilterCount > 0) "($activeFilterCount)" else "Filtres",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate100,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (filtersExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (filtersExpanded) "Masquer" else "Afficher",
+                                        tint = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate400,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-                                if (hasActiveFilter) {
-                                    Surface(
-                                        shape = RoundedCornerShape(7.dp),
-                                        color = Rose950,
-                                        border = BorderStroke(1.dp, Rose500.copy(alpha = 0.55f)),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .clickable {
-                                                searchQuery = ""
-                                                selectedDimension = "Toutes"
-                                                selectedUsine = "Toutes"
-                                                selectedFinitions = emptySet()
-                                                selectedColor = "Toutes"
-                                                selectedAccessory = "Tous"
-                                            }
-                                            .testTag("pos_reset_filters_btn")
+                            }
+                        }
+
+                        // Row 2: Single-line Horizontal Quick-Access Strip (Dimensions + Motif + Trier + Grille/Liste + Attente)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (hasActiveFilter) {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = Rose950,
+                                    border = BorderStroke(1.2.dp, Rose500),
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable {
+                                            searchQuery = ""
+                                            selectedDimension = "Toutes"
+                                            selectedUsine = "Toutes"
+                                            selectedFinitions = emptySet()
+                                            selectedColor = "Toutes"
+                                            selectedAccessory = "Tous"
+                                        }
+                                        .testTag("pos_reset_filters_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Réinitialiser", tint = Rose300, modifier = Modifier.size(14.dp))
+                                        Text("Réinit.", style = MaterialTheme.typography.labelSmall, color = Rose300, fontWeight = FontWeight.Black)
+                                    }
+                                }
+                            }
+
+                            // 1-tap quick format pills straight from the catalog
+                            val quickDims = remember(dimensions) {
+                                val preferred = listOf("30/60", "60/60", "45/45", "120/60", "30/65", "80/80", "45/90")
+                                val avail = dimensions.drop(1)
+                                val ordered = preferred.filter { p -> avail.any { normalizeDimensionKey(it) == p } }
+                                val extra = avail.filter { d -> ordered.none { it == normalizeDimensionKey(d) } }
+                                (ordered + extra).take(8)
+                            }
+                            quickDims.forEach { dimOpt ->
+                                val isSel = normalizeDimensionKey(selectedDimension) == normalizeDimensionKey(dimOpt) && selectedDimension != "Toutes"
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (isSel) Amber500 else Slate900,
+                                    border = BorderStroke(1.1.dp, if (isSel) BannerGold else Slate700),
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable {
+                                            val next = if (isSel) "Toutes" else dimOpt
+                                            applySmartFilterUpdate(next, if (next != "Toutes" && selectedAccessory.contains('/')) "Tous" else selectedAccessory, selectedUsine, selectedFinitions, selectedColor, "dim")
+                                        }
+                                        .testTag("pos_quick_dim_${dimOpt.replace('/', '_')}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
                                         Text(
-                                            text = "Réinit.",
+                                            text = dimOpt,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Rose400,
+                                            color = if (isSel) OnGold else Slate200,
                                             fontWeight = FontWeight.Black,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            maxLines = 1
                                         )
                                     }
                                 }
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (heldCarts.isNotEmpty()) {
+                            // Quick Motif pill
+                            val isMotifSel = selectedAccessory.equals("Motif", ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (isMotifSel) Purple500 else Slate900,
+                                border = BorderStroke(1.1.dp, if (isMotifSel) Purple300 else Purple500.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable {
+                                        val nextAcc = if (isMotifSel) "Tous" else "Motif"
+                                        applySmartFilterUpdate(selectedDimension, nextAcc, selectedUsine, selectedFinitions, selectedColor, "acc")
+                                    }
+                                    .testTag("pos_quick_motif_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Text(
+                                        text = "Motif",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isMotifSel) OnDark else Purple300,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            // Held carts pill
+                            if (heldCarts.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = Cyan950,
+                                    border = BorderStroke(1.2.dp, Cyan400),
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { showHeldCartsDialog = true }
+                                        .testTag("pos_held_carts_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Default.Pause, contentDescription = "Paniers en attente", tint = Cyan300, modifier = Modifier.size(14.dp))
+                                        Text("Attente (${heldCarts.size})", style = MaterialTheme.typography.labelSmall, color = Cyan300, fontWeight = FontWeight.Black)
+                                    }
+                                }
+                            }
+
+                            // Sort toggle pill
+                            val isSortActive = sortMode != PosSortMode.DEFAULT
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (isSortActive) Cyan950 else Slate900,
+                                border = BorderStroke(1.1.dp, if (isSortActive) Cyan400 else Slate700),
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { sortMode = sortMode.next() }
+                                    .testTag("pos_sort_toggle_btn")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Trier", tint = if (isSortActive) Cyan300 else Slate400, modifier = Modifier.size(15.dp))
+                                    Text(
+                                        text = if (isSortActive) sortMode.label else "Trier",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSortActive) Cyan300 else Slate200,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            // Grid / List segmented switch
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = Slate950,
+                                border = BorderStroke(1.dp, Slate700),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Surface(
-                                        shape = RoundedCornerShape(9.dp),
-                                        color = Cyan950,
-                                        border = BorderStroke(1.2.dp, Cyan400),
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isGridView) Amber500 else Slate950,
                                         modifier = Modifier
-                                            .heightIn(min = 36.dp)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .clickable { showHeldCartsDialog = true }
-                                            .testTag("pos_held_carts_btn")
+                                            .fillMaxHeight()
+                                            .clickable { isGridView = true }
+                                            .testTag("pos_view_grid_btn")
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
+                                            Icon(Icons.Default.GridView, contentDescription = "Vue Grille", tint = if (isGridView) OnGold else Slate400, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (!isGridView) Amber500 else Slate950,
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .clickable { isGridView = false }
+                                            .testTag("pos_view_list_btn")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
+                                            Icon(Icons.Default.TableRows, contentDescription = "Vue Liste", tint = if (!isGridView) OnGold else Slate400, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Collapsible Advanced Filter Drawer (Usine, Finitions, Couleur, Accessoires)
+                        PosCompactBottomFilterDrawer(
+                            expanded = filtersExpanded,
+                            dimensions = dimensions,
+                            selectedDimension = selectedDimension,
+                            onSelectDimension = { next ->
+                                val adjustedAcc = if (next != "Toutes" && selectedAccessory.contains('/')) "Tous" else selectedAccessory
+                                applySmartFilterUpdate(next, adjustedAcc, selectedUsine, selectedFinitions, selectedColor, "dim")
+                            },
+                            accessoryOptions = accessoryOptions,
+                            selectedAccessory = selectedAccessory,
+                            onSelectAccessory = { next ->
+                                val adjustedDim = if (next != "Tous" && next.contains('/')) "Toutes" else selectedDimension
+                                applySmartFilterUpdate(adjustedDim, next, selectedUsine, selectedFinitions, selectedColor, "acc")
+                            },
+                            usines = usines,
+                            selectedUsine = selectedUsine,
+                            onSelectUsine = { next ->
+                                applySmartFilterUpdate(selectedDimension, selectedAccessory, next, selectedFinitions, selectedColor, "usine")
+                            },
+                            finitions = finitions,
+                            selectedFinitions = selectedFinitions,
+                            onToggleFinition = { fin ->
+                                val normTarget = normalizeSearchText(fin)
+                                val existing = selectedFinitions.firstOrNull { normalizeSearchText(it) == normTarget }
+                                val nextFins = if (existing != null) selectedFinitions - existing else selectedFinitions + fin
+                                applySmartFilterUpdate(selectedDimension, selectedAccessory, selectedUsine, nextFins, selectedColor, "finition")
+                            },
+                            onClearFinitions = { selectedFinitions = emptySet() },
+                            colorOptions = colorOptions,
+                            colorHexMap = colorHexMap,
+                            selectedColor = selectedColor,
+                            onSelectColor = { next ->
+                                applySmartFilterUpdate(selectedDimension, selectedAccessory, selectedUsine, selectedFinitions, next, "color")
+                            }
+                        )
+
+                        if (searchSuggestions.isNotEmpty()) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pos_search_fuzzy_suggestions"),
+                                shape = RoundedCornerShape(10.dp),
+                                color = Amber950.copy(alpha = 0.85f),
+                                border = BorderStroke(1.dp, Amber500.copy(alpha = 0.7f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Voulez-vous dire :",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Amber300,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                    searchSuggestions.forEachIndexed { idx, sug ->
+                                        Surface(
+                                            onClick = { searchQuery = sug.suggestedQuery },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Amber500,
+                                            modifier = Modifier.testTag("pos_fuzzy_chip_$idx")
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Pause,
-                                                contentDescription = "Paniers en attente",
-                                                tint = Cyan300,
-                                                modifier = Modifier.size(14.dp)
-                                            )
                                             Text(
-                                                text = "Attente (${heldCarts.size})",
+                                                text = "${sug.suggestedQuery} (${sug.matchCount})",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Cyan300,
-                                                fontWeight = FontWeight.Black
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // 1-tap Voice & Natural-Language Order & Surface Assistant
-                                Surface(
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = Purple950,
-                                    border = BorderStroke(1.2.dp, Purple500),
-                                    modifier = Modifier
-                                        .heightIn(min = 32.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .clickable { showVoiceOrderAssistant = true }
-                                        .testTag("pos_ai_assistant_btn")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Mic,
-                                            contentDescription = "Assistant Commande IA",
-                                            tint = Purple300,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = if (isNarrow) "IA" else "IA Vocal",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Purple300,
-                                            fontWeight = FontWeight.Black,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                // 1-tap Sort toggle: Défaut → Couleur (groups same colors side-by-side) → Prix ↑ → A–Z
-                                val isSortActive = sortMode != PosSortMode.DEFAULT
-                                Surface(
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = if (isSortActive) Cyan950 else Slate950,
-                                    border = BorderStroke(
-                                        width = if (isSortActive) 1.3.dp else 1.dp,
-                                        color = if (isSortActive) Cyan400 else Slate800
-                                    ),
-                                    modifier = Modifier
-                                        .heightIn(min = 32.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .clickable { sortMode = sortMode.next() }
-                                        .testTag("pos_sort_toggle_btn")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Sort,
-                                            contentDescription = "Trier le catalogue",
-                                            tint = if (isSortActive) Cyan300 else Slate400,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = if (isSortActive) sortMode.label else "Trier",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isSortActive) Cyan300 else Slate200,
-                                            fontWeight = FontWeight.Black,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = Slate950,
-                                    border = BorderStroke(1.dp, Slate800)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (isGridView) Amber500 else Slate950,
-                                            modifier = Modifier
-                                                .clickable { isGridView = true }
-                                                .testTag("pos_view_grid_btn")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.GridView,
-                                                contentDescription = "Vue Grille",
-                                                tint = if (isGridView) OnGold else Slate400,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).size(17.dp)
-                                            )
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (!isGridView) Amber500 else Slate950,
-                                            modifier = Modifier
-                                                .clickable { isGridView = false }
-                                                .testTag("pos_view_list_btn")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.TableRows,
-                                                contentDescription = "Vue Liste",
-                                                tint = if (!isGridView) OnGold else Slate400,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).size(17.dp)
+                                                color = OnGold,
+                                                fontWeight = FontWeight.Black,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
                                     }
@@ -924,404 +1100,71 @@ fun PosScreen(
                     }
                 }
 
-                // Bottom Thumb-Zone Control Dock: Compact 2-Row Tabbed Filters + Search Bar + ARTICLE LIBRE & ACCESSOIRE
-                Surface(
-                    color = showroomPanelBg,
-                    border = BorderStroke(1.dp, Amber500.copy(alpha = 0.28f)),
-                    tonalElevation = 6.dp,
+                // Ultra-Compact POS Quick-Action Strip (Article Libre + Accessoire)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("pos_bottom_controls_dock")
+                        .background(showroomPanelBg)
+                        .padding(horizontal = if (isNarrow) 8.dp else 10.dp, vertical = 5.dp)
+                        .testTag("pos_bottom_controls_dock"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(
+                    Button(
+                        onClick = openArticleLibreAction,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                horizontal = if (isNarrow) 8.dp else 10.dp,
-                                vertical = if (isCompactHeight) 5.dp else 7.dp
-                            ),
-                        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 6.dp)
+                            .weight(1.05f)
+                            .height(42.dp)
+                            .testTag("pos_onetime_btn"),
+                        shape = RoundedCornerShape(11.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Amber500,
+                            contentColor = OnGold
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
                     ) {
-                        // Smart filter updater: if a newly picked filter conflicts with previous filters and yields 0 matches,
-                        // automatically clear the conflicting older filter(s) while keeping the seller's latest choice!
-                        fun applySmartFilterUpdate(
-                            nextDim: String = selectedDimension,
-                            nextAcc: String = selectedAccessory,
-                            nextUsine: String = selectedUsine,
-                            nextFins: Set<String> = selectedFinitions,
-                            nextColor: String = selectedColor,
-                            changed: String
-                        ) {
-                            var dim = nextDim
-                            var acc = nextAcc
-                            var usine = nextUsine
-                            var fins = nextFins
-                            var color = nextColor
-                            val finsCombined = if (fins.isEmpty()) "Toutes" else fins.joinToString(" + ")
-                            val matchesNow = effectiveIndex.filter(queryTokens, dim, usine, finsCombined, color, acc)
-                            if (matchesNow.isEmpty() && effectiveIndex.entries.isNotEmpty()) {
-                                // Clear other filters one-by-one or altogether while preserving the user's latest pick
-                                if (changed != "usine" && usine != "Toutes") {
-                                    if (effectiveIndex.filter(queryTokens, dim, "Toutes", finsCombined, color, acc).isNotEmpty()) {
-                                        usine = "Toutes"
-                                    }
-                                }
-                                val afterUsine = effectiveIndex.filter(queryTokens, dim, usine, if (fins.isEmpty()) "Toutes" else fins.joinToString(" + "), color, acc)
-                                if (afterUsine.isEmpty() && changed != "finition" && fins.isNotEmpty()) {
-                                    if (effectiveIndex.filter(queryTokens, dim, usine, "Toutes", color, acc).isNotEmpty()) {
-                                        fins = emptySet()
-                                    }
-                                }
-                                val afterFin = effectiveIndex.filter(queryTokens, dim, usine, if (fins.isEmpty()) "Toutes" else fins.joinToString(" + "), color, acc)
-                                if (afterFin.isEmpty() && changed != "color" && color != "Toutes") {
-                                    if (effectiveIndex.filter(queryTokens, dim, usine, if (fins.isEmpty()) "Toutes" else fins.joinToString(" + "), "Toutes", acc).isNotEmpty()) {
-                                        color = "Toutes"
-                                    }
-                                }
-                                val afterColor = effectiveIndex.filter(queryTokens, dim, usine, if (fins.isEmpty()) "Toutes" else fins.joinToString(" + "), color, acc)
-                                if (afterColor.isEmpty()) {
-                                    // Final fallback: keep only the newly tapped filter (and search query if compatible)
-                                    dim = if (changed == "dim") nextDim else "Toutes"
-                                    acc = if (changed == "acc") nextAcc else "Tous"
-                                    usine = if (changed == "usine") nextUsine else "Toutes"
-                                    fins = if (changed == "finition") nextFins else emptySet()
-                                    color = if (changed == "color") nextColor else "Toutes"
-                                }
-                            }
-                            selectedDimension = dim
-                            selectedAccessory = acc
-                            selectedUsine = usine
-                            selectedFinitions = fins
-                            selectedColor = color
-                        }
-
-                        // Ultra-compact 2-row tabbed filter drawer (expands upward above search)
-                        PosCompactBottomFilterDrawer(
-                            expanded = filtersExpanded,
-                            dimensions = dimensions,
-                            selectedDimension = selectedDimension,
-                            onSelectDimension = { next ->
-                                val adjustedAcc = if (next != "Toutes" && selectedAccessory.contains('/')) "Tous" else selectedAccessory
-                                applySmartFilterUpdate(nextDim = next, nextAcc = adjustedAcc, changed = "dim")
-                            },
-                            accessoryOptions = accessoryOptions,
-                            selectedAccessory = selectedAccessory,
-                            onSelectAccessory = { next ->
-                                val adjustedDim = if (next != "Tous" && next.contains('/')) "Toutes" else selectedDimension
-                                applySmartFilterUpdate(nextDim = adjustedDim, nextAcc = next, changed = "acc")
-                            },
-                            usines = usines,
-                            selectedUsine = selectedUsine,
-                            onSelectUsine = { next ->
-                                applySmartFilterUpdate(nextUsine = next, changed = "usine")
-                            },
-                            finitions = finitions,
-                            selectedFinitions = selectedFinitions,
-                            onToggleFinition = { fin ->
-                                val normTarget = normalizeSearchText(fin)
-                                val existing = selectedFinitions.firstOrNull { normalizeSearchText(it) == normTarget }
-                                val nextFins = if (existing != null) {
-                                    selectedFinitions - existing
-                                } else {
-                                    selectedFinitions + fin
-                                }
-                                applySmartFilterUpdate(nextFins = nextFins, changed = "finition")
-                            },
-                            onClearFinitions = { selectedFinitions = emptySet() },
-                            colorOptions = colorOptions,
-                            colorHexMap = colorHexMap,
-                            selectedColor = selectedColor,
-                            onSelectColor = { next ->
-                                applySmartFilterUpdate(nextColor = next, changed = "color")
-                            }
+                        Icon(Icons.Default.AddBusiness, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "ARTICLE LIBRE",
+                            fontWeight = FontWeight.Black,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-
-                        if (searchSuggestions.isNotEmpty()) {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("pos_search_fuzzy_suggestions"),
-                                shape = RoundedCornerShape(10.dp),
-                                color = Amber950.copy(alpha = 0.85f),
-                                border = BorderStroke(1.dp, Amber500.copy(alpha = 0.7f))
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Voulez-vous dire :",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Amber300,
-                                        fontWeight = FontWeight.Black
-                                    )
-                                    searchSuggestions.forEachIndexed { idx, sug ->
-                                        Surface(
-                                            onClick = { searchQuery = sug.suggestedQuery },
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = Amber500,
-                                            modifier = Modifier.testTag("pos_fuzzy_chip_$idx")
-                                        ) {
-                                            Text(
-                                                text = "${sug.suggestedQuery} (${sug.matchCount})",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = OnGold,
-                                                fontWeight = FontWeight.Black,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (isWide) {
-                            // Wide/Tablet bottom dock row: Search + Filtres Toggle + ARTICLE LIBRE + ACCESSOIRE
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ClearableOutlinedTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    placeholder = {
-                                        Text(
-                                            "Rechercher • Ex: 120 bati, bleu 120, 60 arbe...",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Amber400) },
-                                    modifier = Modifier
-                                        .weight(1.6f)
-                                        .focusRequester(searchFocusRequester)
-                                        .testTag("pos_search_input")
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (filtersExpanded || activeFilterCount > 0) Amber950 else Slate850,
-                                    border = BorderStroke(
-                                        1.3.dp,
-                                        if (filtersExpanded || activeFilterCount > 0) Amber500 else Slate700
-                                    ),
-                                    modifier = Modifier
-                                        .height(50.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { filtersExpanded = !filtersExpanded }
-                                        .testTag("pos_toggle_filters_btn")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.FilterList,
-                                            contentDescription = null,
-                                            tint = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate200,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = if (activeFilterCount > 0) "Filtres ($activeFilterCount)" else "Filtres",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate100,
-                                            fontWeight = FontWeight.Black
-                                        )
-                                        Icon(
-                                            imageVector = if (filtersExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-                                            contentDescription = if (filtersExpanded) "Masquer les filtres" else "Afficher les filtres",
-                                            tint = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate400,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                                Button(
-                                    onClick = openArticleLibreAction,
-                                    modifier = Modifier
-                                        .height(50.dp)
-                                        .testTag("pos_onetime_btn"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Amber500,
-                                        contentColor = OnGold
-                                    ),
-                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp)
-                                ) {
-                                    Icon(Icons.Default.AddBusiness, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "ARTICLE LIBRE",
-                                        fontWeight = FontWeight.Black,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = { showGuidedAccessoryLibre = true },
-                                    modifier = Modifier
-                                        .height(50.dp)
-                                        .testTag("pos_accessory_libre_btn"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = Cyan950,
-                                        contentColor = Cyan300
-                                    ),
-                                    border = BorderStroke(
-                                        width = if (hasTileContextForAccessories) 1.5.dp else 1.2.dp,
-                                        color = if (hasTileContextForAccessories) BannerGold else Cyan500.copy(alpha = 0.75f)
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 14.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = if (hasTileContextForAccessories) BannerGold else Cyan400,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "ACCESSOIRE",
-                                        fontWeight = FontWeight.Black,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        } else {
-                            // Phone/Compact Thumb-Zone Row 1: Search Bar + Compact Filtres Button
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ClearableOutlinedTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    placeholder = {
-                                        Text(
-                                            "Rechercher • 120 bati, bleu...",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Amber400) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .focusRequester(searchFocusRequester)
-                                        .testTag("pos_search_input")
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (filtersExpanded || activeFilterCount > 0) Amber950 else Slate850,
-                                    border = BorderStroke(
-                                        1.3.dp,
-                                        if (filtersExpanded || activeFilterCount > 0) Amber500 else Slate700
-                                    ),
-                                    modifier = Modifier
-                                        .height(52.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { filtersExpanded = !filtersExpanded }
-                                        .testTag("pos_toggle_filters_btn")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.FilterList,
-                                            contentDescription = null,
-                                            tint = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate200,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Text(
-                                            text = if (activeFilterCount > 0) "($activeFilterCount)" else "Filtres",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate100,
-                                            fontWeight = FontWeight.Black,
-                                            maxLines = 1
-                                        )
-                                        Icon(
-                                            imageVector = if (filtersExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-                                            contentDescription = if (filtersExpanded) "Masquer les filtres" else "Afficher les filtres",
-                                            tint = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate400,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Phone/Compact Thumb-Zone Row 2: ARTICLE LIBRE + ACCESSOIRE (easy one-hand tap!)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = openArticleLibreAction,
-                                    modifier = Modifier
-                                        .weight(1.05f)
-                                        .height(44.dp)
-                                        .testTag("pos_onetime_btn"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Amber500,
-                                        contentColor = OnGold
-                                    ),
-                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp)
-                                ) {
-                                    Icon(Icons.Default.AddBusiness, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "ARTICLE LIBRE",
-                                        fontWeight = FontWeight.Black,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                OutlinedButton(
-                                    onClick = { showGuidedAccessoryLibre = true },
-                                    modifier = Modifier
-                                        .weight(1.0f)
-                                        .height(44.dp)
-                                        .testTag("pos_accessory_libre_btn"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = Cyan950,
-                                        contentColor = Cyan300
-                                    ),
-                                    border = BorderStroke(
-                                        width = if (hasTileContextForAccessories) 1.5.dp else 1.2.dp,
-                                        color = if (hasTileContextForAccessories) BannerGold else Cyan500.copy(alpha = 0.75f)
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = if (hasTileContextForAccessories) BannerGold else Cyan400,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "ACCESSOIRE",
-                                        fontWeight = FontWeight.Black,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
+                    }
+                    OutlinedButton(
+                        onClick = { showGuidedAccessoryLibre = true },
+                        modifier = Modifier
+                            .weight(1.0f)
+                            .height(42.dp)
+                            .testTag("pos_accessory_libre_btn"),
+                        shape = RoundedCornerShape(11.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Cyan950,
+                            contentColor = Cyan300
+                        ),
+                        border = BorderStroke(
+                            width = if (hasTileContextForAccessories) 1.5.dp else 1.2.dp,
+                            color = if (hasTileContextForAccessories) BannerGold else Cyan500.copy(alpha = 0.75f)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (hasTileContextForAccessories) BannerGold else Cyan400,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "ACCESSOIRE",
+                            fontWeight = FontWeight.Black,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -1635,42 +1478,6 @@ fun PosScreen(
         )
     }
 
-    if (showVoiceOrderAssistant) {
-        VoiceOrderAssistantDialog(
-            products = products,
-            onDismiss = { showVoiceOrderAssistant = false },
-            onAddItemsToCart = { selectedLines ->
-                selectedLines.forEach { line ->
-                    if (onAddGuidedCartProduct != null) {
-                        onAddGuidedCartProduct(
-                            line.product,
-                            line.cartons,
-                            line.pieces,
-                            line.m2Total,
-                            line.prixPerM2,
-                            line.prixPiece
-                        )
-                    } else {
-                        val isPieceOrBag = line.product.isSoldByPiece || isSoldByBag(line.product.name)
-                        val qty = if (isPieceOrBag) line.pieces.toDouble().coerceAtLeast(1.0) else line.m2Total
-                        val rate = if (isPieceOrBag && line.prixPiece > 0.0) line.prixPiece else line.prixPerM2
-                        onAddFreeLine(
-                            FreeLineItem(
-                                id = "free_${UUID.randomUUID().toString().take(8)}",
-                                designation = line.product.name,
-                                quantite = qty,
-                                unite = if (isSoldByBag(line.product.name)) "sac" else if (line.product.isSoldByPiece) "pcs" else "m²",
-                                prixUnitaire = rate,
-                                sousTotal = line.lineTotalDa
-                            )
-                        )
-                    }
-                }
-                showVoiceOrderAssistant = false
-            }
-        )
-    }
-
     if (showGuidedAccessoryLibre) {
         GuidedAccessoryLibreWizardDialog(
             cart = cart,
@@ -1829,18 +1636,13 @@ private fun ProductTileCard(
             isLightSurface = isLightCard
         )
     }
-    val hoverSource = remember { MutableInteractionSource() }
-    val isHovered by hoverSource.collectIsHoveredAsState()
-
     val cardBg = when {
         isJeton -> Yellow950
-        isHovered && visualColor != null -> visualColor.cardHoverBackground
         visualColor != null -> visualColor.cardBackground
-        isHovered -> Color(0xFF1A2842)
         else -> Color(0xFF111B2E)
     }
     val cardBorder = when {
-        isJeton || isHovered -> BannerGold
+        isJeton -> BannerGold
         visualColor != null -> visualColor.cardBorderColor
         else -> Color(0xFF22334F)
     }
@@ -1849,22 +1651,21 @@ private fun ProductTileCard(
         onClick = onOpenCalculator,
         modifier = Modifier
             .fillMaxWidth()
-            .hoverable(hoverSource)
             .testTag("product_card_${product.id}"),
-        shape = RoundedCornerShape(15.dp),
+        shape = RoundedCornerShape(14.dp),
         color = cardBg,
         border = BorderStroke(
-            width = if (isJeton || isHovered) 2.2.dp else if (visualColor != null) 1.5.dp else 1.25.dp,
+            width = if (isJeton) 2.dp else if (visualColor != null) 1.4.dp else 1.2.dp,
             color = cardBorder
         ),
-        shadowElevation = if (isJeton || isHovered) 6.dp else 3.dp
+        shadowElevation = if (isJeton) 4.dp else 2.dp
     ) {
-        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            // Vivid left ceramic edge rail so colors group visually like real tiles on a rack
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Vivid top ceramic edge bar (single-pass layout — zero IntrinsicSize double-measure lag!)
             Box(
                 modifier = Modifier
-                    .width(6.dp)
-                    .fillMaxHeight()
+                    .fillMaxWidth()
+                    .height(4.dp)
                     .background(
                         when {
                             isJeton -> BannerGold
@@ -1875,7 +1676,7 @@ private fun ProductTileCard(
             )
             Column(
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(if (isNarrow) 8.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
@@ -2177,18 +1978,13 @@ private fun ProductTileListRow(
             isLightSurface = isLightCard
         )
     }
-    val hoverSource = remember { MutableInteractionSource() }
-    val isHovered by hoverSource.collectIsHoveredAsState()
-
     val rowBg = when {
         isJeton -> Yellow950
-        isHovered && visualColor != null -> visualColor.cardHoverBackground
         visualColor != null -> visualColor.cardBackground
-        isHovered -> Color(0xFF1A2842)
         else -> Color(0xFF111B2E)
     }
     val rowBorder = when {
-        isJeton || isHovered -> BannerGold
+        isJeton -> BannerGold
         visualColor != null -> visualColor.cardBorderColor
         else -> Color(0xFF22334F)
     }
@@ -2197,26 +1993,26 @@ private fun ProductTileListRow(
         onClick = onOpenCalculator,
         modifier = Modifier
             .fillMaxWidth()
-            .hoverable(hoverSource)
             .testTag("product_card_${product.id}"),
         shape = RoundedCornerShape(13.dp),
         color = rowBg,
         border = BorderStroke(
-            width = if (isJeton || isHovered) 2.dp else if (visualColor != null) 1.4.dp else 1.2.dp,
+            width = if (isJeton) 2.dp else if (visualColor != null) 1.4.dp else 1.2.dp,
             color = rowBorder
         ),
-        shadowElevation = if (isJeton || isHovered) 5.dp else 2.dp
+        shadowElevation = if (isJeton) 4.dp else 2.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min),
+                .padding(start = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .width(6.dp)
-                    .fillMaxHeight()
+                    .width(5.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(3.dp))
                     .background(
                         when {
                             isJeton -> BannerGold

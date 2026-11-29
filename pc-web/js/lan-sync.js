@@ -77,6 +77,7 @@ function productFieldsChanged(a, b) {
     Number(a.prixAchat || 0) !== Number(b.prixAchat || 0) ||
     Number(a.m2Carton || a.m2_carton || 0) !== Number(b.m2Carton || b.m2_carton || 0) ||
     Math.trunc(Number(a.pcs) || 1) !== Math.trunc(Number(b.pcs) || 1) ||
+    Math.trunc(Number(a.unitsPerPalette) || 0) !== Math.trunc(Number(b.unitsPerPalette) || 0) ||
     String(a.name || "") !== String(b.name || "") ||
     String(a.usine || "") !== String(b.usine || "") ||
     String(a.dimension || "") !== String(b.dimension || "") ||

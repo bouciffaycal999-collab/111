@@ -302,16 +302,7 @@ private fun KaderPosSignedInContent(
         return
     }
 
-    if (state.isLocked) {
-        StaffLockScreen(
-            users = state.users,
-            initialSelectedUser = state.currentUser,
-            pinError = state.pinError,
-            onClearError = { viewModel.clearPinError() },
-            onUnlock = { user, pin -> viewModel.attemptUnlock(user, pin) }
-        )
-        return
-    }
+    // Single full-access Admin mode (no PIN lock screen for now)
 
     val effectivePerms = state.effectivePermissions
     val isAdmin = state.currentUser?.role == "admin"
@@ -378,18 +369,15 @@ private fun KaderPosSignedInContent(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Surface(
-                                    onClick = {
-                                        if (isAdmin) viewModel.switchToSellerMode() else viewModel.lockSession()
-                                    },
                                     shape = RoundedCornerShape(7.dp),
-                                    color = if (isAdmin) Amber950 else Emerald950,
-                                    border = BorderStroke(1.dp, if (isAdmin) BannerGold else BannerEmerald),
+                                    color = Amber950,
+                                    border = BorderStroke(1.dp, BannerGold),
                                     modifier = Modifier.testTag("topbar_role_badge")
                                 ) {
                                     Text(
-                                        text = if (isAdmin) "ADMIN" else "VENDEUR",
+                                        text = "ADMIN",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isAdmin) Amber300 else Emerald300,
+                                        color = Amber300,
                                         fontWeight = FontWeight.Black,
                                         maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -417,23 +405,6 @@ private fun KaderPosSignedInContent(
                                         imageVector = Icons.Default.WifiTethering,
                                         contentDescription = "Synchronisation PC (Hotspot / Réseau Local)",
                                         tint = if (lanSyncState.isRunning) Emerald300 else Slate400,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                FilledTonalIconButton(
-                                    onClick = { viewModel.lockSession() },
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = if (isAdmin) Amber500 else BannerGold,
-                                        contentColor = OnGold
-                                    ),
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .testTag("topbar_lock_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = if (isAdmin) Icons.Default.Lock else Icons.Default.AdminPanelSettings,
-                                        contentDescription = if (isAdmin) "Changer / Verrouiller session" else "Accès Administrateur (PIN)",
-                                        tint = OnGold,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -617,6 +588,7 @@ private fun KaderPosSignedInContent(
             }
             SmartTileCalculatorSheet(
                 product = target.product,
+                allProducts = state.products,
                 editingCartItem = target.editingCartItem,
                 isOneTimeProduct = target.isOneTimeProduct,
                 canViewPrixAchat = effectivePerms.canViewPrixAchat,
@@ -635,6 +607,18 @@ private fun KaderPosSignedInContent(
                         calibre = calibre,
                         editingItemId = editId,
                         prixPiece = prixPiece
+                    )
+                },
+                onConfirmDuoToneCart = { primaryProd, primaryCrt, primaryLoose, compProd, compCrt, prixM2, prixPc, motifs ->
+                    viewModel.addDuoToneCartItems(
+                        primaryProduct = primaryProd,
+                        primaryCartons = primaryCrt,
+                        primaryLoosePieces = primaryLoose,
+                        companionProduct = compProd,
+                        companionCartons = compCrt,
+                        prixPerM2 = prixM2,
+                        prixPiece = prixPc,
+                        extraMotifs = motifs
                     )
                 },
                 onConfirmStandaloneFreeLine = { freeLine ->

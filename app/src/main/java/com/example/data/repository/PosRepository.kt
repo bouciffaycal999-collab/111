@@ -103,6 +103,7 @@ class PosRepository(
         private const val KV_CATALOG_SEED_PATCH_V6 = "catalog_seed_patch_v6"
         private const val KV_CATALOG_SEED_PATCH_V8 = "catalog_seed_patch_v8"
         private const val KV_CATALOG_DEDUP_CASACERAM_V9 = "catalog_dedup_casaceram_v9"
+        private const val KV_CATALOG_CLEANUP_V10 = "catalog_cleanup_palettes_motifs_v10"
         private const val KV_IMPORTED_CLOTURE_CATEGORIES = "imported_cloture_categories"
         private const val KV_HELD_CARTS = "held_carts_v1"
         private const val KV_INVOICE_SEQ_COUNTER = "invoice_seq_counter_v1"
@@ -339,7 +340,7 @@ class PosRepository(
             dao.putKv(AppKvEntity(KV_SETTINGS, PosJsonMapper.settingsToJson(PosSeeds.DEFAULT_SETTINGS)))
         }
         if (dao.getKv(KV_CURRENT_USER_ID) == null) {
-            dao.putKv(AppKvEntity(KV_CURRENT_USER_ID, "u_vendeur"))
+            dao.putKv(AppKvEntity(KV_CURRENT_USER_ID, "u_kader"))
         }
         if (dao.countProducts() > 0 && dao.getKv(KV_CATALOG_SEED_PATCH_V6) == null) {
             val existing = dao.getProductsSnapshot().map { it.toModel() }
@@ -424,6 +425,23 @@ class PosRepository(
             }
             dao.putKv(AppKvEntity(KV_CATALOG_DEDUP_CASACERAM_V9, "1"))
         }
+
+        // V10: Apply depot palette/colisage specs (120/60=70pc, Limouzine=48crt/1.44m²/8pc, CMC=72crt/1m²,
+        // 60/60=36crt/1.44m², FCM=71crt/1.08-1.17m², 80/80 & Motif=piece) and clean up invalid motifs
+        // (uni-color 30/60 motifs, Rose Cuisine, Bleu Cuisine/Mozaik, blanket Mozaik)
+        if (dao.getKv(KV_CATALOG_CLEANUP_V10) == null) {
+            val currentProducts = dao.getProductsSnapshot().map { it.toModel() }
+            if (currentProducts.isNotEmpty()) {
+                val cleaned = currentProducts
+                    .filterNot { com.example.data.model.shouldDeleteInvalidCatalogMotif(it) }
+                    .map { com.example.data.model.applyDepotPackagingRules(it) }
+                db.withTransaction {
+                    dao.clearProducts()
+                    dao.insertProducts(cleaned.map { it.toEntity() })
+                }
+            }
+            dao.putKv(AppKvEntity(KV_CATALOG_CLEANUP_V10, "1"))
+        }
     }
 
     suspend fun loadArchivedCatalog(): List<TileProduct> = withContext(Dispatchers.IO) {
@@ -462,28 +480,30 @@ class PosRepository(
                     val desc = o.optString("description").ifBlank {
                         "$rawName - Qualité garantie usine $rawUsine, $dimension, $choix."
                     }
-                    add(
-                        TileProduct(
-                            id = o.optString("id"),
-                            name = rawName,
-                            usine = rawUsine,
-                            dimension = dimension,
-                            m2Carton = m2Carton,
-                            pcs = pcs,
-                            prix = rawPrix,
-                            prixAchat = o.optDouble("prixAchat", 0.0),
-                            stock = o.optInt("stock", 0),
-                            color = o.optString("color", "#94a3b8"),
-                            colorName = o.optString("colorName", "Gris Minéral"),
-                            image = o.optString("image", ""),
-                            finition = o.optString("finition", "brillant"),
-                            choix = choix,
-                            categorie = categorie,
-                            description = desc,
-                            pricingUnit = pricingUnit,
-                            prixPiece = prixPiece
-                        )
+                    val rawProduct = TileProduct(
+                        id = o.optString("id"),
+                        name = rawName,
+                        usine = rawUsine,
+                        dimension = dimension,
+                        m2Carton = m2Carton,
+                        pcs = pcs,
+                        prix = rawPrix,
+                        prixAchat = o.optDouble("prixAchat", 0.0),
+                        stock = o.optInt("stock", 0),
+                        color = o.optString("color", "#94a3b8"),
+                        colorName = o.optString("colorName", "Gris Minéral"),
+                        image = o.optString("image", ""),
+                        finition = o.optString("finition", "brillant"),
+                        choix = choix,
+                        categorie = categorie,
+                        description = desc,
+                        pricingUnit = pricingUnit,
+                        prixPiece = prixPiece,
+                        unitsPerPalette = o.optInt("unitsPerPalette", 0)
                     )
+                    if (!com.example.data.model.shouldDeleteInvalidCatalogMotif(rawProduct)) {
+                        add(com.example.data.model.applyDepotPackagingRules(rawProduct))
+                    }
                 }
             }
         }.getOrElse { emptyList() }
@@ -2391,6 +2411,7 @@ class PosRepository(
                     put("description", p.description)
                     put("pricingUnit", p.pricingUnit)
                     put("prixPiece", p.prixPiece)
+                    put("unitsPerPalette", p.unitsPerPalette)
                     if (!stamp.isNullOrBlank()) {
                         put("updatedAt", stamp)
                         put("stockUpdatedAt", stamp)
@@ -2576,6 +2597,9 @@ class PosRepository(
                             val nextDesc = if (o.has("description") && !o.isNull("description")) o.optString("description", existing.description) else existing.description
                             val nextUnit = o.optString("pricingUnit", "").trim().ifBlank { existing.pricingUnit }
                             val nextImage = o.optString("image", "").trim().takeIf { it.isNotBlank() && it.length <= 180_000 } ?: existing.image
+                            val nextPal = if (o.has("unitsPerPalette") && !o.isNull("unitsPerPalette")) {
+                                o.optInt("unitsPerPalette", existing.unitsPerPalette).coerceAtLeast(0)
+                            } else existing.unitsPerPalette
 
                             val updated = existing.copy(
                                 name = incomingName,
@@ -2594,7 +2618,8 @@ class PosRepository(
                                 choix = nextChoix,
                                 categorie = nextCat,
                                 description = nextDesc,
-                                image = nextImage
+                                image = nextImage,
+                                unitsPerPalette = nextPal
                             )
                             if (updated != existing) {
                                 dao.upsertProduct(updated)
@@ -2627,7 +2652,8 @@ class PosRepository(
                                 categorie = o.optString("categorie", "faience").ifBlank { "faience" },
                                 description = o.optString("description", ""),
                                 pricingUnit = o.optString("pricingUnit", "carton").ifBlank { "carton" },
-                                prixPiece = o.optDouble("prixPiece", 0.0).coerceAtLeast(0.0)
+                                prixPiece = o.optDouble("prixPiece", 0.0).coerceAtLeast(0.0),
+                                unitsPerPalette = o.optInt("unitsPerPalette", 0).coerceAtLeast(0)
                             ).toEntity()
                             dao.upsertProduct(newProd)
                             byId[newProd.id] = newProd

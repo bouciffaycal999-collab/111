@@ -85,10 +85,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CartItem
+import com.example.data.model.FaienceTone
 import com.example.data.model.FreeLineItem
 import com.example.data.model.TileCalculationResult
 import com.example.data.model.TileCalculatorMath
 import com.example.data.model.TileProduct
+import com.example.data.model.detectFaienceTone
+import com.example.data.model.findMatchingMotifsForFaience
+import com.example.data.model.findPairedToneCompanion
 import com.example.data.model.formatDa
 import com.example.data.model.formatM2
 import com.example.data.model.formatProductDesignation
@@ -169,9 +173,12 @@ private fun formatMoneyInput(v: Double): String {
     return if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()
 }
 
+private enum class DuoToneSplitMode { HALF_HALF, ONLY_CLAIR, ONLY_FONCE, CUSTOM }
+
 @Composable
 fun SmartTileCalculatorSheet(
     product: TileProduct?,
+    allProducts: List<TileProduct> = emptyList(),
     editingCartItem: CartItem?,
     isOneTimeProduct: Boolean = false,
     canViewPrixAchat: Boolean = false,
@@ -189,6 +196,16 @@ fun SmartTileCalculatorSheet(
         editingItemId: String?,
         prixPiece: Double
     ) -> Unit,
+    onConfirmDuoToneCart: ((
+        primaryProduct: TileProduct,
+        primaryCartons: Int,
+        primaryLoosePieces: Int,
+        companionProduct: TileProduct,
+        companionCartons: Int,
+        prixPerM2: Double,
+        prixPiece: Double,
+        extraMotifs: List<Pair<TileProduct, Int>>
+    ) -> Unit)? = null,
     onConfirmStandaloneFreeLine: (FreeLineItem) -> Unit,
     onQuickAddColle: ((bags: Int, surfaceM2: Double) -> Unit)? = null,
     customerTier: String? = null
@@ -356,6 +373,39 @@ fun SmartTileCalculatorSheet(
     val prixPieceVal = (pricePerPieceStr.trim().replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
 
     val parsedTypedQty = (quantityStr.trim().replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+    var cartonOffset by remember(product?.id, editingCartItem?.id) { mutableIntStateOf(0) }
+
+    // Smart Faïence Clair / Foncé Duo Detection
+    val pairedCompanion = remember(product?.id, allProducts, isOneTimeProduct, editingCartItem?.id) {
+        if (product != null && !isOneTimeProduct && editingCartItem == null && allProducts.isNotEmpty()) {
+            findPairedToneCompanion(product, allProducts)
+        } else null
+    }
+    val matchingMotifs = remember(product?.id, allProducts, isOneTimeProduct, editingCartItem?.id) {
+        if (product != null && !isOneTimeProduct && editingCartItem == null && allProducts.isNotEmpty()) {
+            findMatchingMotifsForFaience(product, allProducts)
+        } else emptyList()
+    }
+    val productTone = remember(product?.id) {
+        if (product != null) detectFaienceTone(product) else FaienceTone.NONE
+    }
+    val clairProduct = remember(product, pairedCompanion, productTone) {
+        when {
+            pairedCompanion == null || product == null -> null
+            productTone == FaienceTone.CLAIR -> product
+            else -> pairedCompanion
+        }
+    }
+    val fonceProduct = remember(product, pairedCompanion, productTone) {
+        when {
+            pairedCompanion == null || product == null -> null
+            productTone == FaienceTone.FONCE -> product
+            else -> pairedCompanion
+        }
+    }
+    var duoSplitMode by remember(product?.id, editingCartItem?.id) { mutableStateOf(DuoToneSplitMode.HALF_HALF) }
+    var customClairCartons by remember(product?.id, editingCartItem?.id) { mutableIntStateOf(0) }
+    var selectedMotifQty by remember(product?.id, editingCartItem?.id) { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
     // Compute dual interpretations for unified mode:
     val idealCartonsFromM2 = remember(parsedTypedQty, m2PerCartonVal) {
@@ -367,9 +417,31 @@ fun SmartTileCalculatorSheet(
     }
 
     val resolvedCartonsForStandard = remember(
-        interpretAsCartons, idealCartonsFromM2, directCartonsFromQty
+        interpretAsCartons, idealCartonsFromM2, directCartonsFromQty, cartonOffset
     ) {
-        if (interpretAsCartons) directCartonsFromQty else idealCartonsFromM2
+        val base = if (interpretAsCartons) directCartonsFromQty else idealCartonsFromM2
+        if (base <= 0 && cartonOffset <= 0) 0 else (base + cartonOffset).coerceAtLeast(0)
+    }
+
+    val hasDuoSplit = clairProduct != null && fonceProduct != null && !isPieceOnlyMode && !is8x45Plinthe && !isOneTimeProduct && editingCartItem == null
+    val duoClairCartons = remember(hasDuoSplit, resolvedCartonsForStandard, duoSplitMode, customClairCartons) {
+        if (!hasDuoSplit || resolvedCartonsForStandard <= 0) 0
+        else when (duoSplitMode) {
+            DuoToneSplitMode.HALF_HALF -> (resolvedCartonsForStandard + 1) / 2
+            DuoToneSplitMode.ONLY_CLAIR -> resolvedCartonsForStandard
+            DuoToneSplitMode.ONLY_FONCE -> 0
+            DuoToneSplitMode.CUSTOM -> customClairCartons.coerceIn(0, resolvedCartonsForStandard)
+        }
+    }
+    val duoFonceCartons = if (hasDuoSplit && resolvedCartonsForStandard > 0) {
+        (resolvedCartonsForStandard - duoClairCartons).coerceAtLeast(0)
+    } else 0
+    val selectedMotifsTotalDa = remember(matchingMotifs, selectedMotifQty) {
+        matchingMotifs.sumOf { m ->
+            val q = selectedMotifQty[m.id] ?: 0
+            val rate = if (m.prixPiece > 0.0) m.prixPiece else m.prix
+            q * rate
+        }
     }
 
     val result = remember(
@@ -523,6 +595,7 @@ fun SmartTileCalculatorSheet(
         when (activeField) {
             CalcFieldTarget.QUANTITY -> {
                 quantityStr = newVal
+                cartonOffset = 0
             }
             CalcFieldTarget.CARTONS -> cartonsStr = newVal
             CalcFieldTarget.PIECES -> piecesStr = newVal
@@ -603,17 +676,57 @@ fun SmartTileCalculatorSheet(
                 pricingUnit = if (is8x45Plinthe) "carton" else activeUnit,
                 prixPiece = if (is8x45Plinthe) 0.0 else prixPieceVal
             )
-            onConfirmProductCart(
-                updatedProduct,
-                if (isPieceOnlyMode) 0 else result.cartons,
-                if (is8x45Plinthe) 0 else result.loosePieces,
-                if (isPieceOnlyMode || is8x45Plinthe) 0.0 else result.deliveredM2,
-                prixVal,
-                "",
-                "",
-                editingCartItem?.id,
-                activePieceCost
-            )
+            val chosenMotifs = matchingMotifs.mapNotNull { m ->
+                val q = selectedMotifQty[m.id] ?: 0
+                if (q > 0) m to q else null
+            }
+            if (hasDuoSplit && clairProduct != null && fonceProduct != null && onConfirmDuoToneCart != null) {
+                val clairUpdated = clairProduct.copy(
+                    m2Carton = lockedM2Carton,
+                    pcs = internalPcs,
+                    pricingUnit = "carton",
+                    prixPiece = prixPieceVal
+                )
+                val fonceUpdated = fonceProduct.copy(
+                    m2Carton = lockedM2Carton,
+                    pcs = internalPcs,
+                    pricingUnit = "carton",
+                    prixPiece = prixPieceVal
+                )
+                onConfirmDuoToneCart(
+                    clairUpdated,
+                    duoClairCartons,
+                    result.loosePieces,
+                    fonceUpdated,
+                    duoFonceCartons,
+                    prixVal,
+                    activePieceCost,
+                    chosenMotifs
+                )
+            } else if (chosenMotifs.isNotEmpty() && onConfirmDuoToneCart != null) {
+                onConfirmDuoToneCart(
+                    updatedProduct,
+                    if (isPieceOnlyMode) 0 else result.cartons,
+                    if (is8x45Plinthe) 0 else result.loosePieces,
+                    updatedProduct,
+                    0,
+                    prixVal,
+                    activePieceCost,
+                    chosenMotifs
+                )
+            } else {
+                onConfirmProductCart(
+                    updatedProduct,
+                    if (isPieceOnlyMode) 0 else result.cartons,
+                    if (is8x45Plinthe) 0 else result.loosePieces,
+                    if (isPieceOnlyMode || is8x45Plinthe) 0.0 else result.deliveredM2,
+                    prixVal,
+                    "",
+                    "",
+                    editingCartItem?.id,
+                    activePieceCost
+                )
+            }
         } else {
             val dimLabel = customDimensionStr.trim().ifBlank { "Libre" }
             val titlePrefix = customProductName.trim().ifBlank { "Carrelage $dimLabel" }
@@ -1108,6 +1221,58 @@ fun SmartTileCalculatorSheet(
                                             }
                                         }
                                     }
+
+                                    // Fast -1 Carton / +1 Carton adjustment strip
+                                    if (result.cartons > 0 || cartonOffset != 0) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().testTag("calc_carton_offset_row"),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                onClick = {
+                                                    if (result.cartons > 1) cartonOffset -= 1
+                                                },
+                                                shape = RoundedCornerShape(9.dp),
+                                                color = Rose950,
+                                                border = BorderStroke(1.2.dp, Rose500.copy(alpha = 0.7f)),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp)
+                                                    .testTag("calc_carton_minus_one")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = "−1 Carton (${(result.cartons - 1).coerceAtLeast(0)} crt)",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Rose300,
+                                                        fontWeight = FontWeight.Black,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                onClick = { cartonOffset += 1 },
+                                                shape = RoundedCornerShape(9.dp),
+                                                color = Emerald950,
+                                                border = BorderStroke(1.2.dp, Emerald500.copy(alpha = 0.7f)),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp)
+                                                    .testTag("calc_carton_plus_one")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = "+1 Carton (${result.cartons + 1} crt)",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Emerald300,
+                                                        fontWeight = FontWeight.Black,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1397,6 +1562,295 @@ fun SmartTileCalculatorSheet(
                                         )
                                     }
 
+                                    // Smart Faïence Duo Clair / Foncé Auto-Split Panel (1-tap 50/50, 100% Clair, 100% Foncé, or +/- balance)
+                                    if (hasDuoSplit && result.cartons > 0) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("calc_duo_tone_panel"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Navy950,
+                                            border = BorderStroke(1.6.dp, BannerGold.copy(alpha = 0.85f))
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "DUO CLAIR / FONCÉ (${result.cartons} crt)",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = BannerGold,
+                                                        fontWeight = FontWeight.Black
+                                                    )
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        val halfLabel = "50/50"
+                                                        val isHalf = duoSplitMode == DuoToneSplitMode.HALF_HALF
+                                                        val isOnlyClair = duoSplitMode == DuoToneSplitMode.ONLY_CLAIR
+                                                        val isOnlyFonce = duoSplitMode == DuoToneSplitMode.ONLY_FONCE
+                                                        Surface(
+                                                            onClick = { duoSplitMode = DuoToneSplitMode.HALF_HALF },
+                                                            shape = RoundedCornerShape(7.dp),
+                                                            color = if (isHalf) Cyan500 else Slate850,
+                                                            border = BorderStroke(1.dp, if (isHalf) Cyan300 else Slate700),
+                                                            modifier = Modifier.testTag("calc_duo_preset_5050")
+                                                        ) {
+                                                            Text(
+                                                                text = halfLabel,
+                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (isHalf) OnGold else Slate200,
+                                                                fontWeight = FontWeight.Black
+                                                            )
+                                                        }
+                                                        Surface(
+                                                            onClick = { duoSplitMode = DuoToneSplitMode.ONLY_CLAIR },
+                                                            shape = RoundedCornerShape(7.dp),
+                                                            color = if (isOnlyClair) Amber400 else Slate850,
+                                                            border = BorderStroke(1.dp, if (isOnlyClair) Yellow300 else Slate700),
+                                                            modifier = Modifier.testTag("calc_duo_preset_clair")
+                                                        ) {
+                                                            Text(
+                                                                text = "100% Clair",
+                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (isOnlyClair) OnGold else Slate200,
+                                                                fontWeight = FontWeight.Black
+                                                            )
+                                                        }
+                                                        Surface(
+                                                            onClick = { duoSplitMode = DuoToneSplitMode.ONLY_FONCE },
+                                                            shape = RoundedCornerShape(7.dp),
+                                                            color = if (isOnlyFonce) Purple500 else Slate850,
+                                                            border = BorderStroke(1.dp, if (isOnlyFonce) Purple300 else Slate700),
+                                                            modifier = Modifier.testTag("calc_duo_preset_fonce")
+                                                        ) {
+                                                            Text(
+                                                                text = "100% Foncé",
+                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (isOnlyFonce) OnDark else Slate200,
+                                                                fontWeight = FontWeight.Black
+                                                            )
+                                                        }
+                                                    }
+                                                }
+
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    // CLAIR side stepper
+                                                    Surface(
+                                                        modifier = Modifier.weight(1f),
+                                                        shape = RoundedCornerShape(9.dp),
+                                                        color = if (duoClairCartons > 0) Amber950 else Slate900,
+                                                        border = BorderStroke(1.2.dp, if (duoClairCartons > 0) Amber400 else Slate700)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                        ) {
+                                                            Surface(
+                                                                onClick = {
+                                                                    val next = (duoClairCartons - 1).coerceAtLeast(0)
+                                                                    customClairCartons = next
+                                                                    duoSplitMode = when (next) {
+                                                                        0 -> DuoToneSplitMode.ONLY_FONCE
+                                                                        result.cartons -> DuoToneSplitMode.ONLY_CLAIR
+                                                                        else -> DuoToneSplitMode.CUSTOM
+                                                                    }
+                                                                },
+                                                                shape = RoundedCornerShape(7.dp),
+                                                                color = Slate850,
+                                                                modifier = Modifier.size(30.dp).testTag("calc_duo_clair_minus")
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(Icons.Default.Remove, contentDescription = "Moins Clair", tint = Slate100, modifier = Modifier.size(16.dp))
+                                                                }
+                                                            }
+                                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                                Text("CLAIR", style = MaterialTheme.typography.labelSmall, color = Amber300, fontWeight = FontWeight.Black)
+                                                                Text(
+                                                                    text = "$duoClairCartons crt",
+                                                                    style = PosNumericTextStyle.copy(fontSize = 15.sp),
+                                                                    color = OnDark,
+                                                                    modifier = Modifier.testTag("calc_duo_clair_count")
+                                                                )
+                                                            }
+                                                            Surface(
+                                                                onClick = {
+                                                                    val next = (duoClairCartons + 1).coerceAtMost(result.cartons)
+                                                                    customClairCartons = next
+                                                                    duoSplitMode = when (next) {
+                                                                        0 -> DuoToneSplitMode.ONLY_FONCE
+                                                                        result.cartons -> DuoToneSplitMode.ONLY_CLAIR
+                                                                        else -> DuoToneSplitMode.CUSTOM
+                                                                    }
+                                                                },
+                                                                shape = RoundedCornerShape(7.dp),
+                                                                color = Amber500,
+                                                                modifier = Modifier.size(30.dp).testTag("calc_duo_clair_plus")
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(Icons.Default.Add, contentDescription = "Plus Clair", tint = OnGold, modifier = Modifier.size(16.dp))
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // FONCE side stepper
+                                                    Surface(
+                                                        modifier = Modifier.weight(1f),
+                                                        shape = RoundedCornerShape(9.dp),
+                                                        color = if (duoFonceCartons > 0) Purple950 else Slate900,
+                                                        border = BorderStroke(1.2.dp, if (duoFonceCartons > 0) Purple500 else Slate700)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                        ) {
+                                                            Surface(
+                                                                onClick = {
+                                                                    val nextFonce = (duoFonceCartons - 1).coerceAtLeast(0)
+                                                                    val nextClair = (result.cartons - nextFonce).coerceIn(0, result.cartons)
+                                                                    customClairCartons = nextClair
+                                                                    duoSplitMode = when (nextFonce) {
+                                                                        0 -> DuoToneSplitMode.ONLY_CLAIR
+                                                                        result.cartons -> DuoToneSplitMode.ONLY_FONCE
+                                                                        else -> DuoToneSplitMode.CUSTOM
+                                                                    }
+                                                                },
+                                                                shape = RoundedCornerShape(7.dp),
+                                                                color = Slate850,
+                                                                modifier = Modifier.size(30.dp).testTag("calc_duo_fonce_minus")
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(Icons.Default.Remove, contentDescription = "Moins Foncé", tint = Slate100, modifier = Modifier.size(16.dp))
+                                                                }
+                                                            }
+                                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                                Text("FONCÉ", style = MaterialTheme.typography.labelSmall, color = Purple300, fontWeight = FontWeight.Black)
+                                                                Text(
+                                                                    text = "$duoFonceCartons crt",
+                                                                    style = PosNumericTextStyle.copy(fontSize = 15.sp),
+                                                                    color = OnDark,
+                                                                    modifier = Modifier.testTag("calc_duo_fonce_count")
+                                                                )
+                                                            }
+                                                            Surface(
+                                                                onClick = {
+                                                                    val nextFonce = (duoFonceCartons + 1).coerceAtMost(result.cartons)
+                                                                    val nextClair = (result.cartons - nextFonce).coerceIn(0, result.cartons)
+                                                                    customClairCartons = nextClair
+                                                                    duoSplitMode = when (nextFonce) {
+                                                                        0 -> DuoToneSplitMode.ONLY_CLAIR
+                                                                        result.cartons -> DuoToneSplitMode.ONLY_FONCE
+                                                                        else -> DuoToneSplitMode.CUSTOM
+                                                                    }
+                                                                },
+                                                                shape = RoundedCornerShape(7.dp),
+                                                                color = Purple500,
+                                                                modifier = Modifier.size(30.dp).testTag("calc_duo_fonce_plus")
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(Icons.Default.Add, contentDescription = "Plus Foncé", tint = OnDark, modifier = Modifier.size(16.dp))
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Optional quick matching Motif selector if motifs exist for this faïence model
+                                    if (matchingMotifs.isNotEmpty() && result.cartons > 0 && !isOneTimeProduct) {
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth().testTag("calc_matching_motifs_panel"),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Slate900,
+                                            border = BorderStroke(1.dp, Cyan500.copy(alpha = 0.45f))
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Motifs assortis (optionnel • pièces)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Cyan300,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                                matchingMotifs.take(2).forEach { motif ->
+                                                    val q = selectedMotifQty[motif.id] ?: 0
+                                                    val rate = if (motif.prixPiece > 0.0) motif.prixPiece else motif.prix
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text(
+                                                            text = "${motif.name} (${formatDa(rate)}/pc)",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (q > 0) BannerGold else Slate200,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                        ) {
+                                                            Surface(
+                                                                onClick = {
+                                                                    if (q > 0) selectedMotifQty = selectedMotifQty + (motif.id to (q - 1))
+                                                                },
+                                                                shape = RoundedCornerShape(7.dp),
+                                                                color = Slate850,
+                                                                modifier = Modifier.size(28.dp).testTag("calc_motif_minus_${motif.id}")
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(Icons.Default.Remove, contentDescription = "Moins motif", tint = Slate200, modifier = Modifier.size(15.dp))
+                                                                }
+                                                            }
+                                                            Text(
+                                                                text = "$q pc",
+                                                                style = PosNumericTextStyle.copy(fontSize = 13.sp),
+                                                                color = if (q > 0) Yellow300 else Slate400
+                                                            )
+                                                            Surface(
+                                                                onClick = {
+                                                                    selectedMotifQty = selectedMotifQty + (motif.id to (q + 1))
+                                                                },
+                                                                shape = RoundedCornerShape(7.dp),
+                                                                color = Cyan500,
+                                                                modifier = Modifier.size(28.dp).testTag("calc_motif_plus_${motif.id}")
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(Icons.Default.Add, contentDescription = "Plus motif", tint = OnGold, modifier = Modifier.size(15.dp))
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     // Independent Loose Pieces ("petite branche" 0..5 pcs) for standard catalog tiles with cartons > 0
                                     if (!isOneTimeProduct && result.cartons > 0) {
                                         Surface(
@@ -1632,13 +2086,20 @@ fun SmartTileCalculatorSheet(
                             ) {
                                 Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
+                                val grandTotalDa = result.totalDa + selectedMotifsTotalDa
                                 Text(
                                     text = when {
-                                        editingCartItem != null -> "Valider • ${formatDa(result.totalDa)}"
-                                        isPieceOnlyMode -> "Ajouter (${result.loosePieces} pcs) • ${formatDa(result.totalDa)}"
-                                        is8x45Plinthe -> "Ajouter (${result.cartons} ctn) • ${formatDa(result.totalDa)}"
-                                        isOneTimeExactM2 -> "Ajouter (${formatM2(result.deliveredM2)} m²) • ${formatDa(result.totalDa)}"
-                                        else -> "Ajouter au Panier • ${formatDa(result.totalDa)}"
+                                        editingCartItem != null -> "Valider • ${formatDa(grandTotalDa)}"
+                                        isPieceOnlyMode -> "Ajouter (${result.loosePieces} pcs) • ${formatDa(grandTotalDa)}"
+                                        is8x45Plinthe -> "Ajouter (${result.cartons} ctn) • ${formatDa(grandTotalDa)}"
+                                        isOneTimeExactM2 -> "Ajouter (${formatM2(result.deliveredM2)} m²) • ${formatDa(grandTotalDa)}"
+                                        hasDuoSplit && duoClairCartons > 0 && duoFonceCartons > 0 ->
+                                            "Ajouter (${duoClairCartons}C + ${duoFonceCartons}F) • ${formatDa(grandTotalDa)}"
+                                        hasDuoSplit && duoClairCartons > 0 ->
+                                            "Ajouter (${duoClairCartons} crt Clair) • ${formatDa(grandTotalDa)}"
+                                        hasDuoSplit && duoFonceCartons > 0 ->
+                                            "Ajouter (${duoFonceCartons} crt Foncé) • ${formatDa(grandTotalDa)}"
+                                        else -> "Ajouter au Panier • ${formatDa(grandTotalDa)}"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Black,
