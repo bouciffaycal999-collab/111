@@ -84,7 +84,7 @@ import com.example.data.model.formatFinitionChipLabel
 import com.example.data.model.formatFinitionLabel
 import com.example.data.model.formatM2
 import com.example.data.model.formatProductDesignation
-import com.example.data.model.isPlinthe8x45
+import com.example.data.model.isPlintheCartonDimension
 import com.example.data.model.matchesColorFilter
 import com.example.data.model.matchesFinitionFilter
 import com.example.data.model.matchesProductSearch
@@ -164,6 +164,8 @@ fun StockScreen(
     onImportSpreadsheetCatalog: ((List<TileProduct>, Boolean) -> Unit)? = null,
     onDeleteProduct: ((String) -> Unit)? = null,
     onApplyQuickInventory: ((Map<String, Int>) -> Unit)? = null,
+    zeroStockIds: Set<String> = emptySet(),
+    onToggleZeroStock: ((String, String) -> Unit)? = null,
     onShowMessage: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -248,7 +250,7 @@ fun StockScreen(
     val zeroStockCount = remember(products) { products.count { it.stock <= 0 } }
     val totalCartons = remember(products) { products.filter { !it.isSoldByPiece }.sumOf { it.stock.coerceAtLeast(0) } }
     val totalM2 = remember(products) {
-        products.filter { !it.isSoldByPiece && !isPlinthe8x45(it.dimension) }
+        products.filter { !it.isSoldByPiece && !isPlintheCartonDimension(it.dimension) }
             .sumOf { it.stock.coerceAtLeast(0) * it.m2Carton.coerceAtLeast(0.0) }
     }
     val totalPieces = remember(products) { products.filter { it.isSoldByPiece }.sumOf { it.stock.coerceAtLeast(0) } }
@@ -722,6 +724,8 @@ fun StockScreen(
                         product = product,
                         canModifyStock = canModifyStock,
                         canAddProducts = canAddProducts,
+                        isInZeroStockList = product.id in zeroStockIds,
+                        onToggleZeroStock = onToggleZeroStock?.let { toggle -> { toggle(product.id, product.name) } },
                         onAdjustStock = { delta -> onAdjustStock(product.id, delta) },
                         onOpenStockCalculator = { stockEditProduct = product },
                         onEditProduct = { ficheProduct = product },
@@ -880,6 +884,8 @@ private fun StockProductRowCard(
     product: TileProduct,
     canModifyStock: Boolean,
     canAddProducts: Boolean,
+    isInZeroStockList: Boolean = false,
+    onToggleZeroStock: (() -> Unit)? = null,
     onAdjustStock: (Int) -> Unit,
     onOpenStockCalculator: () -> Unit,
     onEditProduct: () -> Unit,
@@ -892,7 +898,7 @@ private fun StockProductRowCard(
     val dimTheme = remember(product.dimension) { dimensionBadgeTheme(product.dimension) }
     val effectivePal = remember(product) { resolveEffectiveUnitsPerPalette(product) }
     val isPiece = product.isSoldByPiece || com.example.data.model.isTile120x60(product.dimension)
-    val is8x45 = remember(product.dimension) { isPlinthe8x45(product.dimension) }
+    val is8x45 = remember(product.dimension) { isPlintheCartonDimension(product.dimension) }
     val unitShort = if (isPiece) "pc" else "crt"
     val stockColor = when {
         product.stock <= 0 -> Rose400
@@ -1189,6 +1195,35 @@ private fun StockProductRowCard(
                                     fontWeight = FontWeight.Black
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Small informational toggle button to add/remove this article in "Articles Zéro"
+                if (onToggleZeroStock != null) {
+                    Surface(
+                        onClick = onToggleZeroStock,
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isInZeroStockList) Rose500 else Slate850,
+                        border = BorderStroke(
+                            width = 1.2.dp,
+                            color = if (isInZeroStockList) Rose300 else Rose500.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("stock_zero_toggle_${product.id}")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isInZeroStockList) "✓ Zéro" else "Zéro",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isInZeroStockList) OnDark else Rose300,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
                         }
                     }
                 }

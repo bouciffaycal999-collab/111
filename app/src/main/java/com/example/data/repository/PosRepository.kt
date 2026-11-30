@@ -159,6 +159,8 @@ class PosRepository(
         private const val KV_LAN_APPLIED_STOCK_INVOICES = "lan_sync_applied_stock_invoices_v1"
         private const val KV_LAN_REVERTED_STOCK_INVOICES = "lan_sync_reverted_stock_invoices_v1"
         private const val KV_LAN_APPLIED_STOCK_EVENTS = "lan_sync_applied_stock_events_v1"
+        private const val KV_ZERO_STOCK_IDS = "zero_stock_product_ids_v1"
+        private const val KV_SEED_PRINCIPAL_CLIENTS_V1 = "seed_principal_clients_v1"
     }
 
     val productsFlow: Flow<List<TileProduct>> =
@@ -265,6 +267,55 @@ class PosRepository(
     val lastBackupTimestampFlow: Flow<Long> =
         dao.observeKv(KV_LAST_BACKUP_TS).map { it?.jsonValue?.toLongOrNull() ?: 0L }
             .flowOn(Dispatchers.Default).distinctUntilChanged()
+
+    val zeroStockIdsFlow: Flow<Set<String>> =
+        dao.observeKv(KV_ZERO_STOCK_IDS).map { kv ->
+            parseStringSetJson(kv?.jsonValue)
+        }.flowOn(Dispatchers.Default).distinctUntilChanged()
+
+    suspend fun getZeroStockIdsSnapshot(): Set<String> = withContext(Dispatchers.IO) {
+        parseStringSetJson(dao.getKv(KV_ZERO_STOCK_IDS)?.jsonValue)
+    }
+
+    suspend fun toggleZeroStockProduct(productId: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = productId.trim()
+        if (clean.isBlank()) return@withContext false
+        val current = getZeroStockIdsSnapshot().toMutableSet()
+        val added = if (clean in current) {
+            current.remove(clean)
+            false
+        } else {
+            current.add(clean)
+            true
+        }
+        saveZeroStockIds(current)
+        bumpSyncRevision()
+        added
+    }
+
+    suspend fun clearZeroStockProducts() = withContext(Dispatchers.IO) {
+        saveZeroStockIds(emptySet())
+        bumpSyncRevision()
+    }
+
+    private suspend fun saveZeroStockIds(ids: Set<String>) {
+        val arr = JSONArray()
+        ids.filter { it.isNotBlank() }.sorted().forEach { arr.put(it) }
+        dao.putKv(AppKvEntity(KV_ZERO_STOCK_IDS, arr.toString()))
+    }
+
+    private fun parseStringSetJson(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
 
     suspend fun recordBackupTimestamp(timestampMs: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
         dao.putKv(AppKvEntity(KV_LAST_BACKUP_TS, timestampMs.toString()))
@@ -735,6 +786,23 @@ class PosRepository(
             }
             dao.putKv(AppKvEntity(KV_EMPTY_CATALOG_RESET_V4, "1"))
         }
+        // One-time seed of the 3 registered principal favorite clients:
+        // Showroom Ihab, Showroom Zohir, and REV (Revendeur).
+        // (Client Comptoir is always walk-in and never saved as a customer record.)
+        if (dao.getKv(KV_SEED_PRINCIPAL_CLIENTS_V1) == null) {
+            val existingCustomers = dao.getCustomersSnapshot()
+            val existingNormNames = existingCustomers.map { it.nom.trim().lowercase(Locale.ROOT) }.toSet()
+            PosSeeds.PRINCIPAL_FAVORITE_CUSTOMERS.forEach { principal ->
+                val norm = principal.nom.trim().lowercase(Locale.ROOT)
+                val byId = existingCustomers.find { it.id == principal.id }
+                if (byId == null && norm !in existingNormNames) {
+                    dao.upsertCustomer(principal.toEntity())
+                } else if (byId != null && !byId.isFavorite) {
+                    dao.upsertCustomer(byId.copy(isFavorite = true))
+                }
+            }
+            dao.putKv(AppKvEntity(KV_SEED_PRINCIPAL_CLIENTS_V1, "1"))
+        }
     }
 
     // Cart & Free Lines
@@ -876,9 +944,9 @@ class PosRepository(
                 createdCaisse = caisse
             }
             val clientId = invoice.client.id
-            if (!clientId.isNullOrBlank()) {
+            if (!clientId.isNullOrBlank() && !com.example.data.model.isClientComptoir(invoice.client.nom, clientId)) {
                 val existing = dao.getCustomersSnapshot().find { it.id == clientId }
-                if (existing != null) {
+                if (existing != null && !com.example.data.model.isClientComptoir(existing.nom, existing.id)) {
                     val unpaid = (invoice.totalNet - invoice.montantPaye).coerceAtLeast(0.0)
                     val nextCustEntity = existing.copy(
                         dette = existing.dette + unpaid,
@@ -891,12 +959,12 @@ class PosRepository(
             val m2Total = invoice.articles.sumOf { it.m2Total }
             val cartonsTotal = invoice.articles.sumOf { it.cartons }
             val summary = invoice.articles.joinToString(", ") {
-                val is8x45 = com.example.data.model.isPlinthe8x45(it.dimension)
-                val isExactM2 = !it.isSoldByPiece && !is8x45 && it.cartons == 0 && it.pieces == 0 && it.m2Total > 0.0
+                val isPlintheCrt = com.example.data.model.isPlintheCartonDimension(it.dimension)
+                val isExactM2 = !it.isSoldByPiece && !isPlintheCrt && it.cartons == 0 && it.pieces == 0 && it.m2Total > 0.0
                 when {
                     it.isSoldByPiece && it.cartons == 0 -> "${it.pieces}p ${it.name}"
                     isExactM2 -> "${formatM2(it.m2Total)}m² ${it.name}"
-                    is8x45 || it.m2Total <= 0.0 -> "${it.cartons} ctn ${it.name}"
+                    isPlintheCrt || it.m2Total <= 0.0 -> "${it.cartons} ctn ${it.name}"
                     else -> {
                         val pcsTag = if (it.pieces > 0) "+${it.pieces}p" else ""
                         "${it.cartons} ctn$pcsTag ${it.name} (${formatM2(it.m2Total)}m²)"
@@ -1012,8 +1080,9 @@ class PosRepository(
             }
 
             // Reconcile customer debt & totalAchats even when the invoice is reassigned to a different client
-            val prevCustId = if (previousInvoice.isDevis) null else previousInvoice.client.id
-            val nextCustId = if (updatedInvoice.isDevis) null else updatedInvoice.client.id
+            // (NEVER persist or carry over debt for Client Comptoir!)
+            val prevCustId = if (previousInvoice.isDevis || com.example.data.model.isClientComptoir(previousInvoice.client.nom, previousInvoice.client.id)) null else previousInvoice.client.id
+            val nextCustId = if (updatedInvoice.isDevis || com.example.data.model.isClientComptoir(updatedInvoice.client.nom, updatedInvoice.client.id)) null else updatedInvoice.client.id
             val prevUnpaid = if (previousInvoice.isDevis) 0.0 else (previousInvoice.totalNet - previousInvoice.montantPaye).coerceAtLeast(0.0)
             val nextUnpaid = if (updatedInvoice.isDevis) 0.0 else (updatedInvoice.totalNet - updatedInvoice.montantPaye).coerceAtLeast(0.0)
 
@@ -1055,12 +1124,12 @@ class PosRepository(
             val m2Total = updatedInvoice.articles.sumOf { it.m2Total }
             val cartonsTotal = updatedInvoice.articles.sumOf { it.cartons }
             val itemsStr = updatedInvoice.articles.joinToString(", ") {
-                val is8x45 = com.example.data.model.isPlinthe8x45(it.dimension)
-                val isExactM2 = !it.isSoldByPiece && !is8x45 && it.cartons == 0 && it.pieces == 0 && it.m2Total > 0.0
+                val isPlintheCrt = com.example.data.model.isPlintheCartonDimension(it.dimension)
+                val isExactM2 = !it.isSoldByPiece && !isPlintheCrt && it.cartons == 0 && it.pieces == 0 && it.m2Total > 0.0
                 when {
                     it.isSoldByPiece && it.cartons == 0 -> "${it.pieces}p ${it.name}"
                     isExactM2 -> "${formatM2(it.m2Total)}m² ${it.name}"
-                    is8x45 || it.m2Total <= 0.0 -> "${it.cartons} ctn ${it.name}"
+                    isPlintheCrt || it.m2Total <= 0.0 -> "${it.cartons} ctn ${it.name}"
                     else -> {
                         val pcsTag = if (it.pieces > 0) "+${it.pieces}p" else ""
                         "${it.cartons} ctn$pcsTag ${it.name}"
@@ -1170,7 +1239,7 @@ class PosRepository(
                         createdReverseCaisse = reverseMov
                     }
                     val custId = inv.client.id
-                    if (!custId.isNullOrBlank()) {
+                    if (!custId.isNullOrBlank() && !com.example.data.model.isClientComptoir(inv.client.nom, custId)) {
                         val cust = dao.getCustomersSnapshot().find { it.id == custId }
                         if (cust != null) {
                             val unpaid = (inv.totalNet - inv.montantPaye).coerceAtLeast(0.0)
@@ -1266,7 +1335,7 @@ class PosRepository(
                     dao.insertCaisseMovement(reverseMov.toEntity())
                 }
                 val custId = inv.client.id
-                if (!custId.isNullOrBlank()) {
+                if (!custId.isNullOrBlank() && !com.example.data.model.isClientComptoir(inv.client.nom, custId)) {
                     val cust = dao.getCustomersSnapshot().find { it.id == custId }
                     if (cust != null) {
                         val unpaid = (inv.totalNet - inv.montantPaye).coerceAtLeast(0.0)
@@ -1380,9 +1449,9 @@ class PosRepository(
             if (req <= 0) {
                 item
             } else {
-                val is8x45 = com.example.data.model.isPlinthe8x45(item.dimension)
-                val lineM2 = if (is8x45 || item.isSoldByPiece) 0.0 else ((req * item.m2Carton) * 100.0).toLong() / 100.0
-                val lineAmount = if (is8x45) {
+                val isPlintheCrt = com.example.data.model.isPlintheCartonDimension(item.dimension)
+                val lineM2 = if (isPlintheCrt || item.isSoldByPiece) 0.0 else ((req * item.m2Carton) * 100.0).toLong() / 100.0
+                val lineAmount = if (isPlintheCrt) {
                     ((req * item.prixUnitaire) * 100.0).toLong() / 100.0
                 } else {
                     ((lineM2 * item.prixUnitaire) * 100.0).toLong() / 100.0
@@ -2781,8 +2850,8 @@ class PosRepository(
     private fun computeLineStockQty(articleObj: JSONObject, existingPricingUnit: String): Int {
         val lineUnit = articleObj.optString("pricingUnit", "").trim().lowercase(Locale.ROOT)
         val dim = articleObj.optString("dimension", "")
-        val is845 = com.example.data.model.isPlinthe8x45(dim)
-        val isPiece = !is845 && (existingPricingUnit.equals("piece", ignoreCase = true) || lineUnit == "piece")
+        val isPlintheCrt = com.example.data.model.isPlintheCartonDimension(dim)
+        val isPiece = !isPlintheCrt && (existingPricingUnit.equals("piece", ignoreCase = true) || lineUnit == "piece")
         val cartons = articleObj.optInt("cartons", 0).coerceAtLeast(0)
         val pieces = articleObj.optInt("pieces", 0).coerceAtLeast(0)
         return if (isPiece) {
@@ -2969,6 +3038,7 @@ class PosRepository(
         }
 
         val appliedArr = JSONArray().apply { appliedInvIds.forEach { put(it) } }
+        val zeroStockArr = JSONArray().apply { getZeroStockIdsSnapshot().forEach { put(it) } }
 
         JSONObject().apply {
             put("ok", true)
@@ -2990,6 +3060,7 @@ class PosRepository(
             put("packagingRules", packagingObj)
             put("storeInfo", storeObj)
             put("appliedStockInvoiceIds", appliedArr)
+            put("zeroStockProductIds", zeroStockArr)
         }.toString()
     }
 
@@ -3610,6 +3681,25 @@ class PosRepository(
                         slogan = sObj.optString("slogan", "").ifBlank { current.slogan }
                     )
                     dao.putKv(AppKvEntity(KV_STORE_INFO, PosJsonMapper.storeInfoToJson(merged)))
+                }
+            }
+
+            // 9. Merge informational Zero-Stock list (purely informational, union of valid IDs)
+            root.optJSONArray("zeroStockProductIds")?.let { arr ->
+                val localZero = parseStringSetJson(dao.getKv(KV_ZERO_STOCK_IDS)?.jsonValue).toMutableSet()
+                val beforeSize = localZero.size
+                for (i in 0 until arr.length()) {
+                    val rawId = arr.optString(i).trim()
+                    if (rawId.isBlank()) continue
+                    val resolvedId = incomingToLocalProdId[rawId] ?: rawId
+                    if (byId.containsKey(resolvedId)) {
+                        localZero.add(resolvedId)
+                    }
+                }
+                if (localZero.size != beforeSize) {
+                    val out = JSONArray()
+                    localZero.sorted().forEach { out.put(it) }
+                    dao.putKv(AppKvEntity(KV_ZERO_STOCK_IDS, out.toString()))
                 }
             }
         }

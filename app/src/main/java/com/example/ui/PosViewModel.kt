@@ -131,7 +131,8 @@ data class PosUiState(
     val invoiceSqlSearchResults: List<Invoice>? = null,
     val topFavoriteProducts: List<TileProduct> = emptyList(),
     val lastBackupTimestampMs: Long = 0L,
-    val factoryDimPackaging: Map<String, FactoryDimPackaging> = emptyMap()
+    val factoryDimPackaging: Map<String, FactoryDimPackaging> = emptyMap(),
+    val zeroStockIds: Set<String> = emptySet()
 ) {
     val isBackupOverdue: Boolean
         get() = totalInvoiceCount > 0 && (
@@ -382,14 +383,21 @@ class PosViewModel(
         )
     }
 
+    private val auxFlagsFlow = combine(
+        repository.importedCategoryMapFlow,
+        repository.zeroStockIdsFlow
+    ) { importedCategoryMap, zeroStockIds ->
+        importedCategoryMap to zeroStockIds
+    }
+
     private val statusAndNavFlow = combine(
         repository.rolePoliciesFlow,
         navState,
         networkOnlineState,
-        repository.importedCategoryMapFlow,
+        auxFlagsFlow,
         repository.heldCartsFlow
-    ) { rolePolicies, nav, isNetworkAvailable, importedCategoryMap, heldCarts ->
-        StatusNavBundle(rolePolicies, nav, isNetworkAvailable, importedCategoryMap, heldCarts)
+    ) { rolePolicies, nav, isNetworkAvailable, (importedCategoryMap, zeroStockIds), heldCarts ->
+        StatusNavBundle(rolePolicies, nav, isNetworkAvailable, importedCategoryMap, heldCarts, zeroStockIds)
     }
 
     val uiState: StateFlow<PosUiState> = combine(
@@ -466,7 +474,8 @@ class PosViewModel(
             invoiceSqlSearchResults = nav.invoiceSqlSearchResults,
             topFavoriteProducts = core.favorites,
             lastBackupTimestampMs = session.lastBackupTs,
-            factoryDimPackaging = session.factoryDimPackaging
+            factoryDimPackaging = session.factoryDimPackaging,
+            zeroStockIds = statusBundle.zeroStockIds
         )
     }
         .flowOn(Dispatchers.Default)
@@ -921,7 +930,7 @@ class PosViewModel(
         }
         viewModelScope.launch {
             cartMutex.withLock {
-                val is8x45 = com.example.data.model.isPlinthe8x45(product.dimension)
+                val is8x45 = com.example.data.model.isPlintheCartonDimension(product.dimension)
                 val isExactOneTimeM2 = isOneTime && product.pricingUnit != "piece" && cartons == 0 && pieces == 0 && m2Total > 0.0
                 val isPieceOnlyLine = product.pricingUnit == "piece" && cartons == 0
                 val finalCartons = if (isExactOneTimeM2 || isPieceOnlyLine) 0 else cartons.coerceAtLeast(0)
@@ -1014,6 +1023,146 @@ class PosViewModel(
         }
     }
 
+    /**
+     * Quick-adds a product directly into the cart (used by Drag-and-Drop to Cart and "+1" quick button).
+     * Never blocks when stock == 0; merges into an existing matching cart line or appends 1 carton / 1 piece
+     * so the user can drop multiple products first and adjust quantities/calculation inside the cart.
+     */
+    fun quickAddProductToCart(product: TileProduct) {
+        viewModelScope.launch {
+            cartMutex.withLock {
+                val isPlintheCrt = com.example.data.model.isPlintheCartonDimension(product.dimension)
+                val isPieceMode = !isPlintheCrt && (
+                    product.isSoldByPiece ||
+                        com.example.data.model.isTile120x60(product.dimension)
+                    )
+                val m2Crt = product.m2Carton.coerceAtLeast(0.01)
+                val pcsCrt = product.pcs.coerceAtLeast(1)
+                val unitPrice = when {
+                    isPlintheCrt -> if (product.prix > 0.0) product.prix else 800.0
+                    isPieceMode -> if (product.prixPiece > 0.0) product.prixPiece else product.prix
+                    else -> product.prix
+                }.coerceAtLeast(0.0)
+                val currentCart = repository.getCartSnapshot().toMutableList()
+                val existingIdx = currentCart.indexOfFirst {
+                    it.productId == product.id &&
+                        ((isPieceMode && it.isSoldByPiece && it.cartons == 0) || (!isPieceMode && !it.isSoldByPiece))
+                }
+                if (existingIdx >= 0) {
+                    val prev = currentCart[existingIdx]
+                    if (isPlintheCrt) {
+                        val nextCrt = prev.cartons + 1
+                        currentCart[existingIdx] = prev.copy(
+                            cartons = nextCrt,
+                            pieces = 0,
+                            m2Total = 0.0,
+                            sousTotal = round2(nextCrt * prev.prixUnitaire)
+                        )
+                    } else if (isPieceMode) {
+                        val nextPcs = prev.pieces + 1
+                        val pRate = if (prev.prixPiece > 0.0) prev.prixPiece else prev.prixUnitaire
+                        val m2Eq = if (com.example.data.model.isPieceEligibleTileDimension(prev.dimension) || prev.pcs <= 1) 0.0
+                        else TileCalculatorMath.calculateFromPiecesOnly(
+                            pieces = nextPcs,
+                            m2PerCarton = prev.m2Carton,
+                            pcsPerCarton = prev.pcs.coerceAtLeast(1),
+                            prixParPiece = pRate,
+                            prixPerM2 = prev.prixUnitaire
+                        ).deliveredM2
+                        currentCart[existingIdx] = prev.copy(
+                            pieces = nextPcs,
+                            m2Total = m2Eq,
+                            sousTotal = round2(nextPcs * pRate)
+                        )
+                    } else {
+                        val nextCrt = prev.cartons + 1
+                        val (nextM2, nextTot) = TileCalculatorMath.calculateCartItemTotals(
+                            cartons = nextCrt,
+                            pieces = prev.pieces,
+                            m2PerCarton = prev.m2Carton.coerceAtLeast(0.01),
+                            pcsPerCarton = prev.pcs.coerceAtLeast(1),
+                            prixPerM2 = prev.prixUnitaire,
+                            prixParPiece = prev.prixPiece
+                        )
+                        currentCart[existingIdx] = prev.copy(
+                            cartons = nextCrt,
+                            m2Total = nextM2,
+                            sousTotal = nextTot
+                        )
+                    }
+                } else {
+                    val initialChoix = if (product.choix.contains("2", ignoreCase = true) ||
+                        product.choix.equals("CC", ignoreCase = true)
+                    ) "CC" else ""
+                    val cartons = if (isPieceMode) 0 else 1
+                    val pieces = if (isPieceMode) 1 else 0
+                    val (cleanM2, calcTotal) = when {
+                        isPlintheCrt -> 0.0 to round2(unitPrice)
+                        isPieceMode -> {
+                            val m2Eq = if (com.example.data.model.isPieceEligibleTileDimension(product.dimension) || pcsCrt <= 1) 0.0
+                            else TileCalculatorMath.calculateFromPiecesOnly(1, m2Crt, pcsCrt, unitPrice, product.prix).deliveredM2
+                            m2Eq to round2(unitPrice)
+                        }
+                        else -> TileCalculatorMath.calculateCartItemTotals(
+                            cartons = 1,
+                            pieces = 0,
+                            m2PerCarton = m2Crt,
+                            pcsPerCarton = pcsCrt,
+                            prixPerM2 = unitPrice,
+                            prixParPiece = product.prixPiece
+                        )
+                    }
+                    currentCart.add(
+                        CartItem(
+                            id = "line_${UUID.randomUUID().toString().take(8)}",
+                            productId = product.id,
+                            name = product.name,
+                            usine = product.usine,
+                            dimension = product.dimension,
+                            m2Carton = m2Crt,
+                            pcs = pcsCrt,
+                            prixUnitaire = if (isPieceMode) product.prix else unitPrice,
+                            prixAchat = product.prixAchat,
+                            cartons = cartons,
+                            pieces = pieces,
+                            m2Total = cleanM2,
+                            sousTotal = calcTotal,
+                            bain = product.bain,
+                            calibre = product.calibre,
+                            color = product.color,
+                            colorName = product.colorName,
+                            image = product.image,
+                            prixPiece = if (isPieceMode) unitPrice else product.prixPiece,
+                            pricingUnit = if (isPlintheCrt) "carton" else if (isPieceMode) "piece" else "carton",
+                            choix = initialChoix
+                        )
+                    )
+                }
+                repository.saveCart(currentCart)
+                val unitTag = if (isPieceMode) "+1 pc" else "+1 crt"
+                showMessage("Ajouté au panier ($unitTag) : ${product.name}")
+            }
+        }
+    }
+
+    fun toggleZeroStockProduct(productId: String, productName: String = "") {
+        viewModelScope.launch {
+            val added = repository.toggleZeroStockProduct(productId)
+            val label = productName.ifBlank { "Article" }
+            showMessage(
+                if (added) "$label ajouté à la liste Articles Zéro (info équipe)"
+                else "$label retiré de la liste Articles Zéro"
+            )
+        }
+    }
+
+    fun clearZeroStockList() {
+        viewModelScope.launch {
+            repository.clearZeroStockProducts()
+            showMessage("Liste Articles Zéro vidée")
+        }
+    }
+
     fun toggleCartItemCc(itemId: String) {
         val productsById = uiState.value.products.associateBy { it.id }
         viewModelScope.launch {
@@ -1045,7 +1194,7 @@ class PosViewModel(
                     if (item.id != itemId) item
                     else {
                         val isOneTime = item.productId.startsWith("onetime_")
-                        val is8x45 = com.example.data.model.isPlinthe8x45(item.dimension)
+                        val is8x45 = com.example.data.model.isPlintheCartonDimension(item.dimension)
                         val isExactOneTimeM2 = isOneTime && !item.isSoldByPiece && !is8x45 &&
                             item.cartons == 0 && item.pieces == 0 && item.m2Total > 0.0
                         if (isExactOneTimeM2) {
@@ -1105,7 +1254,7 @@ class PosViewModel(
                 val currentCart = repository.getCartSnapshot().mapNotNull { item ->
                 if (item.id != itemId) item
                 else {
-                    val is8x45 = com.example.data.model.isPlinthe8x45(item.dimension)
+                    val is8x45 = com.example.data.model.isPlintheCartonDimension(item.dimension)
                     val isOneTime = item.productId.startsWith("onetime_")
                     val catalogProduct = if (!isOneTime) productsById[item.productId] else null
                     val effectiveM2Carton = if (!perms.canModifyStock && !isOneTime) {
@@ -1179,7 +1328,7 @@ class PosViewModel(
             cartMutex.withLock {
                 val currentCart = repository.getCartSnapshot().mapNotNull { item ->
                     if (item.id != itemId) item
-                    else if (com.example.data.model.isPlinthe8x45(item.dimension)) {
+                    else if (com.example.data.model.isPlintheCartonDimension(item.dimension)) {
                         val nextCartons = (item.cartons + delta).coerceAtLeast(0)
                         if (nextCartons == 0) null
                         else item.copy(
@@ -1248,7 +1397,7 @@ class PosViewModel(
                 var changed = false
                 val currentCart = baseCart.map { item ->
                     if (item.id != itemId) item
-                    else if (item.isSoldByPiece || com.example.data.model.isPlinthe8x45(item.dimension) || item.cartons <= 0) item
+                    else if (item.isSoldByPiece || com.example.data.model.isPlintheCartonDimension(item.dimension) || item.cartons <= 0) item
                     else {
                         val nextPieces = (item.pieces + delta).coerceIn(0, 5)
                         if (nextPieces == item.pieces) item
@@ -1481,6 +1630,12 @@ class PosViewModel(
         }
         val isSellerRole = state.currentUser?.role != "admin"
         val cleanDest = destination.trim()
+        // Client Comptoir is NEVER linked to a persistent customer record so the next walk-in starts at 0 DA
+        val effectiveClient = if (com.example.data.model.isClientComptoir(client.nom, client.id)) {
+            client.copy(id = null, nom = "Client Comptoir")
+        } else {
+            client
+        }
 
         viewModelScope.launch {
             cartMutex.withLock {
@@ -1489,7 +1644,7 @@ class PosViewModel(
                     editing.copy(
                         vendeur = editing.vendeur.ifBlank { sellerName },
                         vendeurTel = editing.vendeurTel.ifBlank { sellerPhone },
-                        client = client,
+                        client = effectiveClient,
                         articles = articles,
                         lignesLibres = freeLines,
                         totalBrut = totalBrut,
@@ -1513,7 +1668,7 @@ class PosViewModel(
                         date = nowIso(),
                         vendeur = sellerName,
                         magasin = invoiceMagasin,
-                        client = client,
+                        client = effectiveClient,
                         articles = articles,
                         lignesLibres = freeLines,
                         totalBrut = totalBrut,
@@ -2303,7 +2458,8 @@ class PosViewModel(
         val nav: LocalNavState,
         val isNetworkAvailable: Boolean,
         val importedCategoryMap: Map<String, String>,
-        val heldCarts: List<HeldCart>
+        val heldCarts: List<HeldCart>,
+        val zeroStockIds: Set<String>
     )
 
     private companion object {

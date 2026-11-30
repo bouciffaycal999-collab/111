@@ -47,6 +47,8 @@ import {
   isPlinthe8x45,
   isPlinthe9x45,
   isPlintheCartonDimension,
+  isClientComptoir,
+  PRINCIPAL_FAVORITE_CUSTOMERS,
   isPieceOnlyProduct,
   isNoStockTrackedProduct,
   isLargeFormatPieceDimension,
@@ -74,6 +76,7 @@ import {
 const TAB_META = [
   { id: "pos", label: "Vente & Panier", icon: "🛒" },
   { id: "stock", label: "Stock & Catalogue", icon: "📦" },
+  { id: "zero_stock", label: "Articles Zéro", icon: "🚫" },
   { id: "invoices", label: "Factures & Bons", icon: "🧾" },
   { id: "customers", label: "Clients & Soldes", icon: "👥" },
   { id: "suppliers", label: "Fournisseurs", icon: "🏭" },
@@ -154,6 +157,8 @@ const state = {
   heldCarts: [],
   editingInvoice: null,
   migrations: {},
+  zeroStockProductIds: [],
+  zeroStockSearch: "",
 
   // Filters & Selection
   posSearch: "",
@@ -429,7 +434,8 @@ function normalizeProductRecord(p) {
   const is80 = dimKey === "80×80";
   const is120 = dimKey === "120×60" || dimKey === "60×120";
   const is45x90 = dimKey === "45×90" || dimKey === "90×45";
-  const isPl845 = isPlinthe8x45(dim);
+  const is15x60 = dimKey === "15×60" || dimKey === "60×15";
+  const isPl845 = isPlintheCartonDimension(dim);
   const isAcc = isAccessoryProduct(p);
   const pieceOnly = isPl845 ? false : isLargePiece || isAcc || isPieceOnlyProduct(p);
   const finArr = parseProductFinitions(p);
@@ -437,7 +443,7 @@ function normalizeProductRecord(p) {
 
   const explicitM2 = parseFrNumber(p.m2Carton, 0);
   const legacyM2 = parseFrNumber(p.m2_carton, 0);
-  const defaultM2 = isPl845 ? 1.0 : is45x90 ? 1.21 : is120 ? 1.44 : is80 ? 1.28 : 1.44;
+  const defaultM2 = isPl845 || is15x60 ? 1.0 : is45x90 ? 1.21 : is120 ? 1.44 : is80 ? 1.28 : 1.44;
   const m2Val = isPl845 ? 1.0 : explicitM2 > 0 ? round2(explicitM2) : legacyM2 > 0 ? round2(legacyM2) : defaultM2;
 
   const explicitPcs = Math.trunc(parseFrNumber(p.pcs, 0));
@@ -507,6 +513,20 @@ function runOneTimeDataMigrations() {
     state.products = state.products.map(normalizeProductRecord);
     state.migrations.normalizeAccessoriesV1 = true;
   }
+  if (!state.migrations.plinthe945SitcFixV1) {
+    state.products = state.products.map(normalizeProductRecord);
+    state.migrations.plinthe945SitcFixV1 = true;
+  }
+  if (!state.migrations.seedPrincipalClientsV1) {
+    const existingNorm = new Set((state.customers || []).map((c) => normalizeTextFr(c.nom)));
+    const existingIds = new Set((state.customers || []).map((c) => c.id));
+    for (const pc of PRINCIPAL_FAVORITE_CUSTOMERS) {
+      if (!existingIds.has(pc.id) && !existingNorm.has(normalizeTextFr(pc.nom))) {
+        state.customers.push({ ...pc });
+      }
+    }
+    state.migrations.seedPrincipalClientsV1 = true;
+  }
   state.customers = (state.customers || []).map((c) => ({
     ...c,
     isFavorite: Boolean(c.isFavorite),
@@ -525,6 +545,7 @@ function buildDesktopDbSnapshot() {
     caisseMovements: state.caisseMovements,
     dailyCaisseCounts: state.dailyCaisseCounts,
     heldCarts: state.heldCarts,
+    zeroStockProductIds: state.zeroStockProductIds || [],
     staffUsers: [...DEFAULT_USERS],
     rolePolicies: state.rolePolicies,
     notifications: state.notifications,
@@ -548,6 +569,9 @@ function applySnapshotToState(data) {
   if (Array.isArray(data.caisseMovements)) state.caisseMovements = data.caisseMovements;
   if (Array.isArray(data.dailyCaisseCounts)) state.dailyCaisseCounts = data.dailyCaisseCounts;
   if (Array.isArray(data.heldCarts)) state.heldCarts = data.heldCarts;
+  if (Array.isArray(data.zeroStockProductIds)) {
+    state.zeroStockProductIds = Array.from(new Set(data.zeroStockProductIds.map((x) => String(x || "").trim()).filter(Boolean)));
+  }
   state.staffUsers = [...DEFAULT_USERS];
   state.currentUserId = "u_kader";
   state.isPinLocked = false;
@@ -630,6 +654,7 @@ const lanSyncClient = new LanSyncClient({
     caisseMovements: state.caisseMovements.slice(0, 400),
     dailyCaisseCounts: state.dailyCaisseCounts.slice(0, 120),
     storeInfo: state.storeInfo,
+    zeroStockProductIds: state.zeroStockProductIds || [],
   }),
   onRemoteData: (remoteData, dirtySnap) => {
     const merged = mergeLanSyncState(state, remoteData, {
@@ -650,6 +675,7 @@ const lanSyncClient = new LanSyncClient({
       state.invoices = merged.invoices;
       state.caisseMovements = merged.caisseMovements;
       if (Array.isArray(merged.dailyCaisseCounts)) state.dailyCaisseCounts = merged.dailyCaisseCounts;
+      if (Array.isArray(merged.zeroStockProductIds)) state.zeroStockProductIds = merged.zeroStockProductIds;
       if (merged.storeInfo) state.storeInfo = merged.storeInfo;
       scheduleDesktopSave(true, { skipLanPush: true });
       const parts = [];
@@ -1868,6 +1894,8 @@ function renderActiveTab() {
       return renderPosTab();
     case "stock":
       return renderStockTab();
+    case "zero_stock":
+      return renderZeroStockTab();
     case "invoices":
       return renderInvoicesTab();
     case "dashboard":
@@ -2150,13 +2178,14 @@ function renderPosTab() {
                     const finList = parseProductFinitions(p);
                     const pieceOnly = isPieceOnlyProduct(p);
                     const noStock = isNoStockTrackedProduct(p);
+                    const isPlCrt = isPlintheCartonDimension(p.dimension);
                     const dispPrice = pieceOnly ? Number(p.prixPiece) || Number(p.prix) || 0 : Number(p.prix) || 0;
-                    const unitLbl = pieceOnly ? "/pc" : "/m²";
+                    const unitLbl = isPlCrt ? "/crt" : pieceOnly ? "/pc" : "/m²";
                     const stockVal = Math.max(0, Math.trunc(Number(p.stock) || 0));
                     const hasPhoto = isSafeImageDataUrl(p.image);
                     return `
-              <button class="product-card ${toneClass}" style="${cardStyle}" data-open-calc="${esc(p.id)}">
-                ${hasPhoto ? `<img class="product-card-photo" src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy" />` : ""}
+              <div class="product-card ${toneClass}" style="${cardStyle};cursor:grab" draggable="true" data-drag-prod-id="${esc(p.id)}" data-open-calc="${esc(p.id)}" title="Cliquez pour calculer ou glissez vers le Panier à droite">
+                ${hasPhoto ? `<img class="product-card-photo" src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy" draggable="false" />` : ""}
                 <div class="swatch-row">
                   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
                     <span class="swatch" style="background:${esc(spec?.railColor || p.color || "#94a3b8")}"></span>
@@ -2170,7 +2199,9 @@ function renderPosTab() {
                 <div class="product-name">${esc(p.name)}</div>
                 <div class="product-meta">
                   ${esc(p.dimension || "")}${
-                      pieceOnly
+                      isPlCrt
+                        ? " • Carton (20 pc/crt)"
+                        : pieceOnly
                         ? " • Pièce (pc)"
                         : ` • ${formatM2(p.m2Carton)} m²/crt • ${p.pcs} pc/crt`
                     }
@@ -2180,16 +2211,17 @@ function renderPosTab() {
                   <div style="display:flex;gap:4px;align-items:center">
                     ${!noStock ? `<span class="chip chip-neutral mono" style="font-size:10.5px;padding:2px 7px">Stk: ${stockVal}</span>` : ""}
                     ${isMotifProduct(p) ? `<span class="chip chip-violet" style="padding:2px 7px;font-size:10.5px">✨ MOTIF</span>` : ""}
+                    <button type="button" class="btn btn-emerald btn-sm" data-quick-add-pos="${esc(p.id)}" title="Ajouter directement au panier (+1)" style="min-height:24px;padding:0 7px;font-size:11px;font-weight:900">+1 🛒</button>
                   </div>
                 </div>
-              </button>`;
+              </div>`;
                   })
                   .join("")
           }
         </div>
       </div>
 
-      <aside class="cart-panel">
+      <aside class="cart-panel" id="pos-cart-dropzone">
         <div class="card-header" style="margin-bottom:0">
           <div>
             <h2 class="card-title">${state.editingInvoice ? `Modif. #${esc(state.editingInvoice.reference)}` : "Panier Vente"}</h2>
@@ -2212,6 +2244,10 @@ function renderPosTab() {
           </div>
         </div>
 
+        <div id="cart-drop-hint" style="display:none;background:rgba(16,185,129,0.22);border:2px dashed #34d399;border-radius:10px;padding:10px;text-align:center;font-weight:900;color:#6ee7b7;font-size:13px">
+          ⬇️ Relâchez l'article ici pour l'ajouter directement au Panier
+        </div>
+
         <div style="background:#101720;border:1px solid var(--border-strong);border-radius:10px;padding:7px 9px">
           <div style="font-size:10.5px;font-weight:900;color:#8ee5cc;margin-bottom:5px;text-transform:uppercase">📍 Site / Magasin</div>
           <div style="display:flex;gap:5px;flex-wrap:nowrap">
@@ -2222,16 +2258,25 @@ function renderPosTab() {
         </div>
 
         ${(() => {
-          const favClients = state.customers.filter((c) => c.isFavorite);
+          const rankPrincipal = (c) => {
+            const n = normalizeTextFr(c.nom || "");
+            if (c.id === "c_showroom_ihab" || n.includes("ihab")) return 0;
+            if (c.id === "c_showroom_zohir" || n.includes("zohir")) return 1;
+            if (c.id === "c_rev_revendeur" || n.startsWith("rev")) return 2;
+            return 3;
+          };
+          const favClients = state.customers
+            .filter((c) => c.isFavorite || rankPrincipal(c) < 3)
+            .sort((a, b) => rankPrincipal(a) - rankPrincipal(b) || String(a.nom || "").localeCompare(String(b.nom || ""), "fr"));
           const activeClient = state.customers.find((c) => c.id === state.selectedCartClientId) || null;
           return `
         <div class="fav-clients-bar">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
-            <span style="font-size:10.5px;font-weight:900;color:#ffd099;text-transform:uppercase">⭐ Clients Favoris ${activeClient ? `• ${esc(activeClient.nom)}` : ""}</span>
+            <span style="font-size:10.5px;font-weight:900;color:#ffd099;text-transform:uppercase">⭐ 4 Clients Principaux &amp; Favoris ${activeClient ? `• ${esc(activeClient.nom)}` : ""}</span>
             <button id="cart-manage-fav-clients-btn" style="font-size:11px;font-weight:800;color:#38bdf8;text-decoration:underline">+ Gérer favoris</button>
           </div>
           <div class="fav-clients-scroll">
-            <button class="fav-client-chip ${!activeClient ? "active" : ""}" data-cart-fav-client="">👤 Comptoir</button>
+            <button class="fav-client-chip ${!activeClient ? "active" : ""}" data-cart-fav-client="">👤 Client Comptoir</button>
             ${
               favClients.length === 0
                 ? `<span style="font-size:11.5px;color:#93a6bc;padding:4px 6px">Étoilez vos clients (⭐) dans Clients pour les choisir ici en 1 clic</span>`
@@ -2620,6 +2665,7 @@ function renderStockTab() {
                 </div>
                 <div style="display:flex;gap:5px;margin-top:auto">
                   <button type="button" class="btn btn-primary btn-sm" style="flex:1" data-stock-add-pos="${esc(p.id)}">+ Panier</button>
+                  <button type="button" class="btn btn-sm ${(state.zeroStockProductIds || []).includes(p.id) ? "btn-danger" : "btn-secondary"}" data-toggle-zero-stock="${esc(p.id)}" title="Signaler dans Articles Zéro (info équipe uniquement — ne cache pas l'article)" style="padding:0 8px;font-weight:900">${(state.zeroStockProductIds || []).includes(p.id) ? "✓ Zéro" : "0️⃣"}</button>
                   <button type="button" class="btn btn-secondary btn-sm" data-edit-product="${esc(p.id)}" title="Modifier article &amp; photo">✏️</button>
                   <button type="button" class="btn btn-danger btn-sm" data-delete-product="${esc(p.id)}" title="Supprimer article">🗑️</button>
                 </div>
@@ -2630,6 +2676,354 @@ function renderStockTab() {
         </div>`
       }
     </div>
+  `;
+}
+
+// --- Tab 2b: Articles Zéro (Indépendant, purement informatif pour l'équipe + Export Photo WhatsApp) ---
+
+function toggleZeroStockProductId(productId) {
+  const id = String(productId || "").trim();
+  if (!id) return;
+  const cur = new Set(state.zeroStockProductIds || []);
+  const prod = state.products.find((p) => p.id === id);
+  const label = prod ? prod.name : "Article";
+  let added = false;
+  if (cur.has(id)) {
+    cur.delete(id);
+  } else {
+    cur.add(id);
+    added = true;
+  }
+  state.zeroStockProductIds = Array.from(cur);
+  scheduleDesktopSave(true);
+  showToast(added ? `🚫 « ${label} » ajouté aux Articles Zéro (info équipe)` : `« ${label} » retiré des Articles Zéro`);
+  render();
+}
+
+function quickAddProductToCart(prod) {
+  if (!prod) return;
+  const isPlCrt = isPlintheCartonDimension(prod.dimension);
+  const pieceOnly = !isPlCrt && isPieceOnlyProduct(prod);
+  const m2Crt = Math.max(0.01, Number(prod.m2Carton) || 1);
+  const pcsCrt = Math.max(1, Math.trunc(Number(prod.pcs) || 1));
+  const unitPrix = isPlCrt
+    ? Number(prod.prix) || 800
+    : pieceOnly
+    ? Number(prod.prixPiece) || Number(prod.prix) || 0
+    : Number(prod.prix) || 0;
+
+  const existing = state.cart.find(
+    (c) => c.productId === prod.id && Boolean(isPieceOnlyProduct(c)) === pieceOnly
+  );
+  if (existing) {
+    if (pieceOnly) {
+      existing.pieces = (Number(existing.pieces) || 0) + 1;
+      existing.sousTotal = round2(existing.pieces * (Number(existing.prixPiece) || Number(existing.prixUnitaire) || unitPrix));
+    } else if (isPlCrt) {
+      existing.cartons = (Number(existing.cartons) || 0) + 1;
+      existing.m2Total = 0;
+      existing.sousTotal = round2(existing.cartons * (Number(existing.prixUnitaire) || unitPrix));
+    } else {
+      existing.cartons = (Number(existing.cartons) || 0) + 1;
+      const calc = TileCalculatorMath.calculateCartItemTotals({
+        cartons: existing.cartons,
+        pieces: Number(existing.pieces) || 0,
+        m2PerCarton: Number(existing.m2Carton) || m2Crt,
+        pcsPerCarton: Number(existing.pcs) || pcsCrt,
+        prixPerM2: Number(existing.prixUnitaire) || unitPrix,
+        prixParPiece: Number(existing.prixPiece) || 0,
+      });
+      existing.m2Total = calc.totalM2;
+      existing.sousTotal = calc.totalDa;
+    }
+  } else {
+    const cartons = pieceOnly ? 0 : 1;
+    const pieces = pieceOnly ? 1 : 0;
+    let m2Total = 0;
+    let sousTotal = round2(unitPrix);
+    if (!pieceOnly && !isPlCrt) {
+      const calc = TileCalculatorMath.calculateCartItemTotals({
+        cartons: 1,
+        pieces: 0,
+        m2PerCarton: m2Crt,
+        pcsPerCarton: pcsCrt,
+        prixPerM2: unitPrix,
+        prixParPiece: Number(prod.prixPiece) || 0,
+      });
+      m2Total = calc.totalM2;
+      sousTotal = calc.totalDa;
+    }
+    state.cart.push({
+      id: makeId("line"),
+      productId: prod.id,
+      name: prod.name,
+      usine: prod.usine || "",
+      dimension: prod.dimension || "",
+      m2Carton: m2Crt,
+      pcs: pcsCrt,
+      prixUnitaire: pieceOnly ? Number(prod.prix) || unitPrix : unitPrix,
+      prixPiece: pieceOnly ? unitPrix : Number(prod.prixPiece) || 0,
+      prixAchat: Number(prod.prixAchat) || 0,
+      pricingUnit: isPlCrt ? "carton" : pieceOnly ? "piece" : "carton",
+      cartons,
+      pieces,
+      m2Total,
+      sousTotal,
+      color: prod.color || "#94a3b8",
+      colorName: prod.colorName || "",
+      finition: prod.finition || "",
+      choix: prod.choix || "",
+      categorie: prod.categorie || "",
+    });
+  }
+  showToast(`🛒 Ajouté au panier (${pieceOnly ? "+1 pc" : "+1 crt"}) : ${prod.name}`);
+  render();
+}
+
+function exportZeroStockPhotoAndWhatsApp() {
+  const idSet = new Set(state.zeroStockProductIds || []);
+  const items = state.products
+    .filter((p) => idSet.has(p.id))
+    .sort(
+      (a, b) =>
+        String(a.usine || "ZZZ").localeCompare(String(b.usine || "ZZZ"), "fr") ||
+        String(a.name || "").localeCompare(String(b.name || ""), "fr")
+    );
+  if (items.length === 0) {
+    showToast("Aucun article dans la liste Articles Zéro.");
+    return;
+  }
+
+  const grouped = new Map();
+  for (const p of items) {
+    const u = String(canonicalDesktopUsine(p.usine) || p.usine || "AUTRES / DIVERS").toUpperCase();
+    if (!grouped.has(u)) grouped.set(u, []);
+    grouped.get(u).push(p);
+  }
+
+  const W = 1080;
+  const M = 44;
+  const headerH = 220;
+  const grpH = 60;
+  const rowH = 82;
+  const footerH = 80;
+  let totalH = headerH + footerH + 36;
+  for (const arr of grouped.values()) totalH += grpH + arr.length * rowH + 22;
+  const H = Math.max(480, Math.min(12000, totalH));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#0b1120";
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(0, 0, W, headerH);
+  ctx.fillStyle = "#e11d48";
+  ctx.fillRect(0, 0, W, 14);
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "900 38px Inter, Arial, sans-serif";
+  ctx.fillText(`${(state.storeInfo?.nom || "CASACERAM").toUpperCase()}  •  ARTICLES ZÉRO`, M, 74);
+
+  ctx.fillStyle = "#4c0519";
+  ctx.fillRect(M, 96, W - M * 2, 58);
+  ctx.strokeStyle = "#fb7185";
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(M, 96, W - M * 2, 58);
+  ctx.fillStyle = "#fda4af";
+  ctx.font = "800 25px Inter, Arial, sans-serif";
+  ctx.fillText("⚠️ STOCK ZÉRO — NE PAS VENDRE CES ARTICLES (INFO ÉQUIPE)", M + 18, 134);
+
+  const dateStr = new Date().toLocaleString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "600 22px Inter, Arial, sans-serif";
+  ctx.fillText(`Date : ${dateStr}`, M, 194);
+  ctx.fillStyle = "#fbbf24";
+  ctx.font = "900 23px Inter, Arial, sans-serif";
+  const countTxt = `${items.length} article(s) signalé(s)`;
+  ctx.fillText(countTxt, W - M - ctx.measureText(countTxt).width, 194);
+
+  let y = headerH + 22;
+  for (const [usine, arr] of grouped.entries()) {
+    ctx.fillStyle = "#172554";
+    ctx.fillRect(M, y, W - M * 2, grpH - 10);
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(M, y, W - M * 2, grpH - 10);
+    ctx.fillStyle = "#7dd3fc";
+    ctx.font = "900 25px Inter, Arial, sans-serif";
+    ctx.fillText(`USINE : ${usine} (${arr.length})`, M + 16, y + 34);
+    y += grpH;
+
+    arr.forEach((p, idx) => {
+      ctx.fillStyle = idx % 2 === 0 ? "#111827" : "#162033";
+      ctx.fillRect(M, y, W - M * 2, rowH - 10);
+      ctx.strokeStyle = "#334155";
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(M, y, W - M * 2, rowH - 10);
+
+      ctx.beginPath();
+      ctx.arc(M + 28, y + (rowH - 10) / 2, 14, 0, Math.PI * 2);
+      ctx.fillStyle = p.color || "#94a3b8";
+      ctx.fill();
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.stroke();
+
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "800 25px Inter, Arial, sans-serif";
+      ctx.fillText(String(p.name || "").slice(0, 36), M + 58, y + 34);
+
+      const sub = [p.colorName, p.finition, p.choix === "CC" ? "CC" : ""].filter(Boolean).join(" • ") || "Rupture signalée";
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "500 19px Inter, Arial, sans-serif";
+      ctx.fillText(sub.slice(0, 48), M + 58, y + 60);
+
+      ctx.fillStyle = "#9f1239";
+      ctx.fillRect(W - M - 116, y + 16, 104, 38);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "900 20px Inter, Arial, sans-serif";
+      ctx.fillText("ZÉRO", W - M - 92, y + 42);
+
+      const dimTxt = String(p.dimension || "-");
+      const dimW = Math.max(96, ctx.measureText(dimTxt).width + 24);
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(W - M - 128 - dimW, y + 16, dimW, 38);
+      ctx.strokeStyle = "#f59e0b";
+      ctx.strokeRect(W - M - 128 - dimW, y + 16, dimW, 38);
+      ctx.fillStyle = "#fcd34d";
+      ctx.font = "800 20px Inter, Arial, sans-serif";
+      ctx.fillText(dimTxt, W - M - 128 - dimW + 12, y + 42);
+
+      y += rowH;
+    });
+    y += 16;
+  }
+
+  ctx.fillStyle = "#64748b";
+  ctx.font = "500 19px Inter, Arial, sans-serif";
+  ctx.fillText(`Liste informative interne — ${state.storeInfo?.nom || "CASACERAM"} • ${state.storeInfo?.tel || ""}`, M, H - 30);
+
+  const dateSlug = new Date().toISOString().slice(0, 10);
+  const dataUrl = canvas.toDataURL("image/png");
+  const link = document.createElement("a");
+  link.href = dataUrl;
+  link.download = `Articles_Zero_${dateSlug}.png`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  const lines = [
+    `⚠️ *LISTE ARTICLES ZÉRO (${items.length}) — NE PAS VENDRE*`,
+    `📅 ${dateStr}`,
+    "",
+  ];
+  for (const [usine, arr] of grouped.entries()) {
+    lines.push(`🏭 *${usine}*`);
+    for (const p of arr) {
+      lines.push(`• ${p.name} (${p.dimension || "-"}) ${p.finition ? `— ${p.finition}` : ""}`.trim());
+    }
+    lines.push("");
+  }
+  lines.push("📎 Photo PNG téléchargée : joignez *Articles_Zero_" + dateSlug + ".png* dans cette conversation.");
+
+  showToast(`📸 Photo PNG téléchargée (Articles_Zero_${dateSlug}.png) + ouverture WhatsApp`);
+  window.open(`https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`, "_blank");
+}
+
+function renderZeroStockTab() {
+  const idSet = new Set(state.zeroStockProductIds || []);
+  const zeroProducts = state.products
+    .filter((p) => idSet.has(p.id))
+    .sort(
+      (a, b) =>
+        String(a.usine || "ZZZ").localeCompare(String(b.usine || "ZZZ"), "fr") ||
+        String(a.name || "").localeCompare(String(b.name || ""), "fr")
+    );
+  const q = normalizeTextFr(state.zeroStockSearch || "");
+  const quickMatches =
+    q.length >= 2
+      ? state.products
+          .filter((p) => !idSet.has(p.id) && normalizeTextFr(`${p.name} ${p.usine} ${p.dimension} ${p.finition}`).includes(q))
+          .slice(0, 10)
+      : [];
+
+  return `
+    <div class="card" style="margin-bottom:14px;border-color:rgba(244,63,94,0.6)">
+      <div class="card-header" style="flex-wrap:wrap;gap:10px;margin-bottom:8px">
+        <div>
+          <h2 class="card-title" style="color:#fda4af">🚫 Articles Zéro — Info Équipe (${zeroProducts.length})</h2>
+          <div style="font-size:12.5px;color:var(--ink-muted)">
+            Section 100% indépendante et informative : les articles ici restent affichés et vendables dans Stock &amp; Vente.
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="zero-stock-wa-photo-btn" class="btn btn-emerald" ${zeroProducts.length === 0 ? "disabled" : ""}>
+            📸 Photo PNG + WhatsApp Équipe
+          </button>
+          ${
+            zeroProducts.length > 0
+              ? `<button id="zero-stock-clear-all-btn" class="btn btn-danger btn-sm">🗑️ Vider la liste</button>`
+              : ""
+          }
+        </div>
+      </div>
+
+      <div style="margin-top:8px">
+        <input id="zero-stock-search-input" class="input" placeholder="🔍 Rechercher un article à ajouter aux Articles Zéro..." value="${esc(state.zeroStockSearch || "")}" />
+      </div>
+
+      ${
+        quickMatches.length > 0
+          ? `<div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px">
+              ${quickMatches
+                .map(
+                  (p) => `<button type="button" class="filter-chip" data-zero-quick-add="${esc(p.id)}">➕ ${esc(p.name)} (${esc(p.dimension || "-")}) ${p.usine ? `• ${esc(p.usine)}` : ""}</button>`
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
+    </div>
+
+    ${
+      zeroProducts.length === 0
+        ? `<div class="card" style="text-align:center;padding:36px;color:var(--ink-muted)">
+            <div style="font-size:16px;font-weight:800;color:#e2e8f0;margin-bottom:6px">Aucun article signalé dans Articles Zéro</div>
+            <div>Cliquez sur le petit bouton <strong>0️⃣</strong> d'un article dans la section <strong>Stock &amp; Catalogue</strong> (ou recherchez ci-dessus) pour le placer ici, puis envoyez la photo PNG à votre équipe sur WhatsApp.</div>
+          </div>`
+        : `<div class="product-grid">
+            ${zeroProducts
+              .map((p) => {
+                const usineBadge = canonicalDesktopUsine(p.usine) || p.usine || "";
+                const hasPhoto = isSafeImageDataUrl(p.image);
+                return `
+                  <div class="product-card" style="border-color:rgba(244,63,94,0.6);border-left:4px solid #f43f5e">
+                    ${hasPhoto ? `<img class="product-card-photo" src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy" />` : ""}
+                    <div class="swatch-row">
+                      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                        <span class="swatch" style="background:${esc(p.color || "#94a3b8")}"></span>
+                        ${usineBadge ? renderFactoryBrandBadgeHtml(usineBadge) : ""}
+                      </div>
+                      <span class="chip chip-danger" style="font-size:10px;font-weight:900">ZÉRO</span>
+                    </div>
+                    <div class="product-name">${esc(p.name)}</div>
+                    <div class="product-meta">${esc(p.dimension || "-")} ${p.finition ? `• ${esc(p.finition)}` : ""}</div>
+                    <div style="display:flex;justify-content:flex-end;margin-top:auto">
+                      <button type="button" class="btn btn-danger btn-sm" data-toggle-zero-stock="${esc(p.id)}">✕ Retirer</button>
+                    </div>
+                  </div>`;
+              })
+              .join("")}
+          </div>`
+    }
   `;
 }
 
@@ -4669,11 +5063,21 @@ function renderModal() {
               </select>
             </div>
             <div style="grid-column:1/-1">
-              <label class="field-label">Accès Rapide (Comptoir &amp; Favoris)</label>
+              <label class="field-label">Accès Rapide (4 Clients Principaux &amp; Favoris)</label>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
                 <button type="button" class="filter-chip ${!preClientId ? "active" : ""}" data-co-quick-client="">🏪 Client Comptoir</button>
                 ${orderedCustomers
-                  .filter((c) => c.isFavorite)
+                  .filter((c) => c.isFavorite || c.id === "c_showroom_ihab" || c.id === "c_showroom_zohir" || c.id === "c_rev_revendeur")
+                  .sort((a, b) => {
+                    const rank = (x) => {
+                      const n = normalizeTextFr(x.nom || "");
+                      if (x.id === "c_showroom_ihab" || n.includes("ihab")) return 0;
+                      if (x.id === "c_showroom_zohir" || n.includes("zohir")) return 1;
+                      if (x.id === "c_rev_revendeur" || n.startsWith("rev")) return 2;
+                      return 3;
+                    };
+                    return rank(a) - rank(b) || String(a.nom || "").localeCompare(String(b.nom || ""), "fr");
+                  })
                   .slice(0, 12)
                   .map(
                     (c) => `<button type="button" class="filter-chip ${preClientId === c.id ? "active" : ""}" data-co-quick-client="${esc(c.id)}">⭐ ${esc(c.nom)}</button>`
@@ -6020,15 +6424,63 @@ function bindActiveTabHandlers() {
     };
     document.getElementById("pos-reset-filters-btn")?.addEventListener("click", resetPosFilters);
     document.getElementById("pos-empty-reset-btn")?.addEventListener("click", resetPosFilters);
-    document.querySelectorAll("[data-open-calc]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const prod = state.products.find((p) => p.id === btn.dataset.openCalc);
+    document.querySelectorAll("[data-open-calc]").forEach((card) => {
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("[data-quick-add-pos]")) return;
+        const prod = state.products.find((p) => p.id === card.dataset.openCalc);
         if (prod) {
           state.modal = { type: "tile_calc", product: prod };
           renderModal();
         }
       });
     });
+    document.querySelectorAll("[data-quick-add-pos]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const prod = state.products.find((p) => p.id === btn.dataset.quickAddPos);
+        if (prod) quickAddProductToCart(prod);
+      });
+    });
+    // Native HTML5 Drag-and-Drop from POS product cards into the Cart panel
+    const cartDropZone = document.getElementById("pos-cart-dropzone");
+    const cartDropHint = document.getElementById("cart-drop-hint");
+    document.querySelectorAll("[data-drag-prod-id]").forEach((el) => {
+      el.addEventListener("dragstart", (e) => {
+        const pid = el.dataset.dragProdId;
+        if (e.dataTransfer) {
+          e.dataTransfer.setData("text/plain", pid);
+          e.dataTransfer.effectAllowed = "copy";
+        }
+        el.style.opacity = "0.55";
+        if (cartDropHint) cartDropHint.style.display = "block";
+      });
+      el.addEventListener("dragend", () => {
+        el.style.opacity = "";
+        if (cartDropZone) cartDropZone.style.outline = "";
+        if (cartDropHint) cartDropHint.style.display = "none";
+      });
+    });
+    if (cartDropZone) {
+      cartDropZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+        cartDropZone.style.outline = "2.5px dashed #34d399";
+        if (cartDropHint) cartDropHint.style.display = "block";
+      });
+      cartDropZone.addEventListener("dragleave", (e) => {
+        if (!cartDropZone.contains(e.relatedTarget)) {
+          cartDropZone.style.outline = "";
+        }
+      });
+      cartDropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        cartDropZone.style.outline = "";
+        if (cartDropHint) cartDropHint.style.display = "none";
+        const pid = e.dataTransfer?.getData("text/plain");
+        const prod = state.products.find((p) => p.id === pid);
+        if (prod) quickAddProductToCart(prod);
+      });
+    }
     document.getElementById("hold-cart-btn")?.addEventListener("click", holdCurrentCart);
     document.querySelectorAll("[data-resume-hold]").forEach((btn) => {
       btn.addEventListener("click", () => resumeHeldCart(btn.dataset.resumeHold));
@@ -6435,12 +6887,19 @@ function bindActiveTabHandlers() {
         }
       });
     });
+    document.querySelectorAll("[data-toggle-zero-stock]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleZeroStockProductId(btn.dataset.toggleZeroStock);
+      });
+    });
     document.querySelectorAll("[data-delete-product]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const p = state.products.find((x) => x.id === btn.dataset.deleteProduct);
         if (!p) return;
         if (!confirm(`Supprimer définitivement « ${p.name} » du catalogue ?`)) return;
         state.products = state.products.filter((x) => x.id !== p.id);
+        state.zeroStockProductIds = (state.zeroStockProductIds || []).filter((id) => id !== p.id);
         lanSyncClient.markProductDeleted(p.id);
         if (state.mode === "local_preview") {
           scheduleDesktopSave(true);
@@ -6456,6 +6915,33 @@ function bindActiveTabHandlers() {
         }
       });
     });
+  } else if (state.activeTab === "zero_stock") {
+    document.getElementById("zero-stock-search-input")?.addEventListener("input", (e) => {
+      state.zeroStockSearch = e.target.value;
+      render();
+      const again = document.getElementById("zero-stock-search-input");
+      if (again) {
+        again.focus();
+        again.setSelectionRange(again.value.length, again.value.length);
+      }
+    });
+    document.querySelectorAll("[data-zero-quick-add]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.zeroStockSearch = "";
+        toggleZeroStockProductId(btn.dataset.zeroQuickAdd);
+      });
+    });
+    document.querySelectorAll("[data-toggle-zero-stock]").forEach((btn) => {
+      btn.addEventListener("click", () => toggleZeroStockProductId(btn.dataset.toggleZeroStock));
+    });
+    document.getElementById("zero-stock-clear-all-btn")?.addEventListener("click", () => {
+      if (!confirm("Vider la liste Articles Zéro ? (Vos articles restent intacts dans Stock et Vente)")) return;
+      state.zeroStockProductIds = [];
+      scheduleDesktopSave(true);
+      showToast("Liste Articles Zéro vidée");
+      render();
+    });
+    document.getElementById("zero-stock-wa-photo-btn")?.addEventListener("click", exportZeroStockPhotoAndWhatsApp);
   } else if (state.activeTab === "invoices") {
     document.getElementById("inv-search-input")?.addEventListener("input", (e) => {
       state.invoiceSearch = e.target.value;
@@ -7702,17 +8188,14 @@ function bindModalHandlers() {
       const isCreditSelected = modeVal === "À Terme" || modeVal === "Crédit";
       const payeVal = isCreditSelected ? 0 : parseFrNumber(payeEl.value, 0);
       const remVal = parseFrNumber(remiseEl.value, 0);
-      const netVal = round2(brut - Math.min(brut, Math.max(0, remVal)));
-      if ((isCreditSelected || netVal - payeVal > 0.01) && (!nom || nom.toLowerCase() === "client comptoir") && !c) {
-        return showToast("Sélectionnez ou saisissez le nom du client pour une facture À Terme / Crédit !");
-      }
+      const isComptoir = isClientComptoir(nom, clientIdEl?.value);
       const chosenSite = document.getElementById("co-site-select")?.value || state.activeSaleSite || "Depot";
       state.activeSaleSite = chosenSite;
       await submitSaleCheckout({
-        clientId: clientIdEl?.value || null,
-        clientNom: nom || "Client Comptoir",
+        clientId: isComptoir ? null : clientIdEl?.value || null,
+        clientNom: isComptoir ? "Client Comptoir" : nom || "Client Comptoir",
         clientTel: telEl.value,
-        clientAdresse: c?.adresse || "",
+        clientAdresse: isComptoir ? "" : c?.adresse || "",
         remise: remVal,
         modePaiement: modeVal,
         montantPaye: payeVal,

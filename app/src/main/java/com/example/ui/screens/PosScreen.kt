@@ -117,6 +117,16 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -156,7 +166,7 @@ import com.example.data.model.formatProductDesignation
 import com.example.data.model.isAccessoryProduct
 import com.example.data.model.isJetonProduct
 import com.example.data.model.isPieceEligibleTileDimension
-import com.example.data.model.isPlinthe8x45
+import com.example.data.model.isPlintheCartonDimension
 import com.example.data.model.isPlinthe8x60
 import com.example.data.model.isSoldByBag
 import com.example.data.model.isTile120x60
@@ -302,7 +312,8 @@ fun PosScreen(
     onSetReturnDeduction: (Double) -> Unit = {},
     topFavoriteProducts: List<TileProduct> = emptyList(),
     isBackupOverdue: Boolean = false,
-    onQuickExportBackup: (() -> Unit)? = null
+    onQuickExportBackup: (() -> Unit)? = null,
+    onQuickAddToCart: ((TileProduct) -> Unit)? = null
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedDimension by remember { mutableStateOf("Toutes") }
@@ -514,6 +525,25 @@ fun PosScreen(
             }
         }
 
+        var draggingProduct by remember { mutableStateOf<TileProduct?>(null) }
+        var dragRootPos by remember { mutableStateOf(Offset.Zero) }
+        var containerRootOffset by remember { mutableStateOf(Offset.Zero) }
+        var cartDropBounds by remember { mutableStateOf<Rect?>(null) }
+        val isOverCartDropZone = draggingProduct != null && cartDropBounds?.let { rect ->
+            val expanded = Rect(
+                left = rect.left - 32f,
+                top = rect.top - 56f,
+                right = rect.right + 32f,
+                bottom = rect.bottom + 48f
+            )
+            expanded.contains(dragRootPos)
+        } == true
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords -> containerRootOffset = coords.positionInRoot() }
+        ) {
         Row(modifier = Modifier.fillMaxSize()) {
             // Main Catalog Pane: Slim Top Header -> Expansive Product Grid -> Bottom Thumb-Zone Dock (Filters + Search + Article Libre/Accessoire) -> Phone Panier Bar
             Column(
@@ -870,6 +900,30 @@ fun PosScreen(
                                     precomputedDesignation = effectiveIndex.designationById[product.id],
                                     isNarrow = isNarrow,
                                     onOpenCalculator = { onOpenCalculatorForProduct(product) },
+                                    onQuickAddToCart = onQuickAddToCart?.let { cb -> { cb(product) } },
+                                    onDragStart = { startRootPos ->
+                                        draggingProduct = product
+                                        dragRootPos = startRootPos
+                                    },
+                                    onDragMove = { delta ->
+                                        dragRootPos += delta
+                                    },
+                                    onDragEnd = {
+                                        val dropped = draggingProduct
+                                        val overZone = cartDropBounds?.let { rect ->
+                                            Rect(
+                                                left = rect.left - 32f,
+                                                top = rect.top - 56f,
+                                                right = rect.right + 32f,
+                                                bottom = rect.bottom + 48f
+                                            ).contains(dragRootPos)
+                                        } == true
+                                        if (dropped != null && overZone) {
+                                            onQuickAddToCart?.invoke(dropped)
+                                        }
+                                        draggingProduct = null
+                                    },
+                                    onDragCancel = { draggingProduct = null },
                                     onCheckDepotDispo = {
                                         onRequestDepotDispo(product)
                                         dispoTargetProduct = product
@@ -956,12 +1010,26 @@ fun PosScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = if (isNarrow) 8.dp else 12.dp, vertical = 6.dp)
+                            .onGloballyPositioned { coords -> cartDropBounds = coords.boundsInRoot() }
                             .clip(RoundedCornerShape(16.dp))
                             .clickable { showCartSheet = true }
                             .testTag("pos_floating_cart_bar"),
                         shape = RoundedCornerShape(16.dp),
-                        color = if (hasItems) Color(0xFF0A2029) else showroomPanelBg,
-                        border = BorderStroke(1.6.dp, if (hasItems) Emerald400 else showroomBorder),
+                        color = when {
+                            isOverCartDropZone -> Emerald950
+                            draggingProduct != null -> Color(0xFF0A2E2A)
+                            hasItems -> Color(0xFF0A2029)
+                            else -> showroomPanelBg
+                        },
+                        border = BorderStroke(
+                            width = if (draggingProduct != null) 2.5.dp else 1.6.dp,
+                            color = when {
+                                isOverCartDropZone -> BannerEmerald
+                                draggingProduct != null -> Emerald400
+                                hasItems -> Emerald400
+                                else -> showroomBorder
+                            }
+                        ),
                         tonalElevation = 6.dp
                     ) {
                         Row(
@@ -984,16 +1052,21 @@ fun PosScreen(
                                     Icon(
                                         imageVector = Icons.Default.ShoppingCart,
                                         contentDescription = "Panier",
-                                        tint = if (hasItems) BannerGold else Amber400,
+                                        tint = if (draggingProduct != null) BannerEmerald else if (hasItems) BannerGold else Amber400,
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = if (!hasItems) "Panier vide • Appuyer pour ouvrir" else "$totalLinesCount article(s) • ${cart.sumOf { it.cartons }} Ctn • ${formatM2(cart.sumOf { it.m2Total })} m²",
+                                        text = when {
+                                            isOverCartDropZone -> "Relâcher pour ajouter au Panier !"
+                                            draggingProduct != null -> "Glissez ici pour ajouter au Panier ↓"
+                                            !hasItems -> "Panier vide • Glissez un article ou appuyez"
+                                            else -> "$totalLinesCount article(s) • ${cart.sumOf { it.cartons }} Ctn • ${formatM2(cart.sumOf { it.m2Total })} m²"
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (hasItems) OnDark.copy(alpha = 0.9f) else Slate200,
+                                        color = if (draggingProduct != null) Emerald300 else if (hasItems) OnDark.copy(alpha = 0.9f) else Slate200,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1048,9 +1121,13 @@ fun PosScreen(
                     modifier = Modifier
                         .width(sideCartWidth)
                         .fillMaxHeight()
+                        .onGloballyPositioned { coords -> cartDropBounds = coords.boundsInRoot() }
                         .testTag("pos_desktop_side_cart"),
-                    color = Slate900,
-                    border = BorderStroke(1.dp, Slate800)
+                    color = if (isOverCartDropZone) Color(0xFF0A2A24) else Slate900,
+                    border = BorderStroke(
+                        width = if (draggingProduct != null) 2.5.dp else 1.dp,
+                        color = if (isOverCartDropZone) BannerEmerald else if (draggingProduct != null) Emerald500 else Slate800
+                    )
                 ) {
                     PosCartPanel(
                         cart = cart,
@@ -1086,6 +1163,43 @@ fun PosScreen(
                     )
                 }
             }
+        }
+
+        // Floating Drag Ghost Pill when long-pressing & dragging an article to the Cart
+        draggingProduct?.let { dragged ->
+            val relX = (dragRootPos.x - containerRootOffset.x - 110f).roundToInt()
+            val relY = (dragRootPos.y - containerRootOffset.y - 44f).roundToInt()
+            Surface(
+                modifier = Modifier
+                    .offset { IntOffset(relX, relY) }
+                    .zIndex(20f),
+                shape = RoundedCornerShape(14.dp),
+                color = if (isOverCartDropZone) Emerald500 else Amber500,
+                border = BorderStroke(2.dp, Color.White),
+                shadowElevation = 12.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ShoppingCart,
+                        contentDescription = null,
+                        tint = if (isOverCartDropZone) OnDark else OnGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "${dragged.name} ${dragged.dimension}".trim(),
+                        color = if (isOverCartDropZone) OnDark else OnGold,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
         }
     }
 
@@ -1487,7 +1601,7 @@ private fun ProductTileCard(
     val designation = precomputedDesignation ?: remember(product.id, product.name, product.usine, product.dimension, product.finition, product.choix) {
         formatProductDesignation(product)
     }
-    val is8x45 = remember(product.dimension) { isPlinthe8x45(product.dimension) }
+    val is8x45 = remember(product.dimension) { isPlintheCartonDimension(product.dimension) }
     val isBag = remember(product.name) { isSoldByBag(product.name) }
     val isJeton = remember(product.id, product.name, product.usine, product.dimension) {
         isJetonProduct(product)
@@ -1825,13 +1939,18 @@ private fun ProductTileListRow(
     precomputedDesignation: String? = null,
     isNarrow: Boolean = false,
     onOpenCalculator: () -> Unit,
+    onQuickAddToCart: (() -> Unit)? = null,
+    onDragStart: ((Offset) -> Unit)? = null,
+    onDragMove: ((Offset) -> Unit)? = null,
+    onDragEnd: (() -> Unit)? = null,
+    onDragCancel: (() -> Unit)? = null,
     onCheckDepotDispo: () -> Unit,
     onPreviewImage: () -> Unit
 ) {
     val designation = precomputedDesignation ?: remember(product.id, product.name, product.usine, product.dimension, product.finition, product.choix) {
         formatProductDesignation(product)
     }
-    val is8x45 = remember(product.dimension) { isPlinthe8x45(product.dimension) }
+    val is8x45 = remember(product.dimension) { isPlintheCartonDimension(product.dimension) }
     val isBag = remember(product.name) { isSoldByBag(product.name) }
     val finishBadge = remember(product.finition) { formatFinitionLabel(product.finition) }
     val visualColor = remember(product.id, product.name, product.colorName, designation) {
@@ -1849,11 +1968,30 @@ private fun ProductTileListRow(
     }
     val rowBg = visualColor?.cardBackground ?: Color(0xFF111B2E)
     val rowBorder = visualColor?.cardBorderColor ?: Color(0xFF22334F)
+    var rowRootPos by remember { mutableStateOf(Offset.Zero) }
 
     Surface(
         onClick = onOpenCalculator,
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords -> rowRootPos = coords.positionInRoot() }
+            .then(
+                if (onDragStart != null && onDragMove != null && onDragEnd != null) {
+                    Modifier.pointerInput(product.id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { localOffset ->
+                                onDragStart(rowRootPos + localOffset)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onDragMove(dragAmount)
+                            },
+                            onDragEnd = { onDragEnd() },
+                            onDragCancel = { onDragCancel?.invoke() }
+                        )
+                    }
+                } else Modifier
+            )
             .testTag("product_card_${product.id}"),
         shape = RoundedCornerShape(13.dp),
         color = rowBg,
@@ -2077,7 +2215,7 @@ private fun ProductTileListRow(
                     }
                 }
 
-                // Compact right-hand actions (Calculer + Dispo) adapted for light/dark card contrast
+                // Compact right-hand actions (Dispo + Quick Panier +1 + Calculer) adapted for light/dark card contrast
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -2099,6 +2237,24 @@ private fun ProductTileListRow(
                         if (!isNarrow) {
                             Spacer(modifier = Modifier.width(3.dp))
                             Text("Dispo", color = Cyan300, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                    if (onQuickAddToCart != null) {
+                        Button(
+                            onClick = onQuickAddToCart,
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag("btn_quick_add_${product.id}"),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Emerald500,
+                                contentColor = OnDark
+                            ),
+                            contentPadding = PaddingValues(horizontal = 7.dp)
+                        ) {
+                            Icon(Icons.Default.ShoppingCart, contentDescription = "Ajouter au panier directement", modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text("+1", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black)
                         }
                     }
                     Button(
@@ -2399,7 +2555,7 @@ private fun CartPanelContent(
                     val isOneTime = item.productId.startsWith("onetime_")
                     val isPieceOnlyRow = item.isSoldByPiece && item.cartons == 0
                     val isBagRow = isSoldByBag(item.name)
-                    val is8x45Row = isPlinthe8x45(item.dimension)
+                    val is8x45Row = isPlintheCartonDimension(item.dimension)
                     val isOneTimeExactM2Row = isOneTime && !item.isSoldByPiece && item.cartons == 0 && item.pieces == 0 && item.m2Total > 0.0
                     val canAddLoosePieces = !isPieceOnlyRow && !is8x45Row && !isOneTimeExactM2Row && item.cartons > 0
                     val catalogProd = catalogById[item.productId]
@@ -2863,7 +3019,7 @@ private fun CartPanelContent(
         ) {
             activeInlineItem?.let { editItem ->
                 val isPieceMode = inlineEditField == CartInlinePriceField.PIECE_PRICE || (editItem.isSoldByPiece && editItem.cartons == 0)
-                val editLabel = if (isPieceMode) "Prix / Pièce (DA)" else if (isPlinthe8x45(editItem.dimension)) "Prix / Carton (DA)" else "Prix / m² (DA)"
+                val editLabel = if (isPieceMode) "Prix / Pièce (DA)" else if (isPlintheCartonDimension(editItem.dimension)) "Prix / Carton (DA)" else "Prix / m² (DA)"
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3174,7 +3330,7 @@ private fun EditCartItemQuickDialog(
     val canEditPrice = canModifyPrices || isOneTime
     val is120x60Item = isPieceEligibleTileDimension(item.dimension)
     val is8x60Item = isPlinthe8x60(item.dimension)
-    val is8x45Item = isPlinthe8x45(item.dimension)
+    val is8x45Item = isPlintheCartonDimension(item.dimension)
 
     var activeUnit by remember(item.id) {
         mutableStateOf(
@@ -4225,13 +4381,24 @@ private fun CheckoutModalDialog(
                 ) {
 
                 val favoriteCustomers = remember(customers) {
-                    customers.filter { it.isFavorite }.sortedBy { it.nom.lowercase() }
+                    fun principalRank(c: Customer): Int {
+                        val n = c.nom.lowercase()
+                        return when {
+                            c.id == "c_showroom_ihab" || n.contains("ihab") -> 0
+                            c.id == "c_showroom_zohir" || n.contains("zohir") -> 1
+                            c.id == "c_rev_revendeur" || n.startsWith("rev") -> 2
+                            else -> 3
+                        }
+                    }
+                    customers
+                        .filter { it.isFavorite || principalRank(it) < 3 }
+                        .sortedWith(compareBy<Customer> { principalRank(it) }.thenBy { it.nom.lowercase() })
                 }
                 val linkedCustomer = remember(selectedCustomerId, customers) {
                     selectedCustomerId?.let { id -> customers.firstOrNull { it.id == id } }
                 }
                 val clientQuery = clientName.trim()
-                val isGenericComptoir = clientQuery.isBlank() || clientQuery.equals("Client Comptoir", ignoreCase = true)
+                val isGenericComptoir = com.example.data.model.isClientComptoir(clientQuery, selectedCustomerId)
                 val matchingCustomers = remember(clientQuery, customers, selectedCustomerId) {
                     if (isGenericComptoir) emptyList()
                     else {
@@ -4249,7 +4416,7 @@ private fun CheckoutModalDialog(
                     }
                 }
 
-                // Quick Picks: Client Comptoir + Favoris uniquement (pas besoin de défiler tous les clients)
+                // Quick Picks: 4 Clients Principaux (Client Comptoir, Showroom Ihab, Showroom Zohir, REV) + autres Favoris
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -4266,7 +4433,7 @@ private fun CheckoutModalDialog(
                             showKeypad = false
                             showAlphaKeypad = false
                         },
-                        label = { Text("Comptoir", fontWeight = FontWeight.Bold) },
+                        label = { Text("Client Comptoir", fontWeight = FontWeight.Black) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = Cyan500,
                             selectedLabelColor = OnGold,
@@ -4291,6 +4458,22 @@ private fun CheckoutModalDialog(
                                 containerColor = Amber950,
                                 labelColor = Amber300
                             )
+                        )
+                    }
+                }
+                if (isGenericComptoir && reste > 0.01) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Cyan950,
+                        border = BorderStroke(1.dp, Cyan500.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Client Comptoir : ce reste (${formatDa(reste)}) apparaît sur cette facture uniquement et repart à 0 DA pour le prochain client comptoir.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Cyan300,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
                 }

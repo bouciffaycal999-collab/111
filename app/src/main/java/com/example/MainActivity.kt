@@ -128,8 +128,10 @@ import com.example.ui.screens.PosScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StaffLockScreen
 import com.example.ui.screens.StockScreen
+import androidx.compose.material.icons.filled.DoNotDisturbOn
 import com.example.ui.screens.SuppliersScreen
 import com.example.ui.screens.SurfaceHelperScreen
+import com.example.ui.screens.ZeroStockScreen
 import com.example.ui.theme.Amber300
 import com.example.ui.theme.Amber400
 import com.example.ui.theme.Amber500
@@ -219,6 +221,7 @@ private val ALL_NAV_TABS = listOf(
     NavTabMeta("pos", "Vente", Icons.Default.Storefront),
     NavTabMeta("surface", "Surface", Icons.Default.SquareFoot),
     NavTabMeta("stock", "Stock", Icons.Default.Inventory2),
+    NavTabMeta("zero_stock", "Art. Zéro", Icons.Default.DoNotDisturbOn),
     NavTabMeta("invoices", "Factures", Icons.AutoMirrored.Filled.ReceiptLong),
     NavTabMeta("cloture", "Clôture", Icons.Default.Summarize),
     NavTabMeta("dashboard", "Stats", Icons.Default.BarChart),
@@ -780,7 +783,8 @@ private fun ActiveTabContent(
             onDeleteHeldCart = { id -> viewModel.deleteHeldCart(id) },
             onVerifyAdminPin = { pin -> viewModel.verifyAdminPin(pin) },
             isBackupOverdue = state.isBackupOverdue,
-            onQuickExportBackup = { viewModel.exportAndShareFullBackup(tabContext) }
+            onQuickExportBackup = { viewModel.exportAndShareFullBackup(tabContext) },
+            onQuickAddToCart = { product -> viewModel.quickAddProductToCart(product) }
         )
 
         "surface" -> SurfaceHelperScreen(
@@ -827,6 +831,17 @@ private fun ActiveTabContent(
             },
             onDeleteProduct = { productId -> viewModel.deleteProduct(productId) },
             onApplyQuickInventory = { counts -> viewModel.applyQuickInventoryCounts(counts) },
+            zeroStockIds = state.zeroStockIds,
+            onToggleZeroStock = { id, name -> viewModel.toggleZeroStockProduct(id, name) },
+            onShowMessage = { msg -> viewModel.showMessage(msg) }
+        )
+
+        "zero_stock" -> ZeroStockScreen(
+            products = state.products,
+            zeroStockIds = state.zeroStockIds,
+            storeInfo = state.storeInfo,
+            onToggleZeroStock = { id, name -> viewModel.toggleZeroStockProduct(id, name) },
+            onClearAll = { viewModel.clearZeroStockList() },
             onShowMessage = { msg -> viewModel.showMessage(msg) }
         )
 

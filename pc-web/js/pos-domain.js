@@ -15,6 +15,7 @@ export const SITES = ["Depot", "Magasin Ihab", "Magasin Zohir"];
 export const ALL_TABS = [
   "pos",
   "stock",
+  "zero_stock",
   "invoices",
   "dashboard",
   "customers",
@@ -102,7 +103,7 @@ export function dimensionsForFactoryToken(usine) {
 
 export function isPlinthe8x45(dimension) {
   const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
-  return d === "8/45" || d === "45/8";
+  return d === "8/45" || d === "45/8" || d === "9/45" || d === "45/9";
 }
 
 export function isPlinthe9x45(dimension) {
@@ -155,7 +156,7 @@ export function resolveFactoryDimM2(usine, dimension) {
 }
 
 export const MANAGER_TABS = [...ALL_TABS];
-export const SELLER_TABS = ["pos", "stock", "invoices", "customers", "calculator"];
+export const SELLER_TABS = ["pos", "stock", "zero_stock", "invoices", "customers", "calculator"];
 export const VALID_ROLES = ["admin", "gerant", "vendeur"];
 
 export const DEFAULT_ROLE_POLICIES = [
@@ -261,7 +262,55 @@ export const DEFAULT_USERS = [
 ];
 // Single admin Kader (Depot) configured above.
 
-export const DEFAULT_CUSTOMERS = [];
+export const PRINCIPAL_FAVORITE_CUSTOMERS = [
+  {
+    id: "c_showroom_ihab",
+    nom: "Showroom Ihab",
+    tel: "",
+    adresse: "Magasin Ihab",
+    dette: 0,
+    totalAchats: 0,
+    isFavorite: true,
+    tier: "Showroom",
+  },
+  {
+    id: "c_showroom_zohir",
+    nom: "Showroom Zohir",
+    tel: "",
+    adresse: "Magasin Zohir",
+    dette: 0,
+    totalAchats: 0,
+    isFavorite: true,
+    tier: "Showroom",
+  },
+  {
+    id: "c_rev_revendeur",
+    nom: "REV (Revendeur)",
+    tel: "",
+    adresse: "Client Revendeur",
+    dette: 0,
+    totalAchats: 0,
+    isFavorite: true,
+    tier: "Revendeur",
+  },
+];
+
+export const DEFAULT_CUSTOMERS = [...PRINCIPAL_FAVORITE_CUSTOMERS];
+
+export function isClientComptoir(clientOrNom, id = null) {
+  const rawId = typeof clientOrNom === "object" && clientOrNom !== null ? clientOrNom.id : id;
+  const rawNom = typeof clientOrNom === "object" && clientOrNom !== null ? clientOrNom.nom : clientOrNom;
+  const cleanId = String(rawId || "").trim().toLowerCase();
+  if (cleanId === "client_comptoir" || cleanId === "c_comptoir") return true;
+  const cleanNom = String(rawNom || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return (
+    !cleanNom ||
+    cleanNom === "client comptoir" ||
+    cleanNom === "comptoir" ||
+    cleanNom === "client de passage" ||
+    cleanNom === "passage"
+  );
+}
 
 export const DEFAULT_SUPPLIERS = [];
 
@@ -961,13 +1010,16 @@ export function computeSaleCommitPlan({
   const seq = String(existingInvoicesCount + 1).padStart(3, "0");
   const now = nowIso();
 
-  // Resolve or auto-create customer when paying À Terme / Crédit or named client
-  let resolvedClient = client;
+  // Resolve or auto-create registered customer; NEVER link or carry over debt for Client Comptoir!
+  const isWalkInComptoir = isClientComptoir(client);
+  let resolvedClient = isWalkInComptoir
+    ? { id: null, nom: "Client Comptoir", tel: (client?.tel || "").trim(), adresse: "" }
+    : client;
   let updatedCustomer = null;
   let createdCustomer = null;
-  if (client?.id) {
+  if (!isWalkInComptoir && client?.id) {
     const existingCust = customers.find((c) => c.id === client.id);
-    if (existingCust) {
+    if (existingCust && !isClientComptoir(existingCust)) {
       if (editingInvoice && editingInvoice.client?.id === client.id) {
         const debtDelta = reste - nonNegNum(editingInvoice.resteAPayer);
         const totalDelta = totalNet - nonNegNum(editingInvoice.totalNet);
@@ -984,11 +1036,7 @@ export function computeSaleCommitPlan({
         };
       }
     }
-  } else if (
-    (client?.nom || "").trim() &&
-    (client.nom || "").trim().toLowerCase() !== "client comptoir" &&
-    (reste > 0.01 || isCreditMode)
-  ) {
+  } else if (!isWalkInComptoir && (client?.nom || "").trim() && (reste > 0.01 || isCreditMode)) {
     const newCustId = makeId("c");
     createdCustomer = {
       id: newCustId,
@@ -1155,9 +1203,9 @@ export function computeDeleteInvoicePlan({ invoice, actorName = "Admin", custome
     }
   }
   let updatedCustomer = null;
-  if (!alreadyCancelled && invoice.client?.id) {
+  if (!alreadyCancelled && invoice.client?.id && !isClientComptoir(invoice.client)) {
     const existingCust = customers.find((c) => c.id === invoice.client.id);
-    if (existingCust) {
+    if (existingCust && !isClientComptoir(existingCust)) {
       updatedCustomer = {
         ...existingCust,
         dette: round2(Math.max(0, nonNegNum(existingCust.dette) - nonNegNum(invoice.resteAPayer))),

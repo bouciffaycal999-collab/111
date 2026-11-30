@@ -31,10 +31,10 @@ interface PosDao {
     @Query("DELETE FROM products")
     suspend fun clearProducts()
 
-    @Query("UPDATE products SET stock = stock + :delta WHERE id = :id")
+    @Query("UPDATE products SET stock = MAX(0, stock + :delta) WHERE id = :id")
     suspend fun adjustProductStock(id: String, delta: Int)
 
-    @Query("UPDATE products SET stock = :newStock WHERE id = :id")
+    @Query("UPDATE products SET stock = MAX(0, :newStock) WHERE id = :id")
     suspend fun setProductStock(id: String, newStock: Int)
 
     // Invoices

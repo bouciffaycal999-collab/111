@@ -394,13 +394,13 @@ data class DiversPreset(
 
 object PosSeeds {
     val ALL_TABS = listOf(
-        "pos", "surface", "stock", "invoices", "cloture", "dashboard",
+        "pos", "surface", "stock", "zero_stock", "invoices", "cloture", "dashboard",
         "customers", "suppliers", "caisse", "settings"
     )
 
     val MANAGER_TABS = ALL_TABS
 
-    val SELLER_TABS = listOf("pos", "surface", "invoices", "cloture")
+    val SELLER_TABS = listOf("pos", "surface", "zero_stock", "invoices", "cloture")
 
     val VALID_ROLES = listOf("admin", "vendeur")
 
@@ -546,7 +546,37 @@ object PosSeeds {
         )
     )
 
-    val DEFAULT_CUSTOMERS: List<Customer> = emptyList()
+    val PRINCIPAL_FAVORITE_CUSTOMERS: List<Customer> = listOf(
+        Customer(
+            id = "c_showroom_ihab",
+            nom = "Showroom Ihab",
+            tel = "",
+            adresse = "Magasin Ihab",
+            dette = 0.0,
+            totalAchats = 0.0,
+            isFavorite = true
+        ),
+        Customer(
+            id = "c_showroom_zohir",
+            nom = "Showroom Zohir",
+            tel = "",
+            adresse = "Magasin Zohir",
+            dette = 0.0,
+            totalAchats = 0.0,
+            isFavorite = true
+        ),
+        Customer(
+            id = "c_rev_revendeur",
+            nom = "REV (Revendeur)",
+            tel = "",
+            adresse = "Client Revendeur",
+            dette = 0.0,
+            totalAchats = 0.0,
+            isFavorite = true
+        )
+    )
+
+    val DEFAULT_CUSTOMERS: List<Customer> = PRINCIPAL_FAVORITE_CUSTOMERS
 
     val DEFAULT_SUPPLIERS: List<Supplier> = emptyList()
 
@@ -598,6 +628,23 @@ fun toDzWhatsAppDigits(rawPhone: String): String? {
     }
 }
 
+/**
+ * Identifies walk-in "Client Comptoir" invoices whose balance must NEVER be persisted or carried over
+ * to future walk-in customers.
+ */
+fun isClientComptoir(nom: String?, id: String? = null): Boolean {
+    val cleanId = id?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    if (cleanId == "client_comptoir" || cleanId == "c_comptoir") return true
+    val cleanNom = nom?.trim()?.lowercase(Locale.ROOT)
+        ?.replace(Regex("\\s+"), " ")
+        .orEmpty()
+    return cleanNom.isBlank() ||
+        cleanNom == "client comptoir" ||
+        cleanNom == "comptoir" ||
+        cleanNom == "client de passage" ||
+        cleanNom == "passage"
+}
+
 private val LEADING_DIM_REGEX = Regex("""^\s*\d+\s*[/×x*]\s*\d+\s*""", RegexOption.IGNORE_CASE)
 private val ANY_DIM_TOKEN_REGEX = Regex("""\b\d{1,3}\s*[/×x*]\s*\d{1,3}\b""", RegexOption.IGNORE_CASE)
 private val CATEGORY_WORDS_REGEX = Regex(
@@ -629,7 +676,7 @@ fun isPlinthe8x60(dimension: String): Boolean {
 
 fun isPlinthe8x45(dimension: String): Boolean {
     val key = normalizeDimensionKey(dimension)
-    return key == "8/45" || key == "45/8"
+    return key == "8/45" || key == "45/8" || key == "9/45" || key == "45/9"
 }
 
 fun isPlinthe9x45(dimension: String): Boolean {

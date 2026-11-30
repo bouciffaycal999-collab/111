@@ -224,7 +224,7 @@ fun SmartTileCalculatorSheet(
     val rawDim = editingCartItem?.dimension ?: product?.dimension ?: ""
     val is120x60Tile = isTile120x60(rawDim)
     val isPieceEligibleTile = isPieceEligibleTileDimension(rawDim)
-    val is8x45Plinthe = com.example.data.model.isPlinthe8x45(rawDim)
+    val is8x45Plinthe = com.example.data.model.isPlintheCartonDimension(rawDim)
     val is8x60Plinthe = com.example.data.model.isPlintheDimension(rawDim) && !is8x45Plinthe
 
     var activeUnit by remember(product?.id, editingCartItem?.id) {

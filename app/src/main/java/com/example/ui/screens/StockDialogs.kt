@@ -154,7 +154,7 @@ private enum class StockAdjustOp { ADD, SUBTRACT, SET }
 
 private val PLINTHE_DIMS_STRICT = listOf("8/60", "8/45", "9/45", "8/33")
 private val MOTIF_KIND_OPTIONS = listOf("Cuisine", "Douche", "Mosaïque", "Dessin 3D", "Relief")
-private val STRICT_PIECE_DIMS = setOf("120/60", "80/80", "90/90", "8/60", "8/33", "10/60", "15/60", "10/30", "7/60")
+private val STRICT_PIECE_DIMS = setOf("120/60", "80/80", "90/90", "8/60", "8/33", "10/60", "10/30", "7/60")
 
 /**
  * Phone-first POS Stock & Palette Reception / Recalcul Dialog.

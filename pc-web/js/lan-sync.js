@@ -503,6 +503,23 @@ export function mergeLanSyncState(
     }
   }
 
+  // 7. Informational Zero-Stock Product IDs (union of valid IDs)
+  const localZeroIds = Array.isArray(localState.zeroStockProductIds)
+    ? localState.zeroStockProductIds.map((x) => String(x || "").trim()).filter(Boolean)
+    : [];
+  const mergedZeroSet = new Set(localZeroIds.filter((id) => byId.has(id)));
+  let changedZeroStock = false;
+  if (Array.isArray(remote.zeroStockProductIds)) {
+    for (const rawId of remote.zeroStockProductIds) {
+      const id = String(rawId || "").trim();
+      if (id && byId.has(id) && !mergedZeroSet.has(id)) {
+        mergedZeroSet.add(id);
+        changedZeroStock = true;
+      }
+    }
+  }
+  const mergedZeroStockIds = Array.from(mergedZeroSet);
+
   return {
     products: Array.from(byId.values()),
     customers: Array.from(custMap.values()),
@@ -512,6 +529,7 @@ export function mergeLanSyncState(
     caisseMovements: mergedCaisse,
     dailyCaisseCounts: mergedDailyCounts,
     storeInfo: mergedStoreInfo,
+    zeroStockProductIds: mergedZeroStockIds,
     changedProducts,
     changedCustomers,
     changedSuppliers,
@@ -523,6 +541,7 @@ export function mergeLanSyncState(
       changedSuppliers > 0 ||
       changedInvoices > 0 ||
       changedCaisse > 0 ||
+      changedZeroStock ||
       Boolean(mergedStoreInfo),
   };
 }
