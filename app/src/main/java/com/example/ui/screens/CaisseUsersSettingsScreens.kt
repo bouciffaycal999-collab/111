@@ -170,13 +170,11 @@ fun SettingsScreen(
     onSaveStoreInfo: (StoreInfo) -> Unit,
     onSaveSettings: (AppSettings) -> Unit,
     onSetAutoWhatsappPhoto: (Boolean) -> Unit = {},
-    onResetCatalog: () -> Unit,
     onExportJson: ((String) -> Unit) -> Unit,
     onImportJson: (String) -> Unit,
     productsCount: Int = 0,
     activeProducts: List<TileProduct> = emptyList(),
     onClearActiveCatalog: () -> Unit = {},
-    onExportArchivedCatalog: ((List<TileProduct>) -> Unit) -> Unit = { it(emptyList()) },
     onImportSpreadsheetCatalog: (List<TileProduct>, Boolean) -> Unit = { _, _ -> },
     onExportFullBackup: () -> Unit = {},
     onRestoreFullBackup: (String) -> Unit = {},
@@ -217,7 +215,6 @@ fun SettingsScreen(
     var pendingSpreadsheetImport by remember { mutableStateOf<SpreadsheetImportResult?>(null) }
     var spreadsheetFeedback by remember { mutableStateOf<String?>(null) }
     var showClearCatalogConfirm by remember { mutableStateOf(false) }
-    var showRestoreArchiveConfirm by remember { mutableStateOf(false) }
     var isSharingApk by remember { mutableStateOf(false) }
     var shareApkError by remember { mutableStateOf<String?>(null) }
 
@@ -822,35 +819,12 @@ fun SettingsScreen(
                                     )
                                 }
                             },
-                            modifier = Modifier.weight(1f).height(46.dp).testTag("settings_export_active_xlsx_btn"),
+                            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("settings_export_active_xlsx_btn"),
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
                             contentPadding = PaddingValues(horizontal = 8.dp)
                         ) {
-                            Text("Exporter Actif", fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                onExportArchivedCatalog { archived ->
-                                    coroutineScope.launch {
-                                        val file = withContext(Dispatchers.IO) {
-                                            val dir = File(context.cacheDir, "catalog_exports").apply { mkdirs() }
-                                            CatalogSpreadsheetEngine.exportProductsXlsx(File(dir, "CASACERAM_ARCHIVE_CATALOGUE.xlsx"), archived)
-                                        }
-                                        shareCatalogSpreadsheetFile(
-                                            file,
-                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                            "Archive Catalogue CASACERAM (.xlsx)"
-                                        )
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1f).height(46.dp).testTag("settings_export_archive_xlsx_btn"),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.2.dp, Amber500),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Text("Archive (.xlsx)", color = Amber400, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
+                            Text("Exporter Catalogue Actif (.xlsx)", fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                     Button(
@@ -882,25 +856,14 @@ fun SettingsScreen(
                     }
                     if (isAdmin) {
                         HorizontalDivider(color = Slate800)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { showClearCatalogConfirm = true },
-                                modifier = Modifier.weight(1f).height(46.dp).testTag("settings_clear_catalog_btn"),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.3.dp, Rose500),
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) {
-                                Text("Vider Catalogue", color = Rose400, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
-                            }
-                            OutlinedButton(
-                                onClick = { showRestoreArchiveConfirm = true },
-                                modifier = Modifier.weight(1f).height(46.dp).testTag("settings_restore_archive_btn"),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.3.dp, Emerald500),
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) {
-                                Text("Restaurer Archive", color = Emerald400, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
-                            }
+                        OutlinedButton(
+                            onClick = { showClearCatalogConfirm = true },
+                            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("settings_clear_catalog_btn"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.3.dp, Rose500),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Text("Vider le Catalogue Actif (Recommencer à zéro)", color = Rose400, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -961,16 +924,6 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Importer", color = Slate100, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                         }
-                    }
-                    OutlinedButton(
-                        onClick = onResetCatalog,
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.5.dp, Rose500)
-                    ) {
-                        Icon(Icons.Default.Restore, contentDescription = null, tint = Rose400, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Réinitialiser Catalogue Usines", color = Rose400, fontWeight = FontWeight.Black)
                     }
                 }
             }
@@ -1153,36 +1106,6 @@ fun SettingsScreen(
         }
     }
 
-    if (showRestoreArchiveConfirm) {
-        BackHandler { showRestoreArchiveConfirm = false }
-        Dialog(onDismissRequest = { showRestoreArchiveConfirm = false }) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Slate900,
-                border = BorderStroke(1.5.dp, Emerald500)
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Restaurer l'archive (488 articles) ?", style = MaterialTheme.typography.titleMedium, color = Emerald300, fontWeight = FontWeight.Black)
-                    Text("Le catalogue complet usines (488 références) sera restauré. Vos factures et clients restent intacts.", style = MaterialTheme.typography.bodySmall, color = Slate100)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { showRestoreArchiveConfirm = false },
-                            modifier = Modifier.weight(1f).height(46.dp),
-                            border = BorderStroke(1.dp, Slate700)
-                        ) { Text("Annuler", color = Slate400, fontWeight = FontWeight.Bold) }
-                        Button(
-                            onClick = {
-                                showRestoreArchiveConfirm = false
-                                onResetCatalog()
-                            },
-                            modifier = Modifier.weight(1f).height(46.dp).testTag("confirm_restore_archive_btn"),
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
-                        ) { Text("Restaurer", fontWeight = FontWeight.Black) }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

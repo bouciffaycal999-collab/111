@@ -393,11 +393,13 @@ object DailyReportPdfGenerator {
                 }
             }
         }
-        printManager.print(
-            jobTitle,
-            adapter,
-            PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build()
-        )
+        runCatching {
+            printManager.print(
+                jobTitle,
+                adapter,
+                PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build()
+            )
+        }
     }
 
     fun shareClosingFilesViaWhatsApp(
@@ -407,10 +409,14 @@ object DailyReportPdfGenerator {
         phone213: String?,
         message: String = ""
     ): Boolean {
-        if (files.isEmpty()) return false
-        val uris = ArrayList(files.map {
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it)
+        val validFiles = files.filter { it.exists() && it.length() > 0L }
+        if (validFiles.isEmpty()) return false
+        val uris = ArrayList(validFiles.mapNotNull { file ->
+            runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }.getOrNull()
         })
+        if (uris.isEmpty()) return false
         val intent = if (uris.size == 1) {
             Intent(Intent.ACTION_SEND).apply {
                 type = mimeTypes.firstOrNull() ?: "*/*"
@@ -436,19 +442,24 @@ object DailyReportPdfGenerator {
 
         val waStandard = Intent(intent).apply { setPackage("com.whatsapp") }
         val waBusiness = Intent(intent).apply { setPackage("com.whatsapp.w4b") }
-        return when {
-            waStandard.resolveActivity(context.packageManager) != null -> {
-                runCatching { context.startActivity(waStandard) }.isSuccess
-            }
-            waBusiness.resolveActivity(context.packageManager) != null -> {
-                runCatching { context.startActivity(waBusiness) }.isSuccess
-            }
-            else -> {
-                val chooser = Intent.createChooser(intent, "Envoyer Clôture via WhatsApp").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            when {
+                waStandard.resolveActivity(context.packageManager) != null -> {
+                    context.startActivity(waStandard)
+                    true
                 }
-                runCatching { context.startActivity(chooser) }.isSuccess
+                waBusiness.resolveActivity(context.packageManager) != null -> {
+                    context.startActivity(waBusiness)
+                    true
+                }
+                else -> {
+                    val chooser = Intent.createChooser(intent, "Envoyer Clôture via WhatsApp").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(chooser)
+                    true
+                }
             }
-        }
+        }.getOrDefault(false)
     }
 }

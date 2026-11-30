@@ -24,6 +24,9 @@
     <files-path
         name="cloture_docs"
         path="cloture_docs/" />
+    <files-path
+        name="backups"
+        path="backups/" />
     <external-files-path
         name="casaceram_archives"
         path="Documents/Casaceram_Archives/" />

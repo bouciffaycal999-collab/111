@@ -149,8 +149,8 @@ import kotlin.math.roundToInt
 private enum class StockAdjustOp { ADD, SUBTRACT, SET }
 
 private val PLINTHE_DIMS_STRICT = listOf("8/60", "8/45", "9/45", "8/33")
-private val MOTIF_KIND_OPTIONS = listOf("Cuisine", "Douche", "Mosaïque")
-private val STRICT_PIECE_DIMS = setOf("120/60", "80/80", "8/60", "8/45", "9/45", "8/33", "10/60", "15/60", "10/30", "7/60")
+private val MOTIF_KIND_OPTIONS = listOf("Cuisine", "Douche", "Mosaïque", "Dessin 3D", "Relief")
+private val STRICT_PIECE_DIMS = setOf("120/60", "80/80", "8/60", "9/45", "8/33", "10/60", "15/60", "10/30", "7/60")
 
 /**
  * Phone-first POS Stock & Palette Reception / Recalcul Dialog.
@@ -653,27 +653,39 @@ fun ProductFicheDialog(
             }
         )
     }
-    var plinthePriceStr by remember { mutableStateOf("150") }
+    var plinthePriceStr by remember { mutableStateOf(if (selectedPlintheDim == "8/45") "800" else "150") }
     var memorizedRuleHint by remember { mutableStateOf<String?>(null) }
+    val isPlinthe845Dim = isPlinthe8x45(effectiveDim)
 
     LaunchedEffect(effectiveDim, usine, isEditing) {
         if (is60) {
             m2CartonStr = "1.44"
         }
-        if (isStrictPieceDim) {
+        if (isPlinthe845Dim) {
+            pricingUnit = "carton"
+            m2CartonStr = "1.0"
+        } else if (isStrictPieceDim) {
             pricingUnit = "piece"
         }
         if (normEffectiveDim == "30/65" && checkedMotifs.isNotEmpty()) {
             checkedMotifs = emptySet()
         }
         if (!isEditing) {
-            selectedPlintheDim = when {
+            val nextPlintheDim = when {
                 is60 -> "8/60"
                 is45 -> "8/45"
                 normEffectiveDim == "33/33" -> "8/33"
                 else -> selectedPlintheDim
             }
-            val defaultUnit = if (isStrictPieceDim) "piece" else resolveDefaultPricingUnitForDimension(effectiveDim)
+            if (nextPlintheDim != selectedPlintheDim) {
+                selectedPlintheDim = nextPlintheDim
+                plinthePriceStr = if (nextPlintheDim == "8/45") "800" else "150"
+            }
+            val defaultUnit = when {
+                isPlinthe845Dim -> "carton"
+                isStrictPieceDim -> "piece"
+                else -> resolveDefaultPricingUnitForDimension(effectiveDim)
+            }
             pricingUnit = defaultUnit
             val resolved = resolveRememberedPackaging(
                 dimension = effectiveDim,
@@ -683,7 +695,11 @@ fun ProductFicheDialog(
                 existingProducts = existingProducts,
                 savedRules = factoryDimPackaging
             )
-            if (is60) {
+            if (isPlinthe845Dim) {
+                m2CartonStr = "1.0"
+                pcsStr = "20"
+                memorizedRuleHint = "Plinthe 8/45 : vendue par carton (20 pcs/crt)"
+            } else if (is60) {
                 m2CartonStr = "1.44"
                 memorizedRuleHint = "60/60 : toujours 1.44 m²/crt"
             } else if (!isStrictPieceDim) {
@@ -696,13 +712,15 @@ fun ProductFicheDialog(
                                 normalizeDimensionKey(it.dimension) == normalizeDimensionKey(effectiveDim)
                         }
                     )
-                memorizedRuleHint = if (hasSaved) {
-                    "Colisage mémorisé pour ${usine.trim()} $effectiveDim (${formatM2(resolved.m2Carton)} m²/crt)"
-                } else null
+                memorizedRuleHint = when {
+                    hasSaved -> "Colisage mémorisé pour ${usine.trim()} $effectiveDim (${formatM2(resolved.m2Carton)} m²/crt)"
+                    normEffectiveDim == "45/90" -> "45/90 : 3 pcs = 1.21 m²/crt (vendable au m² ou à la pièce)"
+                    else -> null
+                }
             } else {
                 memorizedRuleHint = "$effectiveDim : vendu uniquement à la pièce"
             }
-            if (resolved.pcsPerCarton > 0) pcsStr = resolved.pcsPerCarton.toString()
+            if (!isPlinthe845Dim && resolved.pcsPerCarton > 0) pcsStr = resolved.pcsPerCarton.toString()
             unitsPerPalStr = if (resolved.unitsPerPalette > 0) resolved.unitsPerPalette.toString() else ""
         }
     }
@@ -725,7 +743,7 @@ fun ProductFicheDialog(
             .distinctBy { normalizeSearchText(it) }
     }
 
-    val isPieceSale = isStrictPieceDim || pricingUnit == "piece"
+    val isPieceSale = !isPlinthe845Dim && (isStrictPieceDim || pricingUnit == "piece")
     val canSubmit = name.trim().isNotBlank() && effectiveDim.isNotBlank()
 
     fun handleSave() {
@@ -733,8 +751,12 @@ fun ProductFicheDialog(
         val cleanName = name.trim()
         val cleanUsine = if (isPlintheDim) "" else usine.trim()
         val cleanFinitions = if (isPlintheDim) "" else selectedFinitions.trim()
-        val parsedM2 = if (is60) 1.44 else (m2CartonStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.01) ?: 1.44)
-        val parsedPcs = pcsStr.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val parsedM2 = when {
+            isPlinthe845Dim -> 1.0
+            is60 -> 1.44
+            else -> m2CartonStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.01) ?: 1.44
+        }
+        val parsedPcs = pcsStr.trim().toIntOrNull()?.coerceAtLeast(1) ?: if (isPlinthe845Dim) 20 else 1
         val parsedPal = unitsPerPalStr.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
         val parsedPrix = prixStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
         val parsedPrixPiece = prixPieceStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0)
@@ -746,14 +768,18 @@ fun ProductFicheDialog(
             effectiveDim in setOf("30/60", "30/65", "25/60", "25/70", "25/75", "45/90") -> "faience"
             else -> initialProduct?.categorie ?: "sol"
         }
-        val finalUnit = if (isPieceSale) "piece" else "carton"
+        val finalUnit = when {
+            isPlinthe845Dim -> "carton"
+            isPieceSale -> "piece"
+            else -> "carton"
+        }
 
         val finalProduct = TileProduct(
             id = initialProduct?.id ?: "p_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
             name = cleanName,
             usine = cleanUsine,
             dimension = effectiveDim,
-            m2Carton = if (isPieceSale) 1.0 else parsedM2,
+            m2Carton = if (isPieceSale || isPlinthe845Dim) 1.0 else parsedM2,
             pcs = parsedPcs,
             prix = parsedPrix,
             prixAchat = if (canViewPrixAchat) parsedPrixAchat else (initialProduct?.prixAchat ?: 0.0),
@@ -766,7 +792,7 @@ fun ProductFicheDialog(
             categorie = resolvedCategory,
             description = initialProduct?.description ?: "",
             pricingUnit = finalUnit,
-            prixPiece = if (isPieceSale) parsedPrix else parsedPrixPiece,
+            prixPiece = if (isPlinthe845Dim) 0.0 else if (isPieceSale) parsedPrix else parsedPrixPiece,
             unitsPerPalette = parsedPal,
             hasDuoTone = hasDuoTone,
             tone1Name = if (hasDuoTone) tone1Name.trim() else "",
@@ -1258,7 +1284,7 @@ fun ProductFicheDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (!isPieceSale) {
+                            if (!isPieceSale && !isPlinthe845Dim) {
                                 ClearableOutlinedTextField(
                                     value = if (is60) "1.44" else m2CartonStr,
                                     onValueChange = { if (!is60) m2CartonStr = it },
@@ -1299,7 +1325,15 @@ fun ProductFicheDialog(
                             ClearableOutlinedTextField(
                                 value = prixStr,
                                 onValueChange = { prixStr = it },
-                                label = { Text(if (isPieceSale) "Prix / Pièce (DA)" else "Prix / m² (DA)") },
+                                label = {
+                                    Text(
+                                        when {
+                                            isPlinthe845Dim -> "Prix / Carton (DA)"
+                                            isPieceSale -> "Prix / Pièce (DA)"
+                                            else -> "Prix / m² (DA)"
+                                        }
+                                    )
+                                },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier
                                     .weight(1f)
@@ -1371,32 +1405,37 @@ fun ProductFicheDialog(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Slate400
                                     )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        MOTIF_KIND_OPTIONS.forEach { kind ->
-                                            val isChecked = kind in checkedMotifs
-                                            Surface(
-                                                onClick = {
-                                                    checkedMotifs = if (isChecked) checkedMotifs - kind else checkedMotifs + kind
-                                                },
-                                                shape = RoundedCornerShape(9.dp),
-                                                color = if (isChecked) Amber500 else Slate900,
-                                                border = BorderStroke(1.2.dp, if (isChecked) Amber300 else Slate700),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(40.dp)
-                                                    .testTag("fiche_motif_chk_${normalizeSearchText(kind)}")
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        MOTIF_KIND_OPTIONS.chunked(3).forEach { rowKinds ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text(
-                                                        text = if (isChecked) "☑ $kind" else "☐ $kind",
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = if (isChecked) OnGold else Slate200,
-                                                        fontWeight = FontWeight.Black,
-                                                        maxLines = 1
-                                                    )
+                                                rowKinds.forEach { kind ->
+                                                    val isChecked = kind in checkedMotifs
+                                                    Surface(
+                                                        onClick = {
+                                                            checkedMotifs = if (isChecked) checkedMotifs - kind else checkedMotifs + kind
+                                                        },
+                                                        shape = RoundedCornerShape(9.dp),
+                                                        color = if (isChecked) Amber500 else Slate900,
+                                                        border = BorderStroke(1.2.dp, if (isChecked) Amber300 else Slate700),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(40.dp)
+                                                            .testTag("fiche_motif_chk_${normalizeSearchText(kind).replace(' ', '_')}")
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                                            Text(
+                                                                text = if (isChecked) "☑ $kind" else "☐ $kind",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                color = if (isChecked) OnGold else Slate200,
+                                                                fontWeight = FontWeight.Black,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1405,8 +1444,9 @@ fun ProductFicheDialog(
                             }
                         }
 
-                        // Dedicated Plinthe Creation Toggle (8/60, 8/45, 9/45, 8/33 — Nom seul, pièce uniquement)
+                        // Dedicated Plinthe Creation Toggle (8/45 par carton • 8/60, 9/45, 8/33 à la pièce — Nom seul)
                         if (isPlintheEligible) {
+                            val isSelPlinthe845 = selectedPlintheDim == "8/45"
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1432,7 +1472,11 @@ fun ProductFicheDialog(
                                                 fontWeight = FontWeight.Black
                                             )
                                             Text(
-                                                text = "Prend uniquement le nom du modèle (sans usine ni finition), vendue à la pièce",
+                                                text = if (isSelPlinthe845) {
+                                                    "Prend uniquement le nom du modèle (sans usine ni finition), vendue par CARTON (20 pcs)"
+                                                } else {
+                                                    "Prend uniquement le nom du modèle (sans usine ni finition), vendue à la pièce"
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = Slate400
                                             )
@@ -1455,7 +1499,10 @@ fun ProductFicheDialog(
                                             PLINTHE_DIMS_STRICT.forEach { pDim ->
                                                 val sel = selectedPlintheDim == pDim
                                                 Surface(
-                                                    onClick = { selectedPlintheDim = pDim },
+                                                    onClick = {
+                                                        selectedPlintheDim = pDim
+                                                        plinthePriceStr = if (pDim == "8/45") "800" else "150"
+                                                    },
                                                     shape = RoundedCornerShape(8.dp),
                                                     color = if (sel) Cyan500 else Slate900,
                                                     border = BorderStroke(1.dp, if (sel) Cyan300 else Slate700),
@@ -1465,7 +1512,7 @@ fun ProductFicheDialog(
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Text(
-                                                            text = pDim,
+                                                            text = if (pDim == "8/45") "8/45 crt" else pDim,
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = if (sel) OnGold else Slate200,
                                                             fontWeight = FontWeight.Black
@@ -1477,7 +1524,12 @@ fun ProductFicheDialog(
                                         ClearableOutlinedTextField(
                                             value = plinthePriceStr,
                                             onValueChange = { plinthePriceStr = it },
-                                            label = { Text("Prix Plinthe $selectedPlintheDim (DA/pièce)") },
+                                            label = {
+                                                Text(
+                                                    if (isSelPlinthe845) "Prix Plinthe 8/45 (DA / carton)"
+                                                    else "Prix Plinthe $selectedPlintheDim (DA / pièce)"
+                                                )
+                                            },
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                             modifier = Modifier
                                                 .fillMaxWidth()

@@ -1744,7 +1744,7 @@ class PosViewModel(
             if (!existed && autoCreateMatchingPlinthe) {
                 val is60 = com.example.data.model.isTile60x60(cleanProduct.dimension)
                 val is45 = com.example.data.model.isTile45x45(cleanProduct.dimension)
-                val is33 = com.example.data.model.normalizeDimensionKey(cleanProduct.dimension) == "33x33"
+                val is33 = com.example.data.model.normalizeDimensionKey(cleanProduct.dimension) == "33/33"
                 val isAlreadyPlinthe = cleanProduct.categorie.equals("plinthe", ignoreCase = true) ||
                     com.example.data.model.isPlintheDimension(cleanProduct.dimension)
                 val resolvedPlintheDim = when {
@@ -1755,7 +1755,9 @@ class PosViewModel(
                     else -> ""
                 }
                 if (resolvedPlintheDim.isNotBlank() && !isAlreadyPlinthe) {
-                    // Plinthe strictly takes ONLY the model name — NEVER factory (usine) or finish (finition), sold by piece
+                    // Plinthe strictly takes ONLY the model name — NEVER factory (usine) or finish (finition)
+                    // Plinthe 8/45 is sold by carton (20 pcs/crt); 8/60, 9/45, 8/33 are sold by piece
+                    val isPlinthe845 = com.example.data.model.isPlinthe8x45(resolvedPlintheDim)
                     val cleanModelName = com.example.data.model.extractMatchingPlintheName(
                         cleanProduct.name,
                         cleanProduct.dimension,
@@ -1774,7 +1776,7 @@ class PosViewModel(
                             usine = "",
                             dimension = resolvedPlintheDim,
                             m2Carton = 1.0,
-                            pcs = 1,
+                            pcs = if (isPlinthe845) 20 else 1,
                             prix = finalPlinthePrice,
                             prixAchat = 0.0,
                             stock = 0,
@@ -1785,8 +1787,8 @@ class PosViewModel(
                             choix = cleanProduct.choix,
                             categorie = "plinthe",
                             description = "Plinthe $resolvedPlintheDim $cleanModelName",
-                            pricingUnit = "piece",
-                            prixPiece = finalPlinthePrice
+                            pricingUnit = if (isPlinthe845) "carton" else "piece",
+                            prixPiece = if (isPlinthe845) 0.0 else finalPlinthePrice
                         )
                         repository.upsertProduct(plintheProduct)
                         createdPlintheProduct = plintheProduct
@@ -2122,17 +2124,6 @@ class PosViewModel(
         }
     }
 
-    fun resetCatalog() {
-        if (!uiState.value.effectivePermissions.canModifyStock) {
-            showMessage("Restauration du catalogue réservée à l'Admin")
-            return
-        }
-        viewModelScope.launch {
-            val seeded = repository.resetCatalogToDefault()
-            showMessage("Archive de ${seeded.size} articles restaurée")
-        }
-    }
-
     fun clearActiveCatalog() {
         if (!uiState.value.effectivePermissions.canModifyStock) {
             showMessage("Vidage catalogue réservé à l'Admin")
@@ -2141,12 +2132,6 @@ class PosViewModel(
         viewModelScope.launch {
             repository.clearActiveCatalogOnly()
             showMessage("Catalogue actif vidé (Factures & Clients conservés)")
-        }
-    }
-
-    fun loadArchivedCatalog(onResult: (List<TileProduct>) -> Unit) {
-        viewModelScope.launch {
-            onResult(repository.loadArchivedCatalog())
         }
     }
 

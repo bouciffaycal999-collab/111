@@ -575,7 +575,7 @@ fun PosScreen(
                             }
                         }
 
-                        // Row 1: Fast POS Search + Filtres Toggle + View/Sort Controls
+                        // Row 1: Fast POS Search + Trier + Attente + Réinit.
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -598,65 +598,65 @@ fun PosScreen(
                                     .testTag("pos_search_input")
                             )
 
+                            if (heldCarts.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Cyan950,
+                                    border = BorderStroke(1.2.dp, Cyan400),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { showHeldCartsDialog = true }
+                                        .testTag("pos_held_carts_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Default.Pause, contentDescription = "Paniers en attente", tint = Cyan300, modifier = Modifier.size(16.dp))
+                                        Text("${heldCarts.size}", style = MaterialTheme.typography.labelMedium, color = Cyan300, fontWeight = FontWeight.Black)
+                                    }
+                                }
+                            }
+
+                            val isSortActive = sortMode != PosSortMode.DEFAULT
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (filtersExpanded || activeFilterCount > 0) Amber950 else Slate850,
-                                border = BorderStroke(
-                                    1.3.dp,
-                                    if (filtersExpanded || activeFilterCount > 0) Amber500 else Slate700
-                                ),
+                                color = if (isSortActive) Cyan950 else Slate850,
+                                border = BorderStroke(1.2.dp, if (isSortActive) Cyan400 else Slate700),
                                 modifier = Modifier
-                                    .height(50.dp)
+                                    .height(48.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { filtersExpanded = !filtersExpanded }
-                                    .testTag("pos_toggle_filters_btn")
+                                    .clickable { sortMode = sortMode.next() }
+                                    .testTag("pos_sort_toggle_btn")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.FilterList,
-                                        contentDescription = "Filtres",
-                                        tint = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate200,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    if (!isNarrow || activeFilterCount > 0) {
+                                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Trier", tint = if (isSortActive) Cyan300 else Slate200, modifier = Modifier.size(17.dp))
+                                    if (!isNarrow || isSortActive) {
                                         Text(
-                                            text = if (activeFilterCount > 0) "($activeFilterCount)" else "Filtres",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate100,
+                                            text = if (isSortActive) sortMode.label else "Trier",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSortActive) Cyan300 else Slate200,
                                             fontWeight = FontWeight.Black,
                                             maxLines = 1
                                         )
                                     }
-                                    Icon(
-                                        imageVector = if (filtersExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        contentDescription = if (filtersExpanded) "Masquer" else "Afficher",
-                                        tint = if (filtersExpanded || activeFilterCount > 0) Amber300 else Slate400,
-                                        modifier = Modifier.size(16.dp)
-                                    )
                                 }
                             }
-                        }
 
-                        // Row 2: Single-line Horizontal Quick-Access Strip (Dimensions + Motif + Trier + Grille/Liste + Attente)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                             if (hasActiveFilter) {
                                 Surface(
-                                    shape = RoundedCornerShape(9.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = Rose950,
                                     border = BorderStroke(1.2.dp, Rose500),
                                     modifier = Modifier
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(9.dp))
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             searchQuery = ""
                                             selectedDimension = "Toutes"
@@ -667,131 +667,17 @@ fun PosScreen(
                                         }
                                         .testTag("pos_reset_filters_btn")
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Réinitialiser", tint = Rose300, modifier = Modifier.size(14.dp))
-                                        Text("Réinit.", style = MaterialTheme.typography.labelSmall, color = Rose300, fontWeight = FontWeight.Black)
+                                        Icon(Icons.Default.Close, contentDescription = "Réinitialiser les filtres", tint = Rose300, modifier = Modifier.size(18.dp))
                                     }
-                                }
-                            }
-
-                            // 1-tap quick format pills straight from the catalog
-                            val quickDims = remember(dimensions) {
-                                val preferred = listOf("30/60", "60/60", "45/45", "120/60", "30/65", "80/80", "45/90")
-                                val avail = dimensions.drop(1)
-                                val ordered = preferred.filter { p -> avail.any { normalizeDimensionKey(it) == p } }
-                                val extra = avail.filter { d -> ordered.none { it == normalizeDimensionKey(d) } }
-                                (ordered + extra).take(8)
-                            }
-                            quickDims.forEach { dimOpt ->
-                                val isSel = normalizeDimensionKey(selectedDimension) == normalizeDimensionKey(dimOpt) && selectedDimension != "Toutes"
-                                Surface(
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = if (isSel) Amber500 else Slate900,
-                                    border = BorderStroke(1.1.dp, if (isSel) BannerGold else Slate700),
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .clickable {
-                                            val next = if (isSel) "Toutes" else dimOpt
-                                            applySmartFilterUpdate(next, if (next != "Toutes" && selectedAccessory.contains('/')) "Tous" else selectedAccessory, selectedUsine, selectedFinitions, selectedColor, "dim")
-                                        }
-                                        .testTag("pos_quick_dim_${dimOpt.replace('/', '_')}")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                                        Text(
-                                            text = dimOpt,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isSel) OnGold else Slate200,
-                                            fontWeight = FontWeight.Black,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Quick Motif pill
-                            val isMotifSel = selectedAccessory.equals("Motif", ignoreCase = true)
-                            Surface(
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (isMotifSel) Purple500 else Slate900,
-                                border = BorderStroke(1.1.dp, if (isMotifSel) Purple300 else Purple500.copy(alpha = 0.5f)),
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .clickable {
-                                        val nextAcc = if (isMotifSel) "Tous" else "Motif"
-                                        applySmartFilterUpdate(selectedDimension, nextAcc, selectedUsine, selectedFinitions, selectedColor, "acc")
-                                    }
-                                    .testTag("pos_quick_motif_btn")
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                                    Text(
-                                        text = "Motif",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isMotifSel) OnDark else Purple300,
-                                        fontWeight = FontWeight.Black,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-
-                            // Held carts pill
-                            if (heldCarts.isNotEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = Cyan950,
-                                    border = BorderStroke(1.2.dp, Cyan400),
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .clickable { showHeldCartsDialog = true }
-                                        .testTag("pos_held_carts_btn")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(Icons.Default.Pause, contentDescription = "Paniers en attente", tint = Cyan300, modifier = Modifier.size(14.dp))
-                                        Text("Attente (${heldCarts.size})", style = MaterialTheme.typography.labelSmall, color = Cyan300, fontWeight = FontWeight.Black)
-                                    }
-                                }
-                            }
-
-                            // Sort toggle pill
-                            val isSortActive = sortMode != PosSortMode.DEFAULT
-                            Surface(
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (isSortActive) Cyan950 else Slate900,
-                                border = BorderStroke(1.1.dp, if (isSortActive) Cyan400 else Slate700),
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .clickable { sortMode = sortMode.next() }
-                                    .testTag("pos_sort_toggle_btn")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Trier", tint = if (isSortActive) Cyan300 else Slate400, modifier = Modifier.size(15.dp))
-                                    Text(
-                                        text = if (isSortActive) sortMode.label else "Trier",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSortActive) Cyan300 else Slate200,
-                                        fontWeight = FontWeight.Black,
-                                        maxLines = 1
-                                    )
                                 }
                             }
                         }
 
-                        // Collapsible Advanced Filter Drawer (Usine, Finitions, Couleur, Accessoires)
+                        // Row 2: Practical 1-tap Category Pill Filter Bar (Format | Usine | Couleur | Finition | Access.)
                         PosCompactBottomFilterDrawer(
                             expanded = filtersExpanded,
                             dimensions = dimensions,

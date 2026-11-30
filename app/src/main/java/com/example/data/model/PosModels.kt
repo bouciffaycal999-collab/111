@@ -964,7 +964,7 @@ fun resolveDefaultColisage(dimension: String, usine: String = "", name: String =
             normUsine.contains("nova") || normUsine.contains("bordj") -> 1.50
             else -> 1.50
         }
-        "45/90" -> 1.22
+        "45/90" -> 1.21
         "15/60" -> when {
             normUsine.contains("sitc") -> 1.00
             else -> 1.00
@@ -1069,6 +1069,7 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
     val isCmc = normUsine.contains("cmc") || normName.contains("cmc")
     val isFcm = normUsine.contains("fcm") || normUsine.contains("fc maleh") || normName.contains("fcm")
 
+    val isPlinthe845 = isPlinthe8x45(product.dimension)
     val isPlintheDim = normDim in setOf("8/60", "8/45", "9/45", "8/33") ||
         product.categorie.equals("plinthe", ignoreCase = true)
     val isFriseDim = normDim in setOf("10/60", "15/60", "10/30", "7/60") &&
@@ -1076,17 +1077,20 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
     val isCourdon = isCordonDimension(product.dimension) || normName.contains("courdon") || normName.contains("cordon")
 
     val nextUnit = when {
+        isPlinthe845 -> "carton"
         is120x60 || is80x80 || isMotif || isPlintheDim || isFriseDim || isCourdon -> "piece"
         else -> product.pricingUnit.ifBlank { "carton" }
     }
 
     val nextM2 = when {
+        isPlinthe845 -> 1.0
         nextUnit == "piece" -> if (product.m2Carton > 0.01) product.m2Carton else 1.0
         normDim == "60/60" -> 1.44
         else -> product.m2Carton.coerceAtLeast(0.01)
     }
 
     val nextPcs = when {
+        isPlinthe845 -> if (product.pcs > 1) product.pcs else 20
         isLimouzine -> 8
         isMotif -> if (product.pcs in 1..20) product.pcs else 8
         else -> resolveDefaultPcsPerCarton(product.dimension, product.usine, product.name, product.pcs)
@@ -1099,6 +1103,7 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
     }
 
     val nextPrixPiece = when {
+        isPlinthe845 -> 0.0
         nextUnit == "piece" && product.prixPiece <= 0.0 && product.prix > 0.0 -> product.prix
         else -> product.prixPiece
     }
@@ -2243,7 +2248,7 @@ fun extractMatchingPlintheName(rawName: String, dimension: String = "", usine: S
 
 fun isMotifEligibleDimension(dimension: String): Boolean {
     val key = normalizeDimensionKey(dimension)
-    return key == "30/60" || key == "25/60" || key == "25/70"
+    return key == "30/60" || key == "25/60" || key == "25/70" || key == "25/75" || key == "45/90" || key == "30/90"
 }
 
 fun isTile30x65(dimension: String): Boolean = normalizeDimensionKey(dimension) == "30/65"
@@ -2526,6 +2531,8 @@ fun buildCheckedMotifProducts(
         val semanticColor = when {
             kindSlug.contains("douche") -> "#0284C7"
             kindSlug.contains("mosai") || kindSlug.contains("mozai") -> "#7C3AED"
+            kindSlug.contains("3d") || kindSlug.contains("dessin") -> "#059669"
+            kindSlug.contains("relief") -> "#E11D48"
             else -> "#D97706"
         }
         val price = if (dimKey == "45/90") 600.0 else defaultMotifPrice.coerceAtLeast(0.0)

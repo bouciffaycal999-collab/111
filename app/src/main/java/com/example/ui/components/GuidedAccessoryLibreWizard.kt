@@ -143,7 +143,8 @@ private val MOTIF_TYPE_PRESETS = listOf(
     MotifTypePreset("Cuisine", "Crédence", "cuisine"),
     MotifTypePreset("Douche", "SDB / Mur", "douche"),
     MotifTypePreset("Mosaïque", "Décor", "mosaique"),
-    MotifTypePreset("Relief", "3D / Structuré", "relief"),
+    MotifTypePreset("Dessin 3D", "3D / Décor", "dessin_3d"),
+    MotifTypePreset("Relief", "Structuré", "relief"),
     MotifTypePreset("Autre", "Libre", "autre")
 )
 // Strictly NO 30/65 motif
@@ -178,7 +179,8 @@ fun resolveAccessoryDefaultPrice(
 ): String {
     return when (category) {
         AccessoryCategory.PLINTHE -> when (normalizeDimensionKey(dimension)) {
-            "8/45", "9/45", "8/33" -> "120"
+            "8/45" -> "800"
+            "9/45", "8/33" -> "120"
             "8/60" -> "150"
             else -> "150"
         }
@@ -454,8 +456,8 @@ fun GuidedAccessoryLibreWizardDialog(
         if (extraModel.isBlank()) autoPrefix else "$autoPrefix ${extraModel.uppercase(Locale.ROOT)}"
     }
 
-    // All Plinthes (8/60, 8/45, 9/45, 8/33), Motifs, Frises, Courdons are strictly sold by piece
-    val isCartonMode = false
+    // Plinthe 8/45 is sold by carton (20 pcs/crt); other plinthes, motifs, frises, courdons are sold by piece
+    val isCartonMode = selectedCategory == AccessoryCategory.PLINTHE && isPlinthe8x45(effectiveDimension)
     val isBagCategory = selectedCategory == AccessoryCategory.CIMENT_COLLE || selectedCategory == AccessoryCategory.PATE_A_JOINT
     val qtyInt = qtyStr.toIntOrNull()?.coerceAtLeast(0) ?: 0
     val unitPrice = priceStr.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
@@ -487,7 +489,7 @@ fun GuidedAccessoryLibreWizardDialog(
             usine = "",
             dimension = effectiveDimension.ifBlank { "Pièce" },
             m2Carton = 1.0,
-            pcs = 1,
+            pcs = if (isCartonMode) 20 else 1,
             prix = unitPrice,
             prixAchat = 0.0,
             stock = 0,
@@ -708,9 +710,10 @@ fun GuidedAccessoryLibreWizardDialog(
                                     val plintheOptions = remember(selectedColorLabel) {
                                         PLINTHE_DIM_OPTIONS.map { dim ->
                                             val p = resolveAccessoryDefaultPrice(AccessoryCategory.PLINTHE, dim, "", selectedColorLabel)
+                                            val suffix = if (isPlinthe8x45(dim)) "DA/crt" else "DA/pc"
                                             AccessoryCardOption(
                                                 title = dim,
-                                                subtitle = "$p DA/pc",
+                                                subtitle = "$p $suffix",
                                                 key = dim,
                                                 tagKey = "acc_dim_${normalizeSearchText(dim).replace("/", "_").replace(" ", "_")}"
                                             )
@@ -726,7 +729,7 @@ fun GuidedAccessoryLibreWizardDialog(
                                         onSelect = { dim ->
                                             selectedDimension = dim
                                             priceStr = resolveAccessoryDefaultPrice(selectedCategory, dim, selectedSubtype, selectedColorLabel)
-                                            qtyStr = "15"
+                                            qtyStr = if (isPlinthe8x45(dim)) "2" else "15"
                                             qtyPristine = true
                                             pricePristine = true
                                         }

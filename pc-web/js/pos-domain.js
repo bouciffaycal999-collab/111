@@ -64,14 +64,19 @@ export const POS_COLOR_OPTIONS = [
 export const PLINTHE_DIMENSIONS = ["8/60", "8/45", "9/45", "8/33"];
 export const FRISE_DIMENSIONS = ["10/60", "15/60", "10/30", "7/60"];
 export const COURDON_MODELS = ["Simple", "Dam3a", "Versaci", "Sansla", "Pinasa", "Dolars", "Acaro", "4 Point"];
-export const MOTIF_KINDS = ["Cuisine", "Douche", "Mosaïque"];
+export const MOTIF_KINDS = ["Cuisine", "Douche", "Mosaïque", "Dessin 3D", "Relief"];
+
+export function isPlinthe8x45(dimension) {
+  const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
+  return d === "8/45" || d === "45/8";
+}
 
 export function resolveFactoryDimM2(usine, dimension) {
   const u = normalizeTextFr(usine).replace(/\s+/g, "");
   const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
   if (d === "60/60") return 1.44;
   if (d === "120/60" || d === "60/120" || d === "80/80") return 1.0;
-  if (d === "45/90") return 1.22;
+  if (d === "45/90") return 1.21;
   if (d === "34/34" && u.includes("zetchi")) return 1.0;
   if (u.includes("cmc")) return 1.0;
   if (d === "45/45") {
@@ -1311,6 +1316,8 @@ export function isNoStockTrackedProduct(product) {
 
 export function isPieceOnlyProduct(product) {
   if (!product) return false;
+  // Plinthe 8/45 is sold by carton (20 pcs/crt), NEVER forced to piece
+  if (isPlinthe8x45(product.dimension)) return false;
   if (String(product.pricingUnit || "").toLowerCase() === "piece") return true;
   if (isLargeFormatPieceDimension(product.dimension)) return true;
   if (isAccessoryProduct(product)) return true;
@@ -1694,6 +1701,7 @@ export function buildAssociatedDdsPlinthe(product, explicitPlintheDim = "") {
 
   const baseName = String(product.name || "").trim();
   const plintheDim = resolvePlintheDimForProduct(product.dimension, explicitPlintheDim);
+  const isCarton845 = isPlinthe8x45(plintheDim);
 
   return {
     id: makeId("p_plinthe"),
@@ -1701,8 +1709,8 @@ export function buildAssociatedDdsPlinthe(product, explicitPlintheDim = "") {
     usine: "",
     dimension: plintheDim,
     m2Carton: 1,
-    pcs: 1,
-    prix: 0,
+    pcs: isCarton845 ? 20 : 1,
+    prix: isCarton845 ? 800 : 0,
     prixAchat: 0,
     stock: 0,
     color: product.color || "#94a3b8",
@@ -1713,8 +1721,8 @@ export function buildAssociatedDdsPlinthe(product, explicitPlintheDim = "") {
     choix: product.choix || "1er Choix",
     categorie: "plinthe",
     description: `Plinthe ${plintheDim} du modèle ${baseName}`,
-    pricingUnit: "piece",
-    prixPiece: 120,
+    pricingUnit: isCarton845 ? "carton" : "piece",
+    prixPiece: isCarton845 ? 0 : 120,
     updatedAt: nowIso(),
   };
 }

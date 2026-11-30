@@ -215,6 +215,7 @@ class LocalLanSyncServer(
                     val resp = JSONObject().apply {
                         put("ok", true)
                         put("archives", arr)
+                        put("files", arr)
                     }.toString()
                     writeJsonResponse(output, 200, "OK", allowedOrigin, resp)
                 }

@@ -194,14 +194,18 @@ fun ClosingReportScreen(
     var previewPdfFile by remember { mutableStateOf<File?>(null) }
     LaunchedEffect(isAdmin, summary, activeDateLabel, sellerFilter) {
         if (isAdmin) {
-            val reportTitle = if (sellerFilter == "Tous") "Clôture Générale — ${storeInfo.nom}" else "Clôture $sellerFilter — ${storeInfo.nom}"
-            val (png, pdf) = withContext(Dispatchers.IO) {
-                val p = DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
-                val d = DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
-                p to d
+            val reportTitle = if (sellerFilter == "Tous") "Clôture Générale — ${storeInfo.nom.ifBlank { "CASACERAM" }}" else "Clôture $sellerFilter — ${storeInfo.nom.ifBlank { "CASACERAM" }}"
+            val generated = withContext(Dispatchers.IO) {
+                runCatching {
+                    val p = DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
+                    val d = DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
+                    p to d
+                }.getOrNull()
             }
-            previewPhotoFile = png
-            previewPdfFile = pdf
+            if (generated != null) {
+                previewPhotoFile = generated.first
+                previewPdfFile = generated.second
+            }
         }
     }
 
@@ -499,54 +503,58 @@ fun ClosingReportScreen(
                     Button(
                         onClick = {
                             coroutineScope.launch {
-                                val reportTitle = if (sellerFilter == "Tous") "Clôture ${currentUserName.ifBlank { "Vendeur" }} — ${storeInfo.nom.ifBlank { "CASACERAM" }}" else "Clôture $sellerFilter — ${storeInfo.nom.ifBlank { "CASACERAM" }}"
-                                val (photoPng, reportPdf) = withContext(Dispatchers.IO) {
-                                    val p = DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
-                                    val d = DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
-                                    p to d
-                                }
-                                val jsonStr = DailyClosingReportEngine.serializeClosingReport(
-                                    date = if (periodMode == "Aujourd'hui") today else "",
-                                    sellerName = currentUserName,
-                                    sellerPhone = currentUserPhone,
-                                    site = settings.activeStore,
-                                    invoices = scopedInvoices,
-                                    products = products,
-                                    extraCategoryMap = importedCategoryMap
-                                )
-                                val jsonFile = DailyClosingReportEngine.saveClosingJsonFile(context, exportFileName, jsonStr)
-                                val fullBackupFile = runCatching { onBuildFullBackupFile?.invoke(context) }.getOrNull()
-                                val filesToSend = listOfNotNull(photoPng, reportPdf, jsonFile, fullBackupFile)
-                                val mimeTypes = buildList {
-                                    add("image/png")
-                                    add("application/pdf")
-                                    add("application/json")
-                                    if (fullBackupFile != null) add("application/json")
-                                }.toTypedArray()
-                                val fraudAlertLine = buildString {
-                                    if (summary.returnDeductionAudits.isNotEmpty()) {
-                                        append("\n⚠️ Retours déduits : ${summary.returnDeductionAudits.size} (-${formatDa(summary.totalReturnDeductions)})")
+                                runCatching {
+                                    val reportTitle = if (sellerFilter == "Tous") "Clôture ${currentUserName.ifBlank { "Vendeur" }} — ${storeInfo.nom.ifBlank { "CASACERAM" }}" else "Clôture $sellerFilter — ${storeInfo.nom.ifBlank { "CASACERAM" }}"
+                                    val (photoPng, reportPdf, jsonFile, fullBackupFile) = withContext(Dispatchers.IO) {
+                                        val p = runCatching { DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary) }.getOrNull()
+                                        val d = runCatching { DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary) }.getOrNull()
+                                        val jsonStr = DailyClosingReportEngine.serializeClosingReport(
+                                            date = if (periodMode == "Aujourd'hui") today else "",
+                                            sellerName = currentUserName,
+                                            sellerPhone = currentUserPhone,
+                                            site = settings.activeStore,
+                                            invoices = scopedInvoices,
+                                            products = products,
+                                            extraCategoryMap = importedCategoryMap
+                                        )
+                                        val jf = runCatching { DailyClosingReportEngine.saveClosingJsonFile(context, exportFileName, jsonStr) }.getOrNull()
+                                        val bf = runCatching { onBuildFullBackupFile?.invoke(context) }.getOrNull()
+                                        listOf(p, d, jf, bf)
                                     }
-                                    if (summary.sequenceGaps.isNotEmpty()) {
-                                        append("\n⚠️ Trous séquence détectés : ${summary.sequenceGaps.sumOf { it.missingNumbers.size }}")
+                                    val filesToSend = listOfNotNull(photoPng, reportPdf, jsonFile, fullBackupFile)
+                                    val mimeTypes = buildList {
+                                        if (photoPng != null) add("image/png")
+                                        if (reportPdf != null) add("application/pdf")
+                                        if (jsonFile != null) add("application/json")
+                                        if (fullBackupFile != null) add("application/json")
+                                    }.toTypedArray()
+                                    val fraudAlertLine = buildString {
+                                        if (summary.returnDeductionAudits.isNotEmpty()) {
+                                            append("\n⚠️ Retours déduits : ${summary.returnDeductionAudits.size} (-${formatDa(summary.totalReturnDeductions)})")
+                                        }
+                                        if (summary.sequenceGaps.isNotEmpty()) {
+                                            append("\n⚠️ Trous séquence détectés : ${summary.sequenceGaps.sumOf { it.missingNumbers.size }}")
+                                        }
                                     }
+                                    val caption = "📊 *CLÔTURE CASACERAM — $currentUserName*\n" +
+                                        "📅 Date : $activeDateLabel\n" +
+                                        "🧾 Ventes : ${summary.invoiceCount} tickets\n" +
+                                        "💵 Encaissé Tiroir : *${formatDa(summary.totalEncaisseTiroir)}*\n" +
+                                        "📈 Chiffre d'Affaires : *${formatDa(summary.totalCa)}*\n" +
+                                        "🧱 Carrelage : ${formatM2(summary.totalM2)} m² (${summary.totalCartons} ctn + ${summary.totalPieces} pcs)" +
+                                        fraudAlertLine + "\n" +
+                                        "📎 Photo récapitulative + PDF A4 + Clôture + Sauvegarde Complète joints."
+                                    val sent = DailyReportPdfGenerator.shareClosingFilesViaWhatsApp(
+                                        context = context,
+                                        files = filesToSend,
+                                        mimeTypes = mimeTypes,
+                                        phone213 = targetWaPhone,
+                                        message = caption
+                                    )
+                                    onShowMessage(if (sent) "Clôture + Sauvegarde Complète prêtes sur WhatsApp" else "Impossible d'ouvrir le partage")
+                                }.onFailure { err ->
+                                    onShowMessage("Erreur clôture : ${err.localizedMessage ?: "réessayez"}")
                                 }
-                                val caption = "📊 *CLÔTURE CASACERAM — $currentUserName*\n" +
-                                    "📅 Date : $activeDateLabel\n" +
-                                    "🧾 Ventes : ${summary.invoiceCount} tickets\n" +
-                                    "💵 Encaissé Tiroir : *${formatDa(summary.totalEncaisseTiroir)}*\n" +
-                                    "📈 Chiffre d'Affaires : *${formatDa(summary.totalCa)}*\n" +
-                                    "🧱 Carrelage : ${formatM2(summary.totalM2)} m² (${summary.totalCartons} ctn + ${summary.totalPieces} pcs)" +
-                                    fraudAlertLine + "\n" +
-                                    "📎 Photo récapitulative + PDF A4 + Clôture + Sauvegarde Complète joints."
-                                val sent = DailyReportPdfGenerator.shareClosingFilesViaWhatsApp(
-                                    context = context,
-                                    files = filesToSend,
-                                    mimeTypes = mimeTypes,
-                                    phone213 = targetWaPhone,
-                                    message = caption
-                                )
-                                onShowMessage(if (sent) "Clôture + Sauvegarde Complète prêtes sur WhatsApp" else "Impossible d'ouvrir le partage")
                             }
                         },
                         modifier = Modifier
@@ -568,27 +576,31 @@ fun ClosingReportScreen(
                     OutlinedButton(
                         onClick = {
                             coroutineScope.launch {
-                                val reportTitle = if (sellerFilter == "Tous") "Clôture ${currentUserName.ifBlank { "Vendeur" }} — ${storeInfo.nom.ifBlank { "CASACERAM" }}" else "Clôture $sellerFilter — ${storeInfo.nom.ifBlank { "CASACERAM" }}"
-                                val (photoPng, reportPdf) = withContext(Dispatchers.IO) {
-                                    val p = DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
-                                    val d = DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
-                                    p to d
+                                runCatching {
+                                    val reportTitle = if (sellerFilter == "Tous") "Clôture ${currentUserName.ifBlank { "Vendeur" }} — ${storeInfo.nom.ifBlank { "CASACERAM" }}" else "Clôture $sellerFilter — ${storeInfo.nom.ifBlank { "CASACERAM" }}"
+                                    val savedPublic = withContext(Dispatchers.IO) {
+                                        val photoPng = DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
+                                        val reportPdf = DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
+                                        val jsonStr = DailyClosingReportEngine.serializeClosingReport(
+                                            date = if (periodMode == "Aujourd'hui") today else "",
+                                            sellerName = currentUserName,
+                                            sellerPhone = currentUserPhone,
+                                            site = settings.activeStore,
+                                            invoices = scopedInvoices,
+                                            products = products,
+                                            extraCategoryMap = importedCategoryMap
+                                        )
+                                        val jsonFile = DailyClosingReportEngine.saveClosingJsonFile(context, exportFileName, jsonStr)
+                                        val r1 = DailyClosingReportEngine.saveFileToPublicDownloads(context, photoPng, "image/png")
+                                        val r2 = DailyClosingReportEngine.saveFileToPublicDownloads(context, reportPdf, "application/pdf")
+                                        runCatching { DailyClosingReportEngine.saveFileToPublicDownloads(context, jsonFile, "application/json") }
+                                        runCatching { onBuildFullBackupFile?.invoke(context) }
+                                        r1.isSuccess || r2.isSuccess
+                                    }
+                                    onShowMessage(if (savedPublic) "Photo + PDF + Clôture + Sauvegarde enregistrés dans Téléchargements/CASACERAM" else "Fichiers sauvegardés localement")
+                                }.onFailure { err ->
+                                    onShowMessage("Erreur sauvegarde : ${err.localizedMessage ?: "réessayez"}")
                                 }
-                                val jsonStr = DailyClosingReportEngine.serializeClosingReport(
-                                    date = if (periodMode == "Aujourd'hui") today else "",
-                                    sellerName = currentUserName,
-                                    sellerPhone = currentUserPhone,
-                                    site = settings.activeStore,
-                                    invoices = scopedInvoices,
-                                    products = products,
-                                    extraCategoryMap = importedCategoryMap
-                                )
-                                val jsonFile = DailyClosingReportEngine.saveClosingJsonFile(context, exportFileName, jsonStr)
-                                val r1 = DailyClosingReportEngine.saveFileToPublicDownloads(context, photoPng, "image/png")
-                                val r2 = DailyClosingReportEngine.saveFileToPublicDownloads(context, reportPdf, "application/pdf")
-                                DailyClosingReportEngine.saveFileToPublicDownloads(context, jsonFile, "application/json")
-                                runCatching { onBuildFullBackupFile?.invoke(context) }
-                                onShowMessage(if (r1.isSuccess || r2.isSuccess) "Photo + PDF + Clôture + Sauvegarde Complète enregistrés dans Téléchargements/CASACERAM" else "Fichiers sauvegardés localement")
                             }
                         },
                         modifier = Modifier
@@ -776,17 +788,30 @@ fun ClosingReportScreen(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    val reportTitle = if (sellerFilter == "Tous") "Clôture Générale — ${storeInfo.nom}" else "Clôture $sellerFilter — ${storeInfo.nom}"
-                                    val png = previewPhotoFile ?: DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
-                                    val pdf = previewPdfFile ?: DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
-                                    val sent = DailyReportPdfGenerator.shareClosingFilesViaWhatsApp(
-                                        context = context,
-                                        files = listOf(png, pdf),
-                                        mimeTypes = arrayOf("image/png", "application/pdf"),
-                                        phone213 = targetWaPhone,
-                                        message = "📊 Clôture $activeDateLabel • Tiroir: ${formatDa(summary.totalEncaisseTiroir)} • CA: ${formatDa(summary.totalCa)}"
-                                    )
-                                    onShowMessage(if (sent) "Photo + PDF prêts pour envoi WhatsApp" else "Erreur ouverture partage")
+                                    coroutineScope.launch {
+                                        runCatching {
+                                            val reportTitle = if (sellerFilter == "Tous") "Clôture Générale — ${storeInfo.nom.ifBlank { "CASACERAM" }}" else "Clôture $sellerFilter — ${storeInfo.nom.ifBlank { "CASACERAM" }}"
+                                            val (png, pdf) = withContext(Dispatchers.IO) {
+                                                val p = previewPhotoFile?.takeIf { it.exists() }
+                                                    ?: DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
+                                                val d = previewPdfFile?.takeIf { it.exists() }
+                                                    ?: DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
+                                                p to d
+                                            }
+                                            previewPhotoFile = png
+                                            previewPdfFile = pdf
+                                            val sent = DailyReportPdfGenerator.shareClosingFilesViaWhatsApp(
+                                                context = context,
+                                                files = listOf(png, pdf),
+                                                mimeTypes = arrayOf("image/png", "application/pdf"),
+                                                phone213 = targetWaPhone,
+                                                message = "📊 Clôture $activeDateLabel • Tiroir: ${formatDa(summary.totalEncaisseTiroir)} • CA: ${formatDa(summary.totalCa)}"
+                                            )
+                                            onShowMessage(if (sent) "Photo + PDF prêts pour envoi WhatsApp" else "Erreur ouverture partage")
+                                        }.onFailure { err ->
+                                            onShowMessage("Erreur partage : ${err.localizedMessage ?: "réessayez"}")
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.weight(1.3f).height(48.dp).testTag("cloture_send_photo_pdf_wa_btn"),
                                 shape = RoundedCornerShape(12.dp),
@@ -798,9 +823,19 @@ fun ClosingReportScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    val reportTitle = if (sellerFilter == "Tous") "Clôture Générale — ${storeInfo.nom}" else "Clôture $sellerFilter — ${storeInfo.nom}"
-                                    val pdf = previewPdfFile ?: DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
-                                    DailyReportPdfGenerator.printClosingPdf(context, pdf, "Cloture_$activeDateLabel")
+                                    coroutineScope.launch {
+                                        runCatching {
+                                            val reportTitle = if (sellerFilter == "Tous") "Clôture Générale — ${storeInfo.nom.ifBlank { "CASACERAM" }}" else "Clôture $sellerFilter — ${storeInfo.nom.ifBlank { "CASACERAM" }}"
+                                            val pdf = withContext(Dispatchers.IO) {
+                                                previewPdfFile?.takeIf { it.exists() }
+                                                    ?: DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
+                                            }
+                                            previewPdfFile = pdf
+                                            DailyReportPdfGenerator.printClosingPdf(context, pdf, "Cloture_$activeDateLabel")
+                                        }.onFailure { err ->
+                                            onShowMessage("Erreur impression : ${err.localizedMessage ?: "réessayez"}")
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.weight(0.9f).height(48.dp).testTag("cloture_print_pdf_btn"),
                                 shape = RoundedCornerShape(12.dp),
@@ -814,15 +849,26 @@ fun ClosingReportScreen(
 
                         OutlinedButton(
                             onClick = {
-                                val reportTitle = if (sellerFilter == "Tous") "Clôture Générale — ${storeInfo.nom}" else "Clôture $sellerFilter — ${storeInfo.nom}"
-                                val png = previewPhotoFile ?: DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
-                                val pdf = previewPdfFile ?: DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
-                                val r1 = DailyClosingReportEngine.saveFileToPublicDownloads(context, png, "image/png")
-                                val r2 = DailyClosingReportEngine.saveFileToPublicDownloads(context, pdf, "application/pdf")
-                                onShowMessage(
-                                    if (r1.isSuccess || r2.isSuccess) "Photo + PDF enregistrés dans Téléchargements/CASACERAM"
-                                    else "Fichiers enregistrés en stockage interne"
-                                )
+                                coroutineScope.launch {
+                                    runCatching {
+                                        val reportTitle = if (sellerFilter == "Tous") "Clôture Générale — ${storeInfo.nom.ifBlank { "CASACERAM" }}" else "Clôture $sellerFilter — ${storeInfo.nom.ifBlank { "CASACERAM" }}"
+                                        val saved = withContext(Dispatchers.IO) {
+                                            val png = previewPhotoFile?.takeIf { it.exists() }
+                                                ?: DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
+                                            val pdf = previewPdfFile?.takeIf { it.exists() }
+                                                ?: DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
+                                            val r1 = DailyClosingReportEngine.saveFileToPublicDownloads(context, png, "image/png")
+                                            val r2 = DailyClosingReportEngine.saveFileToPublicDownloads(context, pdf, "application/pdf")
+                                            r1.isSuccess || r2.isSuccess
+                                        }
+                                        onShowMessage(
+                                            if (saved) "Photo + PDF enregistrés dans Téléchargements/CASACERAM"
+                                            else "Fichiers enregistrés en stockage interne"
+                                        )
+                                    }.onFailure { err ->
+                                        onShowMessage("Erreur enregistrement : ${err.localizedMessage ?: "réessayez"}")
+                                    }
+                                }
                             },
                             modifier = Modifier.fillMaxWidth().height(46.dp).testTag("cloture_save_photo_pdf_btn"),
                             shape = RoundedCornerShape(12.dp),

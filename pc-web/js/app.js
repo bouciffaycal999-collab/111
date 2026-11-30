@@ -41,6 +41,7 @@ import {
   parseProductFinitions,
   isMotifProduct,
   isAccessoryProduct,
+  isPlinthe8x45,
   isPieceOnlyProduct,
   isNoStockTrackedProduct,
   isLargeFormatPieceDimension,
@@ -157,6 +158,7 @@ const state = {
   posFinitions: [],
   posMotifOnly: false,
   posFiltersOpen: false,
+  posOpenFilterCat: null,
   posSort: "default",
   stockSort: "default",
   stockSearch: "",
@@ -420,23 +422,24 @@ function normalizeProductRecord(p) {
   const dimKey = normalizeDimensionKey(dim);
   const is80 = dimKey === "80×80";
   const is120 = dimKey === "120×60" || dimKey === "60×120";
+  const is45x90 = dimKey === "45×90" || dimKey === "90×45";
+  const isPl845 = isPlinthe8x45(dim);
   const isAcc = isAccessoryProduct(p);
-  const pieceOnly = isLargePiece || isAcc || isPieceOnlyProduct(p);
+  const pieceOnly = isPl845 ? false : isLargePiece || isAcc || isPieceOnlyProduct(p);
   const finArr = parseProductFinitions(p);
-  const safeFinArr = finArr.length > 0 ? finArr : ["Brillant"];
+  const safeFinArr = isAcc ? [] : finArr.length > 0 ? finArr : ["Brillant"];
 
-  // CRITICAL FIX: Always prefer camelCase `m2Carton` (user-edited) over legacy seed `m2_carton`!
-  // Only fall back to default 1.44 / 1.28 when the value is missing or <= 0.
   const explicitM2 = parseFrNumber(p.m2Carton, 0);
   const legacyM2 = parseFrNumber(p.m2_carton, 0);
-  const defaultM2 = is120 ? 1.44 : is80 ? 1.28 : 1.44;
-  const m2Val = explicitM2 > 0 ? round2(explicitM2) : legacyM2 > 0 ? round2(legacyM2) : defaultM2;
+  const defaultM2 = isPl845 ? 1.0 : is45x90 ? 1.21 : is120 ? 1.44 : is80 ? 1.28 : 1.44;
+  const m2Val = isPl845 ? 1.0 : explicitM2 > 0 ? round2(explicitM2) : legacyM2 > 0 ? round2(legacyM2) : defaultM2;
 
   const explicitPcs = Math.trunc(parseFrNumber(p.pcs, 0));
-  const pcsVal = explicitPcs > 0 ? explicitPcs : is120 || is80 ? 2 : 1;
+  const pcsVal = explicitPcs > 0 ? explicitPcs : isPl845 ? 20 : is45x90 ? 3 : is120 || is80 ? 2 : 1;
   const noStock = isNoStockTrackedProduct(p);
   const cleanImage = isSafeImageDataUrl(p.image) ? String(p.image).trim() : "";
 
+  const resolvedUnit = isPl845 ? "carton" : pieceOnly ? "piece" : p.pricingUnit || "carton";
   return {
     ...p,
     usine: isAcc ? "" : String(p.usine || "").trim(),
@@ -448,8 +451,10 @@ function normalizeProductRecord(p) {
     prixAchat: Math.max(0, parseFrNumber(p.prixAchat, 0)),
     finitions: safeFinArr,
     finition: safeFinArr.join(", "),
-    pricingUnit: pieceOnly ? "piece" : p.pricingUnit || "carton",
-    prixPiece: Math.max(0, parseFrNumber(p.prixPiece, 0)) || (pieceOnly ? Math.max(0, parseFrNumber(p.prix, 0)) : 0),
+    pricingUnit: resolvedUnit,
+    prixPiece: isPl845
+      ? 0
+      : Math.max(0, parseFrNumber(p.prixPiece, 0)) || (resolvedUnit === "piece" ? Math.max(0, parseFrNumber(p.prix, 0)) : 0),
     image: cleanImage,
     updatedAt: p.updatedAt || null,
     stockUpdatedAt: p.stockUpdatedAt || p.updatedAt || null,
@@ -477,9 +482,15 @@ function runOneTimeDataMigrations() {
     state.migrations.clearAllSuppliersV2 = true;
     state.migrations.clearDemoSuppliersV1 = true;
   }
-  if (!state.migrations.resetStockZeroV1) {
-    state.products = state.products.map((p) => ({ ...p, stock: 0 }));
-    state.migrations.resetStockZeroV1 = true;
+  if (!state.migrations.cleanSlateV12) {
+    state.products = [];
+    state.cart = [];
+    state.freeLines = [];
+    state.heldCarts = [];
+    if (typeof lanSyncClient?.clearAllQueues === "function") {
+      lanSyncClient.clearAllQueues();
+    }
+    state.migrations.cleanSlateV12 = true;
   }
   if (!state.migrations.largeFormatPieceV1) {
     state.products = state.products.map(normalizeProductRecord);
@@ -607,22 +618,32 @@ const lanSyncClient = new LanSyncClient({
     })),
     customers: state.customers,
     suppliers: state.suppliers,
-    invoices: state.invoices.slice(0, 200),
-    caisseMovements: state.caisseMovements.slice(0, 200),
+    supplierMovements: state.supplierMovements.slice(0, 400),
+    invoices: state.invoices.slice(0, 400),
+    caisseMovements: state.caisseMovements.slice(0, 400),
+    dailyCaisseCounts: state.dailyCaisseCounts.slice(0, 120),
+    storeInfo: state.storeInfo,
   }),
   onRemoteData: (remoteData, dirtySnap) => {
     const merged = mergeLanSyncState(state, remoteData, {
       preferRemoteStock: true,
       localDirtyProductIds: dirtySnap?.dirtyProductIds || [],
       localDirtyCustomerIds: dirtySnap?.dirtyCustomerIds || [],
+      localDirtySupplierIds: dirtySnap?.dirtySupplierIds || [],
       localDeletedProductIds: dirtySnap?.deletedProductIds || {},
+      localDeletedCustomerIds: dirtySnap?.deletedCustomerIds || {},
+      localDeletedSupplierIds: dirtySnap?.deletedSupplierIds || {},
+      pendingStockProductIds: dirtySnap?.pendingStockProductIds || [],
     });
     if (merged.hasChanges) {
       state.products = merged.products.map(normalizeProductRecord);
       state.customers = merged.customers;
       if (Array.isArray(merged.suppliers)) state.suppliers = merged.suppliers;
+      if (Array.isArray(merged.supplierMovements)) state.supplierMovements = merged.supplierMovements;
       state.invoices = merged.invoices;
       state.caisseMovements = merged.caisseMovements;
+      if (Array.isArray(merged.dailyCaisseCounts)) state.dailyCaisseCounts = merged.dailyCaisseCounts;
+      if (merged.storeInfo) state.storeInfo = merged.storeInfo;
       scheduleDesktopSave(true, { skipLanPush: true });
       const parts = [];
       if (merged.changedProducts > 0) parts.push(`${merged.changedProducts} article(s)`);
@@ -630,7 +651,9 @@ const lanSyncClient = new LanSyncClient({
       if (merged.changedCustomers > 0) parts.push(`${merged.changedCustomers} client(s)`);
       if (merged.changedSuppliers > 0) parts.push(`${merged.changedSuppliers} fournisseur(s)`);
       if (merged.changedCaisse > 0) parts.push(`${merged.changedCaisse} caisse`);
-      showToast(`📡 Synchronisé depuis le Téléphone : ${parts.join(", ")}`);
+      if (parts.length > 0) {
+        showToast(`📡 Synchronisé avec le Téléphone : ${parts.join(", ")}`);
+      }
       render();
     }
   },
@@ -772,10 +795,7 @@ async function bootUniversalApp() {
     });
   }
 
-  // Initialize real-time Internet Cloud Sync (Firebase Firestore) in background
-  initCloudSyncInBackground(state.firebaseConfig);
-
-  // Auto-reconnect to Phone Hotspot/LAN server if previously configured
+  // Auto-reconnect to Phone Hotspot/LAN server (IP + 4-digit Code) if previously configured
   if (lanSyncClient.autoSync && lanSyncClient.phoneUrl && lanSyncClient.pairingCode) {
     lanSyncClient.connectAndSync(lanSyncClient.phoneUrl, lanSyncClient.pairingCode);
   }
@@ -1022,18 +1042,16 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
   });
 
   if (state.mode === "local_preview") {
-    // Update product stock — NEVER goes negative (< 0), Plinthes & Frises untouched, selling at 0 always allowed
+    // Deduct local stock immediately for responsive UX; do NOT emit stockAdjustments for sales —
+    // Phone deducts this PC invoice ONCE via appliedStockInvoiceIds so stock is NEVER double-deducted!
     if (plan.stockDeltas && Object.keys(plan.stockDeltas).length > 0) {
       const stamp = nowIso();
-      const touchedIds = [];
       state.products = state.products.map((p) => {
         const delta = plan.stockDeltas[p.id];
         if (!delta || isNoStockTrackedProduct(p)) return p;
         const nextStock = Math.max(0, Math.trunc(Number(p.stock) || 0) + delta);
-        touchedIds.push(p.id);
         return { ...p, stock: nextStock, updatedAt: stamp, stockUpdatedAt: stamp };
       });
-      lanSyncClient.markProductsDirty(touchedIds);
     }
     if (plan.isEdit) {
       state.invoices = state.invoices.map((i) => (i.id === plan.invoice.id ? plan.invoice : i));
@@ -1052,7 +1070,6 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
     if (plan.caisseMovement) state.caisseMovements = [plan.caisseMovement, ...state.caisseMovements];
     state.notifications = [...plan.notifications, ...state.notifications];
     scheduleDesktopSave(true);
-    mirrorCloudWrite(() => syncClient.commitSaleBatch(plan));
   } else {
     const ok = await runCloudWrite(() => syncClient.commitSaleBatch(plan));
     if (!ok) return;
@@ -1096,14 +1113,13 @@ async function deleteInvoice(invoice) {
 
   if (state.mode === "local_preview") {
     const stamp = nowIso();
-    const restoredIds = [];
     state.invoices = state.invoices.filter((i) => i.id !== invoice.id);
     state.products = state.products.map((p) => {
-      if (!plan.restoredStockDeltas[p.id]) return p;
-      restoredIds.push(p.id);
-      return { ...p, stock: p.stock + plan.restoredStockDeltas[p.id], updatedAt: stamp, stockUpdatedAt: stamp };
+      const delta = plan.restoredStockDeltas[p.id];
+      if (!delta) return p;
+      lanSyncClient.recordStockAdjustment(p.id, "delta", delta);
+      return { ...p, stock: p.stock + delta, updatedAt: stamp, stockUpdatedAt: stamp };
     });
-    lanSyncClient.markProductsDirty(restoredIds);
     if (plan.updatedCustomer) {
       const cWithTs = { ...plan.updatedCustomer, updatedAt: stamp };
       state.customers = state.customers.map((c) => (c.id === cWithTs.id ? cWithTs : c));
@@ -1527,20 +1543,12 @@ function render() {
   const lan = state.lanSync || {};
   const lanLabel =
     lan.status === "connected"
-      ? `LAN • ${lan.deviceName || "Téléphone"}`
+      ? `SYNCHRO IP • ${lan.deviceName || "Téléphone"}`
       : lan.status === "connecting"
-      ? "LAN CONNEXION..."
+      ? "CONNEXION TÉLÉPHONE..."
       : lan.status === "error"
-      ? "LAN HORS LIGNE"
-      : "LAN HOTSPOT";
-
-  const cloudOnline = Boolean(state.googleUser && state.isOnline);
-  const cloudStatusClass = cloudOnline ? "connected" : state.isSyncing ? "connecting" : "error";
-  const cloudLabel = cloudOnline
-    ? `CLOUD EN LIGNE (${(state.googleUser.email || "Google").split("@")[0]})`
-    : state.isSyncing
-    ? "CLOUD SYNCHRO..."
-    : "CLOUD HORS LIGNE • Connecter";
+      ? "SYNCHRO HORS LIGNE"
+      : "SYNCHRO TÉLÉPHONE (IP + CODE)";
 
   root.innerHTML = `
     <div class="app-shell ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}">
@@ -1552,17 +1560,12 @@ function render() {
           </div>
           <div>
             <div class="brand-title">${esc(state.storeInfo.nom || "CASACERAM")} <span style="font-weight:700;color:#00d29a;font-size:11.5px">POS PRO</span></div>
-            <div class="brand-sub">${esc(cloudOnline ? "Synchro Internet Temps Réel • Téléphone ↔ PC" : "Mode Local & Hotspot • Connectez Google pour Synchro Internet")}</div>
+            <div class="brand-sub">Synchro Locale IP + Code • Téléphone ↔ PC (Toutes Sections)</div>
           </div>
         </div>
 
         <div class="topbar-actions">
-          <button id="top-cloud-sync-pill" class="sync-pill ${cloudStatusClass}" title="${cloudOnline ? "Connecté au Cloud temps réel avec votre téléphone Android (cliquer pour forcer synchro ou déconnecter)" : "Cliquer pour vous connecter avec Google et activer la synchro Internet temps réel avec votre téléphone"}">
-            <span class="sync-dot"></span>
-            <span class="sync-pill-text">☁️ ${esc(cloudLabel)}</span>
-          </button>
-
-          <button id="top-lan-sync-pill" class="sync-pill ${esc(lan.status || "disconnected")}" title="Synchroniser en direct avec votre téléphone via Hotspot / Wi-Fi local">
+          <button id="top-lan-sync-pill" class="sync-pill ${esc(lan.status || "disconnected")}" title="Synchroniser en direct avec votre téléphone via IP + Code (Hotspot / Wi-Fi local)">
             <span class="sync-dot"></span>
             <span class="sync-pill-text">📡 ${esc(lanLabel)}</span>
           </button>
@@ -1844,10 +1847,7 @@ function renderPosTab() {
       <div style="display:flex;flex-direction:column;gap:12px">
         <div class="pos-sticky-bar">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <input id="pos-search-input" class="input" style="flex:1;min-width:210px" placeholder="🔍 Tapez ex: bati, arbero, 30/60, beige... (jetons prioritaires en haut)" value="${esc(state.posSearch)}" />
-            <button id="pos-motif-only-btn" class="pill-tab ${state.posMotifOnly ? "motif-active" : ""}" title="Afficher uniquement les Motifs (combinable avec Dimension &amp; Usine)">
-              ✨ Motifs ${state.posMotifOnly ? "✓" : ""}
-            </button>
+            <input id="pos-search-input" class="input" style="flex:1;min-width:210px" placeholder="🔍 Rechercher un modèle, dimension, usine ou couleur..." value="${esc(state.posSearch)}" />
             <select id="pos-sort-select" class="select" style="width:155px" title="Trier le catalogue">
               <option value="default" ${state.posSort === "default" ? "selected" : ""}>Tri : Défaut</option>
               <option value="usine" ${state.posSort === "usine" ? "selected" : ""}>Tri : Usine</option>
@@ -1857,9 +1857,6 @@ function renderPosTab() {
               <option value="color" ${state.posSort === "color" ? "selected" : ""}>Tri : Couleur</option>
               <option value="name" ${state.posSort === "name" ? "selected" : ""}>Tri : Nom A → Z</option>
             </select>
-            <button id="pos-toggle-filters-btn" class="btn btn-secondary btn-sm">
-              ${state.posFiltersOpen ? "▲ Fermer filtres" : "🎛️ Tous filtres"}
-            </button>
             ${
               hasActiveFilter
                 ? `<button id="pos-reset-filters-btn" class="btn btn-danger btn-sm">✕ Réinit. (${filtered.length})</button>`
@@ -1867,22 +1864,45 @@ function renderPosTab() {
             }
           </div>
 
-          <div class="smart-chips-row" title="Jetons rapides épinglés en haut — vos recherches apparaissent toujours en 1er">
-            ${smartChips
-              .slice(0, 26)
-              .map((ch) => {
-                const cls = `smart-chip${ch.active ? " active" : ch.matched ? " matched" : ""}`;
-                const dotHtml = ch.dot ? `<span class="filter-color-dot" style="background:${esc(ch.dot)}"></span>` : "";
-                return `<button type="button" class="${cls}" data-smart-chip="${esc(ch.kind)}:${esc(ch.value)}">${dotHtml}${ch.icon} ${esc(ch.label)}${ch.count ? ` <span class="chip-count">${ch.count}</span>` : ""}</button>`;
-              })
-              .join("")}
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px">
+            <button type="button" class="filter-chip ${state.posOpenFilterCat === "dim" || state.posDimension !== "Toutes" ? "active" : ""}" data-pos-cat-tab="dim">
+              📐 ${state.posDimension === "Toutes" ? "Format" : esc(state.posDimension)} ${state.posOpenFilterCat === "dim" ? "▲" : "▾"}
+            </button>
+            <button type="button" class="filter-chip ${state.posOpenFilterCat === "usine" || (state.posUsine !== "Toutes" && state.posUsine !== "ACCESSOIRES") ? "active" : ""}" data-pos-cat-tab="usine">
+              🏭 ${state.posUsine === "Toutes" || state.posUsine === "ACCESSOIRES" ? "Usine" : esc(state.posUsine)} ${state.posOpenFilterCat === "usine" ? "▲" : "▾"}
+            </button>
+            <button type="button" class="filter-chip ${state.posOpenFilterCat === "color" || state.posColor !== "Toutes" ? "active" : ""}" data-pos-cat-tab="color">
+              🎨 ${state.posColor === "Toutes" ? "Couleur" : esc(state.posColor)} ${state.posOpenFilterCat === "color" ? "▲" : "▾"}
+            </button>
+            <button type="button" class="filter-chip ${state.posOpenFilterCat === "fin" || state.posFinitions.length > 0 ? "fin-active" : ""}" data-pos-cat-tab="fin">
+              ✨ ${state.posFinitions.length === 0 ? "Finition" : state.posFinitions.length === 1 ? esc(state.posFinitions[0]) : `Finition (${state.posFinitions.length})`} ${state.posOpenFilterCat === "fin" ? "▲" : "▾"}
+            </button>
+            <button type="button" id="pos-motif-only-btn" class="filter-chip ${state.posMotifOnly ? "fin-active" : ""}" title="Afficher uniquement les Motifs">
+              🧩 Motifs ${state.posMotifOnly ? "✓" : ""}
+            </button>
+            <button type="button" class="filter-chip ${state.posUsine === "ACCESSOIRES" ? "active" : ""}" data-pos-usine="${state.posUsine === "ACCESSOIRES" ? "Toutes" : "ACCESSOIRES"}">
+              🧰 Accessoires ${state.posUsine === "ACCESSOIRES" ? "✓" : ""}
+            </button>
           </div>
 
           ${
-            state.posFiltersOpen
-              ? `<div class="filter-bands-panel">
+            state.posOpenFilterCat === "dim"
+              ? `<div class="filter-bands-panel" style="margin-top:6px">
                   <div class="filter-band-row">
-                    <span class="filter-band-label">🏭 Usine</span>
+                    <span class="filter-band-label">📐 Choisir un Format</span>
+                    <div class="filter-band-chips">
+                      ${dims
+                        .map(
+                          (d) => `<button class="filter-chip ${d === state.posDimension ? "active" : ""}" data-pos-dim="${esc(d)}">${esc(d)}</button>`
+                        )
+                        .join("")}
+                    </div>
+                  </div>
+                </div>`
+              : state.posOpenFilterCat === "usine"
+              ? `<div class="filter-bands-panel" style="margin-top:6px">
+                  <div class="filter-band-row">
+                    <span class="filter-band-label">🏭 Choisir une Usine</span>
                     <div class="filter-band-chips">
                       ${usines
                         .map(
@@ -1891,18 +1911,11 @@ function renderPosTab() {
                         .join("")}
                     </div>
                   </div>
+                </div>`
+              : state.posOpenFilterCat === "fin"
+              ? `<div class="filter-bands-panel" style="margin-top:6px">
                   <div class="filter-band-row">
-                    <span class="filter-band-label">📐 Format</span>
-                    <div class="filter-band-chips">
-                      ${dims
-                        .map(
-                          (d) => `<button class="filter-chip ${normalizeDimensionKey(d) === normalizeDimensionKey(state.posDimension) && d === state.posDimension ? "active" : ""}" data-pos-dim="${esc(d)}">${esc(d)}</button>`
-                        )
-                        .join("")}
-                    </div>
-                  </div>
-                  <div class="filter-band-row">
-                    <span class="filter-band-label">✨ Finition</span>
+                    <span class="filter-band-label">✨ Finitions (multi-choix)</span>
                     <div class="filter-band-chips">
                       <button class="filter-chip ${state.posFinitions.length === 0 ? "fin-active" : ""}" data-pos-fin="Toutes">Toutes</button>
                       ${finitions
@@ -1913,8 +1926,11 @@ function renderPosTab() {
                         .join("")}
                     </div>
                   </div>
+                </div>`
+              : state.posOpenFilterCat === "color"
+              ? `<div class="filter-bands-panel" style="margin-top:6px">
                   <div class="filter-band-row">
-                    <span class="filter-band-label">🎨 Couleur</span>
+                    <span class="filter-band-label">🎨 Choisir une Couleur</span>
                     <div class="filter-band-chips">
                       ${colors
                         .map((c) => {
@@ -2411,11 +2427,12 @@ function renderStockTab() {
                   ${
                     noStock
                       ? `<span class="chip chip-neutral" style="font-size:10.5px">Sans gestion stock</span>`
-                      : `<label style="display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:900">
-                          <span>Qté:</span>
-                          <input type="text" inputmode="numeric" class="stock-qty-input mono" data-stock-qty-input="${esc(p.id)}" value="${stockVal}" title="Quantité réelle comptée (Entrée → suivant)" />
+                      : `<div style="display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:900">
+                          <button type="button" class="btn btn-secondary btn-sm" style="min-height:30px;padding:0 9px" data-stock-qty-step="${esc(p.id)}:-1">−</button>
+                          <input type="text" inputmode="numeric" class="stock-qty-input mono" data-stock-qty-input="${esc(p.id)}" value="${stockVal}" title="Tapez directement la quantité réelle (Entrée → suivant)" />
+                          <button type="button" class="btn btn-secondary btn-sm" style="min-height:30px;padding:0 9px" data-stock-qty-step="${esc(p.id)}:+1">+</button>
                           <span style="font-size:11px;opacity:0.85">${pieceOnly ? "pc" : "crt"}</span>
-                        </label>`
+                        </div>`
                   }
                 </div>
                 <div style="display:flex;gap:5px;margin-top:auto">
@@ -4345,21 +4362,21 @@ function renderModal() {
           <div id="pe-dds-banner" class="alert-banner info" style="margin-bottom:12px;display:${isNew && p.categorie === "sol" ? "flex" : "none"};flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;margin:0">
               <input type="checkbox" id="pe-auto-plinthe" checked />
-              <span>✨ Créer la <strong>PLINTHE dédiée</strong> (nom seul, sans usine/finition, pièce pc)</span>
+              <span>✨ Créer la <strong>PLINTHE dédiée</strong> (nom seul, sans usine/finition • 8/45 en carton, autres en pièce)</span>
             </label>
             <select id="pe-auto-plinthe-dim" class="select" style="width:110px;min-height:32px;padding:4px 8px">
               ${PLINTHE_DIMENSIONS.map((d) => `<option value="${d}" ${d === "8/60" ? "selected" : ""}>${d}</option>`).join("")}
             </select>
           </div>
           <div id="pe-motif-auto-box" class="alert-banner info" style="margin-bottom:12px;display:${isNew && (p.categorie === "faience" || p.categorie === "sol") && normalizeDimensionKey(p.dimension).replace(/×/g, "/") !== "30/65" ? "flex" : "none"};flex-wrap:wrap;gap:10px;align-items:center">
-            <span style="font-weight:800">🎨 Créer Motifs associés (pièce pc, sans 30/65) :</span>
+            <span style="font-weight:800">🎨 Créer Motifs associés (pièce pc, inclut 45/90, sans 30/65) :</span>
             ${MOTIF_KINDS.map((mk) => `<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:800;margin:0"><input type="checkbox" class="pe-auto-motif-cb" value="${mk}" /> ${mk}</label>`).join("")}
           </div>
           <div id="pe-acc-banner" class="alert-banner info" style="margin-bottom:12px;display:${isAccCat ? "flex" : "none"}">
-            <span>🧰 Accessoire (Plinthe / Frise / Courdon) : <strong>pas d'usine ni finition</strong> — uniquement désignation, couleur &amp; vente à la pièce (pc).</span>
+            <span>🧰 Accessoire (Plinthe / Frise / Courdon) : <strong>pas d'usine ni finition</strong> — Plinthe 8/45 vendue par <strong>carton (20 pc/crt)</strong>, autres à la pièce (pc).</span>
           </div>
           <div id="pe-piece-dim-banner" class="alert-banner info" style="margin-bottom:12px;display:${isPieceBannerShown ? "flex" : "none"}">
-            <span>📐 Article vendu automatiquement à la <strong>Pièce (pc)</strong> (120×60, 80×80, Plinthe, Motif, Frise, Courdon).</span>
+            <span>📐 Article vendu automatiquement à la <strong>Pièce (pc)</strong> (120×60, 80×80, Plinthe 8/60·9/45·8/33, Motif, Frise, Courdon). 45/90 : 3 pc = 1.21 m²/crt (carton ou pièce).</span>
           </div>
 
           <div class="photo-upload-box" style="margin-bottom:14px">
@@ -5212,33 +5229,6 @@ function bindAppShellHandlers() {
   document.getElementById("top-lan-sync-pill")?.addEventListener("click", openLanSync);
   document.getElementById("sidebar-lan-sync-btn")?.addEventListener("click", openLanSync);
 
-  document.getElementById("top-cloud-sync-pill")?.addEventListener("click", async () => {
-    if (!state.firebaseReady) {
-      await initCloudSyncInBackground(state.firebaseConfig);
-    }
-    if (state.googleUser) {
-      if (confirm(`Connecté en ligne (${state.googleUser.email}).\nVoulez-vous vous déconnecter du Cloud Google ? (Annuler pour simplement forcer la synchro)`)) {
-        await syncClient.signOutUser();
-        showToast("Déconnecté du Cloud Google.");
-        render();
-      } else {
-        await runCloudWrite(() => syncClient.awaitPendingSync(10000), "☁️ Synchronisation Internet à jour !");
-      }
-      return;
-    }
-    try {
-      state.isSyncing = true;
-      render();
-      await syncClient.signInWithGoogle();
-      showToast("☁️ Connecté au Cloud Internet temps réel !");
-    } catch (err) {
-      state.isSyncing = false;
-      state.cloudError = err?.message || String(err);
-      showToast("Connexion Google annulée ou bloquée.");
-      render();
-    }
-  });
-
   document.getElementById("top-fullscreen-btn")?.addEventListener("click", async () => {
     if (isDesktopApp && typeof desktopApi?.toggleFullscreen === "function") {
       await desktopApi.toggleFullscreen();
@@ -5324,54 +5314,28 @@ function bindActiveTabHandlers() {
         again.setSelectionRange(again.value.length, again.value.length);
       }
     });
-    document.getElementById("pos-toggle-filters-btn")?.addEventListener("click", () => {
-      state.posFiltersOpen = !state.posFiltersOpen;
-      render();
+    document.querySelectorAll("[data-pos-cat-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cat = btn.dataset.posCatTab;
+        state.posOpenFilterCat = state.posOpenFilterCat === cat ? null : cat;
+        render();
+      });
     });
     document.getElementById("pos-motif-only-btn")?.addEventListener("click", () => {
       state.posMotifOnly = !state.posMotifOnly;
       render();
     });
-    document.querySelectorAll("[data-smart-chip]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const raw = btn.dataset.smartChip || "";
-        const colonIdx = raw.indexOf(":");
-        if (colonIdx <= 0) return;
-        const kind = raw.slice(0, colonIdx);
-        const val = raw.slice(colonIdx + 1);
-        if (kind === "usine") {
-          const isToggleOff = state.posUsine === val;
-          state.posUsine = isToggleOff ? "Toutes" : val;
-          if (!isToggleOff && state.posSearch.trim()) {
-            const qNorm = normalizeTextFr(state.posSearch);
-            const vNorm = normalizeTextFr(val);
-            if (vNorm.includes(qNorm) || qNorm === vNorm) {
-              state.posSearch = "";
-            }
-          }
-        } else if (kind === "dim") {
-          state.posDimension = state.posDimension === val ? "Toutes" : val;
-        } else if (kind === "fin") {
-          if (state.posFinitions.includes(val)) {
-            state.posFinitions = state.posFinitions.filter((f) => f !== val);
-          } else {
-            state.posFinitions = [...state.posFinitions, val];
-          }
-        } else if (kind === "color") {
-          state.posColor = state.posColor === val ? "Toutes" : val;
-        }
-        render();
-      });
-    });
     document.querySelectorAll("[data-pos-usine]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.posUsine = btn.dataset.posUsine;
+        state.posOpenFilterCat = null;
         render();
       });
     });
     document.querySelectorAll("[data-pos-dim]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.posDimension = btn.dataset.posDim;
+        state.posOpenFilterCat = null;
         render();
       });
     });
@@ -5380,6 +5344,7 @@ function bindActiveTabHandlers() {
         const val = btn.dataset.posFin;
         if (val === "Toutes") {
           state.posFinitions = [];
+          state.posOpenFilterCat = null;
         } else if (state.posFinitions.includes(val)) {
           state.posFinitions = state.posFinitions.filter((f) => f !== val);
         } else {
@@ -5391,6 +5356,7 @@ function bindActiveTabHandlers() {
     document.querySelectorAll("[data-pos-color]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.posColor = btn.dataset.posColor;
+        state.posOpenFilterCat = null;
         render();
       });
     });
@@ -5732,8 +5698,12 @@ function bindActiveTabHandlers() {
     document.getElementById("reset-all-stock-zero-btn")?.addEventListener("click", () => {
       if (!confirm("Remettre toutes les quantités de stock à 0 pour repartir sur un inventaire propre ?")) return;
       const stamp = nowIso();
-      state.products = state.products.map((p) => ({ ...p, stock: 0, updatedAt: stamp, stockUpdatedAt: stamp }));
-      lanSyncClient.markProductsDirty(state.products.map((p) => p.id));
+      state.products = state.products.map((p) => {
+        if (!isNoStockTrackedProduct(p) && (Number(p.stock) || 0) !== 0) {
+          lanSyncClient.recordStockAdjustment(p.id, "set", 0);
+        }
+        return { ...p, stock: 0, updatedAt: stamp, stockUpdatedAt: stamp };
+      });
       scheduleDesktopSave(true);
       showToast("Tous les stocks ont été remis à 0.");
       render();
@@ -5751,31 +5721,45 @@ function bindActiveTabHandlers() {
       if (totEl) totEl.textContent = String(totalCrt);
       if (cntEl) cntEl.textContent = `${counted} réf. comptées (synchro téléphone)`;
     };
+    const applyRowStock = (pid, nextQty, notify = false) => {
+      const safeQty = Math.max(0, Math.trunc(nextQty));
+      const target = state.products.find((x) => x.id === pid);
+      if (!target || target.stock === safeQty) return;
+      const stamp = nowIso();
+      const updated = { ...target, stock: safeQty, updatedAt: stamp, stockUpdatedAt: stamp };
+      state.products = state.products.map((x) => (x.id === pid ? updated : x));
+      lanSyncClient.recordStockAdjustment(pid, "set", safeQty);
+      refreshStockKpisLive();
+      scheduleDesktopSave(notify);
+      if (notify) showToast(`Stock enregistré : ${updated.name} = ${safeQty}`);
+    };
+    document.querySelectorAll("[data-stock-qty-step]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const raw = btn.dataset.stockQtyStep || "";
+        const idxColon = raw.lastIndexOf(":");
+        if (idxColon <= 0) return;
+        const pid = raw.slice(0, idxColon);
+        const delta = parseInt(raw.slice(idxColon + 1), 10) || 0;
+        const target = state.products.find((x) => x.id === pid);
+        if (!target) return;
+        const nextQty = Math.max(0, Math.trunc(Number(target.stock) || 0) + delta);
+        const inp = document.querySelector(`[data-stock-qty-input="${CSS.escape(pid)}"]`);
+        if (inp) inp.value = String(nextQty);
+        applyRowStock(pid, nextQty, false);
+      });
+    });
     const qtyInputs = Array.from(document.querySelectorAll("[data-stock-qty-input]"));
     qtyInputs.forEach((inp, idx) => {
       let saveTimer = null;
-      const commitRowStock = async (notify = false, normalizeField = false) => {
+      const commitRowStock = (notify = false, normalizeField = false) => {
         const pid = inp.dataset.stockQtyInput;
         const nextQty = Math.max(0, Math.trunc(parseFrNumber(inp.value, 0)));
         if (normalizeField) inp.value = String(nextQty);
-        const target = state.products.find((x) => x.id === pid);
-        if (!target || target.stock === nextQty) return;
-        const stamp = nowIso();
-        const updated = { ...target, stock: nextQty, updatedAt: stamp, stockUpdatedAt: stamp };
-        state.products = state.products.map((x) => (x.id === pid ? updated : x));
-        lanSyncClient.markProductDirty(pid);
-        refreshStockKpisLive();
-        if (state.mode === "local_preview") {
-          scheduleDesktopSave(notify);
-          mirrorCloudWrite(() => syncClient.upsertProduct(updated));
-          if (notify) showToast(`Stock enregistré : ${updated.name} = ${nextQty}`);
-        } else if (notify) {
-          await runCloudWrite(() => syncClient.upsertProduct(updated), `Stock mis à jour : ${nextQty}`);
-        }
+        applyRowStock(pid, nextQty, notify);
       };
       inp.addEventListener("input", () => {
         clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => commitRowStock(false, false), 220);
+        saveTimer = setTimeout(() => commitRowStock(false, false), 260);
       });
       inp.addEventListener("change", () => {
         clearTimeout(saveTimer);
@@ -5993,8 +5977,8 @@ function bindActiveTabHandlers() {
         state.customers = state.customers.filter((x) => x.id !== cid);
         if (state.selectedCustomerId === cid) state.selectedCustomerId = state.customers[0]?.id || null;
         if (state.selectedCartClientId === cid) state.selectedCartClientId = null;
+        lanSyncClient.markCustomerDeleted(cid);
         scheduleDesktopSave(true);
-        mirrorCloudWrite(() => syncClient.deleteCustomer(cid));
         showToast(`Client « ${c.nom} » supprimé.`);
         render();
       });
@@ -6045,8 +6029,8 @@ function bindActiveTabHandlers() {
         state.suppliers = state.suppliers.filter((s) => s.id !== sid);
         state.supplierMovements = state.supplierMovements.filter((m) => m.supplierId !== sid);
         if (state.selectedSupplierId === sid) state.selectedSupplierId = state.suppliers[0]?.id || null;
+        lanSyncClient.markSupplierDeleted(sid);
         scheduleDesktopSave(true);
-        mirrorCloudWrite(() => syncClient.deleteSupplier(sid));
         showToast(`Fournisseur ${sup.nom} supprimé.`);
         render();
       });
@@ -6172,6 +6156,7 @@ function bindActiveTabHandlers() {
         ai: "",
       };
       state.storeInfo = next;
+      lanSyncClient.markStoreInfoDirty();
       if (state.mode === "local_preview") {
         scheduleDesktopSave(true);
         return showToast(isDesktopApp ? "Magasin enregistré sur le PC !" : "Enregistré localement");
@@ -7041,15 +7026,20 @@ function bindModalHandlers() {
     });
 
     const isAccessoryCat = (catVal) => ["plinthe", "frise", "courdon"].includes(String(catVal || "").toLowerCase());
-    const isPieceCat = (catVal, dimVal) =>
-      isAccessoryCat(catVal) ||
-      String(catVal || "").toLowerCase() === "motif" ||
-      isLargeFormatPieceDimension(dimVal);
+    const isPieceCat = (catVal, dimVal) => {
+      if (isPlinthe8x45(dimVal)) return false;
+      return (
+        isAccessoryCat(catVal) ||
+        String(catVal || "").toLowerCase() === "motif" ||
+        isLargeFormatPieceDimension(dimVal)
+      );
+    };
 
     const refreshCategoryUi = () => {
       const c = catEl?.value || "faience";
       const acc = isAccessoryCat(c);
       const normD = normalizeDimensionKey(dimEl?.value || "").replace(/×/g, "/");
+      const isPl845 = isPlinthe8x45(dimEl?.value || "");
       if (ddsBanner && isNew) ddsBanner.style.display = c === "sol" ? "flex" : "none";
       if (motifBox && isNew) {
         motifBox.style.display = (c === "faience" || c === "sol") && normD !== "30/65" ? "flex" : "none";
@@ -7060,17 +7050,29 @@ function bindModalHandlers() {
       if (acc && usineEl) usineEl.value = "";
       const pieceForced = isPieceCat(c, dimEl?.value || "");
       if (pieceDimBanner) pieceDimBanner.style.display = pieceForced ? "flex" : "none";
-      if (pieceForced && unitEl) unitEl.value = "piece";
+      if (isPl845 && unitEl) {
+        unitEl.value = "carton";
+      } else if (pieceForced && unitEl) {
+        unitEl.value = "piece";
+      }
     };
 
     const refreshDimHint = () => {
       const dimVal = dimEl?.value || "";
       const usineVal = usineEl?.value || "";
+      const normD = normalizeDimensionKey(dimVal).replace(/×/g, "/");
       const isLarge = isLargeFormatPieceDimension(dimVal);
+      const isPl845 = isPlinthe8x45(dimVal);
       refreshCategoryUi();
       if (isNew && m2El) {
-        const autoM2 = resolveFactoryDimM2(usineVal, dimVal);
-        if (autoM2 > 0) m2El.value = String(autoM2);
+        if (isPl845) {
+          m2El.value = "1";
+          if (pcsEl) pcsEl.value = "20";
+        } else {
+          const autoM2 = resolveFactoryDimM2(usineVal, dimVal);
+          if (autoM2 > 0) m2El.value = String(autoM2);
+          if (normD === "45/90" && pcsEl) pcsEl.value = "3";
+        }
       }
       if (isLarge && unitEl) {
         unitEl.value = "piece";
@@ -7275,7 +7277,11 @@ function bindModalHandlers() {
       if (state.mode === "local_preview") {
         const idx = state.products.findIndex((x) => x.id === prod.id);
         if (idx >= 0) {
+          const prevStock = Math.trunc(Number(state.products[idx]?.stock) || 0);
           state.products[idx] = prod;
+          if (prod.stock !== prevStock) {
+            lanSyncClient.recordStockAdjustment(prod.id, "set", prod.stock);
+          }
         } else {
           for (const ex of extras) {
             const exNorm = normalizeProductRecord({ ...ex, updatedAt: stamp, stockUpdatedAt: stamp });
@@ -7286,10 +7292,6 @@ function bindModalHandlers() {
         }
         lanSyncClient.markProductDirty(prod.id);
         scheduleDesktopSave(true);
-        mirrorCloudWrite(async () => {
-          await syncClient.upsertProduct(prod);
-          for (const ex of extras) await syncClient.upsertProduct(ex);
-        });
         showToast(
           extras.length > 0
             ? `Article + ${extras.length} élément(s) associé(s) créés !`
@@ -7429,8 +7431,8 @@ function bindModalHandlers() {
         if (idx >= 0) state.suppliers[idx] = sup;
         else state.suppliers.push(sup);
         state.selectedSupplierId = sup.id;
+        lanSyncClient.markSupplierDirty(sup.id);
         scheduleDesktopSave(true);
-        mirrorCloudWrite(() => syncClient.upsertSupplier(sup));
         showToast(`Fournisseur ${sup.nom} enregistré`);
         close();
         render();
