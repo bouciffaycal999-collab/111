@@ -4,6 +4,12 @@
 export const FIREBASE_PROJECT_ID = "ace-project-498620";
 export const FIRESTORE_DATABASE_ID = "ai-studio-android-82d1216f-37fc-468a-a33f-aa7c2903aaec";
 
+export const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBvkIb4L_uvGUVRGcQyvipQc9gOUdv6Ox0",
+  authDomain: "ace-project-498620.firebaseapp.com",
+  projectId: "ace-project-498620",
+};
+
 export const SITES = ["Depot", "Magasin Ihab", "Magasin Zohir"];
 
 export const ALL_TABS = [
@@ -20,13 +26,94 @@ export const ALL_TABS = [
 
 export const FINISH_OPTIONS = [
   { key: "mat", label: "Mat" },
+  { key: "lisse", label: "Lisse" },
   { key: "brillant", label: "Brillant" },
+  { key: "semi_mat", label: "Semi-Mat" },
   { key: "rectifie", label: "Rectifié" },
-  { key: "poli", label: "Poli" },
-  { key: "rectifie_poli", label: "Rectifié Poli" },
-  { key: "extra_poli", label: "Extra Poli" },
-  { key: "relief_3d", label: "Relief 3D" },
+  { key: "polie", label: "Polie" },
+  { key: "extra_polie", label: "Extra Polie" },
+  { key: "relief", label: "Relief" },
+  { key: "3d", label: "3D" },
+  { key: "facade", label: "Façade" },
 ];
+
+export const POS_COLOR_OPTIONS = [
+  { label: "Blanc", hex: "#F8FAFC" },
+  { label: "Blanc Marbre", hex: "#E2E8F0" },
+  { label: "Blanc Doré", hex: "#FEF3C7" },
+  { label: "Noir", hex: "#111827" },
+  { label: "Noir Marbre", hex: "#1F2937" },
+  { label: "Noir Doré", hex: "#3B2F1E" },
+  { label: "Crème", hex: "#FFFBEB" },
+  { label: "Beige Clair", hex: "#F5E6C8" },
+  { label: "Beige", hex: "#D6B78D" },
+  { label: "Beige Foncé", hex: "#A17F55" },
+  { label: "Marron", hex: "#7C4A27" },
+  { label: "Gris Clair", hex: "#CBD5E1" },
+  { label: "Gris", hex: "#94A3B8" },
+  { label: "Gris Foncé", hex: "#475569" },
+  { label: "Jaune", hex: "#EAB308" },
+  { label: "Vert", hex: "#16A34A" },
+  { label: "Bleu", hex: "#2563EB" },
+  { label: "Rouge", hex: "#DC2626" },
+  { label: "Mauve", hex: "#9333EA" },
+  { label: "Rose", hex: "#EC4899" },
+  { label: "Colorado", hex: "#B45309" },
+];
+
+export const PLINTHE_DIMENSIONS = ["8/60", "8/45", "9/45", "8/33"];
+export const FRISE_DIMENSIONS = ["10/60", "15/60", "10/30", "7/60"];
+export const COURDON_MODELS = ["Simple", "Dam3a", "Versaci", "Sansla", "Pinasa", "Dolars", "Acaro", "4 Point"];
+export const MOTIF_KINDS = ["Cuisine", "Douche", "Mosaïque"];
+
+export function resolveFactoryDimM2(usine, dimension) {
+  const u = normalizeTextFr(usine).replace(/\s+/g, "");
+  const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
+  if (d === "60/60") return 1.44;
+  if (d === "120/60" || d === "60/120" || d === "80/80") return 1.0;
+  if (d === "45/90") return 1.22;
+  if (d === "34/34" && u.includes("zetchi")) return 1.0;
+  if (u.includes("cmc")) return 1.0;
+  if (d === "45/45") {
+    if (u.includes("cbm")) return 1.45;
+    if (u.includes("corso")) return 1.01;
+    if (u.includes("djemila")) return 1.0;
+    if (u.includes("bati") || u.includes("ncm") || u.includes("bcram") || u.includes("bceram") || u.includes("nova") || u.includes("alceram") || u === "fc" || u.includes("fcm")) {
+      return 1.42;
+    }
+    return 1.42;
+  }
+  if (d === "25/60") {
+    if (u.includes("nova") || u.includes("bordj")) return 1.5;
+    return 1.5;
+  }
+  if (d === "30/60") {
+    if (u.includes("bordj")) return 1.44;
+    if (u.includes("fcm")) return 1.08;
+    if (u.includes("royal")) return 1.08;
+    if (u.includes("ncm")) return 1.26;
+    return 1.44;
+  }
+  if (d === "30/65") {
+    if (u.includes("nova")) return 1.56;
+    if (u.includes("fcm")) return 1.17;
+    return 1.17;
+  }
+  if (d === "15/60") {
+    if (u.includes("sitc")) return 1.0;
+    return 1.0;
+  }
+  if (d === "30/30") {
+    if (u.includes("bati")) return 0.75;
+    return 1.0;
+  }
+  if (d === "33/33") {
+    if (u.includes("corso")) return 1.0;
+    if (u === "fc" || u.includes("fcm")) return 0.77;
+    return 1.0;
+  }
+  return 1.44;
+}
 
 export const MANAGER_TABS = [...ALL_TABS];
 export const SELLER_TABS = ["pos", "stock", "invoices", "customers", "calculator"];
@@ -135,12 +222,7 @@ export const DEFAULT_USERS = [
 ];
 // Single admin Kader (Depot) configured above.
 
-export const DEFAULT_CUSTOMERS = [
-  { id: "c1", nom: "Ahmed Benali", tel: "0550 12 34 56", adresse: "Remchi Centre", dette: 45000, totalAchats: 320000 },
-  { id: "c2", nom: "Youcef Carreleur Professionnel", tel: "0661 88 99 00", adresse: "Tlemcen Mansourah", dette: 18500, totalAchats: 480000 },
-  { id: "c3", nom: "Mohamed Chérif", tel: "0770 44 55 66", adresse: "Hennaya", dette: 0, totalAchats: 145000 },
-  { id: "c4", nom: "Khaled Berrached", tel: "0555 90 80 70", adresse: "Ain Temouchent", dette: 62000, totalAchats: 750000 },
-];
+export const DEFAULT_CUSTOMERS = [];
 
 export const DEFAULT_SUPPLIERS = [];
 
@@ -505,35 +587,45 @@ const nonNegNum = (v) => Math.max(0, Number(v) || 0);
 const numOrZero = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
 export function buildUserAccountPayload(userId, email, displayName, serverTs, existingCreatedAt = null) {
-  const base = {
-    userId: clipNonEmpty(userId, 128, "user"),
-    email: email == null ? null : clip(email, 200),
-    displayName: displayName == null ? null : clip(displayName, 120),
+  return {
+    uid: clipNonEmpty(userId, 128, "user"),
+    email: email == null ? null : clip(email, 256),
+    displayName: displayName == null ? null : clip(displayName, 200),
     createdAt: existingCreatedAt || serverTs,
     updatedAt: serverTs,
   };
-  return base;
 }
 
 export function buildProductPayload(product, serverTs, existingCreatedAt = null) {
+  const finStr =
+    Array.isArray(product.finitions) && product.finitions.length > 0
+      ? product.finitions.join(", ")
+      : product.finition || "";
   return {
-    name: clipNonEmpty(product.name, 160, "Article Sans Nom"),
-    usine: clip(product.usine, 80),
-    dimension: clip(product.dimension, 40),
-    m2Carton: Math.max(0.01, Number(product.m2Carton ?? product.m2_carton) || 1),
-    pcs: Math.max(1, Math.trunc(Number(product.pcs) || 1)),
+    name: clipNonEmpty(product.name, 200, "Article Sans Nom"),
+    usine: clip(product.usine || "", 120),
+    dimension: clipNonEmpty(product.dimension, 40, "60/60"),
+    m2Carton: Math.max(0, Math.min(100, Number(product.m2Carton ?? product.m2_carton) || 1)),
+    pcs: Math.max(0, Math.min(1000, Math.trunc(Number(product.pcs) || 1))),
     prix: nonNegNum(product.prix),
     prixAchat: nonNegNum(product.prixAchat),
+    prixGros: nonNegNum(product.prixGros),
     stock: Math.trunc(Number(product.stock) || 0),
     color: clip(product.color || "#94a3b8", 32),
-    colorName: clip(product.colorName || "Gris Minéral", 80),
-    image: clip(product.image || "", 500),
-    finition: clip(product.finition || "brillant", 40),
-    choix: clip(product.choix || "1er Choix", 40),
-    categorie: clip(product.categorie || "sol", 40),
-    description: clip(product.description || "", 500),
+    colorName: clip(product.colorName || "", 80),
+    image: clip(product.image || "", 450000),
+    finition: clip(finStr, 200),
+    choix: clip(product.choix || "1er Choix", 60),
+    categorie: clip(product.categorie || "sol", 60),
+    description: clip(product.description || "", 1000),
     pricingUnit: product.pricingUnit === "piece" ? "piece" : "carton",
     prixPiece: nonNegNum(product.prixPiece),
+    unitsPerPalette: Math.max(0, Math.trunc(Number(product.unitsPerPalette) || 0)),
+    hasDuoTone: Boolean(product.hasDuoTone),
+    tone1Name: clip(product.tone1Name || "", 80),
+    tone1Hex: clip(product.tone1Hex || "", 32),
+    tone2Name: clip(product.tone2Name || "", 80),
+    tone2Hex: clip(product.tone2Hex || "", 32),
     createdAt: existingCreatedAt || serverTs,
     updatedAt: serverTs,
   };
@@ -599,12 +691,16 @@ export function buildInvoicePayload(invoice, serverTs, existingCreatedAt = null)
 }
 
 export function buildCustomerPayload(customer, serverTs, existingCreatedAt = null) {
+  const fav = Boolean(customer.isFavorite ?? customer.favorite);
   return {
-    nom: clipNonEmpty(customer.nom, 120, "Client"),
-    tel: clip(customer.tel || "", 40),
-    adresse: clip(customer.adresse || "", 200),
+    nom: clipNonEmpty(customer.nom, 160, "Client"),
+    tel: clip(customer.tel || "", 60),
+    adresse: clip(customer.adresse || "", 300),
     dette: nonNegNum(customer.dette),
     totalAchats: nonNegNum(customer.totalAchats),
+    tier: clip(customer.tier || "standard", 40),
+    isFavorite: fav,
+    favorite: fav,
     createdAt: existingCreatedAt || serverTs,
     updatedAt: serverTs,
   };
@@ -1111,16 +1207,16 @@ export function normalizeTextFr(value) {
 export function normalizeFinitionLabel(raw) {
   const n = normalizeTextFr(raw);
   if (!n) return "";
-  // Strictly exclude Satinée and Rustique as requested
-  if (n.includes("satin") || n.includes("rustic") || n.includes("rustiq")) return "";
-  if (n.includes("extra") && n.includes("poli")) return "Extra Poli";
-  if (n.includes("relief") || n.includes("3d")) return "Relief 3D";
-  if ((n.includes("rectif") && n.includes("poli")) || n === "rectifie_poli") return "Rectifié Poli";
-  if (n.includes("semi") && n.includes("mat")) return "Mat";
+  if (n.includes("extra") && n.includes("poli")) return "Extra Polie";
+  if (n.includes("semi") && n.includes("mat")) return "Semi-Mat";
   if (n.includes("rectif")) return "Rectifié";
   if (n.includes("brill")) return "Brillant";
-  if (n.includes("poli")) return "Poli";
-  if (n.includes("mat")) return "Mat";
+  if (n.includes("liss")) return "Lisse";
+  if (n.includes("poli")) return "Polie";
+  if (n.includes("relief")) return "Relief";
+  if (n === "3d" || n.includes(" 3d")) return "3D";
+  if (n.includes("facad")) return "Façade";
+  if (n === "mat") return "Mat";
   const clean = String(raw || "").trim();
   return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : "";
 }
@@ -1427,14 +1523,29 @@ export function computeDesktopCascadingFacets(
   const dims = ["Toutes", ...rawDims];
 
   const colorPool = products.filter((p) => matchesBase(p, "color"));
-  const colorLabelsPresent = new Set(colorPool.map((p) => resolveDesktopTileColorSpec(p)?.baseLabel).filter(Boolean));
-  const rawColors = CASACERAM_COLOR_SPECS.map((s) => s.label)
-    .filter((lbl) => colorLabelsPresent.has(lbl))
-    .sort((a, b) => {
-      const am = matchesQueryText(a) ? 0 : 1;
-      const bm = matchesQueryText(b) ? 0 : 1;
-      return am - bm;
-    });
+  const colorSet = new Set();
+  const orderedColors = [];
+  const pushColorLabel = (lbl) => {
+    const clean = String(lbl || "").trim();
+    if (!clean) return;
+    const k = normalizeTextFr(clean);
+    if (!k || colorSet.has(k)) return;
+    colorSet.add(k);
+    orderedColors.push(clean);
+  };
+  for (const c of POS_COLOR_OPTIONS) pushColorLabel(c.label);
+  for (const p of colorPool) {
+    if (p.colorName) pushColorLabel(p.colorName);
+    if (p.hasDuoTone) {
+      if (p.tone1Name) pushColorLabel(p.tone1Name);
+      if (p.tone2Name) pushColorLabel(p.tone2Name);
+    }
+  }
+  const rawColors = orderedColors.sort((a, b) => {
+    const am = matchesQueryText(a) ? 0 : 1;
+    const bm = matchesQueryText(b) ? 0 : 1;
+    return am - bm;
+  });
   const colors = ["Toutes", ...rawColors];
 
   const availableFinitions = [...allFinsOrdered].sort((a, b) => {
@@ -1550,21 +1661,27 @@ export function buildGuidedFreeDesignation({ dimension = "", usine = "", modelNa
   return parts.join(" • ").trim();
 }
 
-// --- DDS Auto-Plinthe Generator (ONLY when category is Dalle de Sol / DDS — Accessoire SANS USINE) ---
+// --- Plinthe & Motif Generators (Strictly Name Only — NO Usine, NO Finition, Piece-Only) ---
 
-export function buildAssociatedDdsPlinthe(product) {
+export function resolvePlintheDimForProduct(dimension, explicitDim = "") {
+  if (PLINTHE_DIMENSIONS.includes(explicitDim)) return explicitDim;
+  const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
+  if (d.includes("60")) return "8/60";
+  if (d.includes("45")) return "8/45";
+  if (d.includes("33")) return "8/33";
+  return "8/60";
+}
+
+export function buildAssociatedDdsPlinthe(product, explicitPlintheDim = "") {
   if (!product) return null;
   const cat = normalizeTextFr(product.categorie || "");
   const normName = normalizeTextFr(product.name || "");
-  const normUsine = normalizeTextFr(product.usine || "");
 
-  const isExplicitNonDds =
-    cat === "faience" ||
-    cat === "mur" ||
-    cat === "motif" ||
+  const isExplicitNonPlinthe =
     cat === "plinthe" ||
     cat === "frise" ||
     cat === "courdon" ||
+    cat === "motif" ||
     cat === "divers" ||
     normName.includes("plinthe") ||
     normName.includes("pleinthe") ||
@@ -1573,27 +1690,16 @@ export function buildAssociatedDdsPlinthe(product) {
     normName.includes("courdon") ||
     normName.includes("motif");
 
-  if (isExplicitNonDds) return null;
-
-  const isDds =
-    cat === "sol" ||
-    cat === "dds" ||
-    normUsine === "dds" ||
-    normName.includes("dalle de sol") ||
-    normName.split(" ").includes("dds");
-
-  if (!isDds) return null;
+  if (isExplicitNonPlinthe) return null;
 
   const baseName = String(product.name || "").trim();
-  const dimParts = String(product.dimension || "60×60").match(/\d+/g);
-  const lengthCm = dimParts && dimParts.length > 0 ? Math.max(...dimParts.map(Number)) : 60;
-  const finList = parseProductFinitions(product);
+  const plintheDim = resolvePlintheDimForProduct(product.dimension, explicitPlintheDim);
 
   return {
     id: makeId("p_plinthe"),
     name: `PLINTHE ${baseName}`,
     usine: "",
-    dimension: `8×${lengthCm}`,
+    dimension: plintheDim,
     m2Carton: 1,
     pcs: 1,
     prix: 0,
@@ -1602,15 +1708,47 @@ export function buildAssociatedDdsPlinthe(product) {
     color: product.color || "#94a3b8",
     colorName: product.colorName || "",
     image: "",
-    finition: finList.join(", ") || product.finition || "Brillant",
-    finitions: finList.length ? finList : ["Brillant"],
+    finition: "",
+    finitions: [],
     choix: product.choix || "1er Choix",
     categorie: "plinthe",
-    description: `Plinthe associée automatiquement à ${baseName}`,
+    description: `Plinthe ${plintheDim} du modèle ${baseName}`,
     pricingUnit: "piece",
     prixPiece: 120,
     updatedAt: nowIso(),
   };
+}
+
+export function buildMotifProducts(product, checkedKinds = []) {
+  if (!product || !Array.isArray(checkedKinds) || checkedKinds.length === 0) return [];
+  const normDim = normalizeDimensionKey(product.dimension).replace(/×/g, "/");
+  // Strictly NO 30/65 motif as requested
+  if (normDim === "30/65" || normDim === "65/30") return [];
+
+  const baseName = String(product.name || "").trim();
+  const validKinds = checkedKinds.filter((k) => MOTIF_KINDS.includes(k));
+  return validKinds.map((kind) => ({
+    id: makeId("p_motif"),
+    name: `MOTIF ${kind.toUpperCase()} ${baseName}`,
+    usine: "",
+    dimension: product.dimension || "30/60",
+    m2Carton: 1,
+    pcs: 1,
+    prix: 0,
+    prixAchat: 0,
+    stock: 0,
+    color: product.color || "#94a3b8",
+    colorName: product.colorName || "",
+    image: "",
+    finition: "",
+    finitions: [],
+    choix: product.choix || "1er Choix",
+    categorie: "motif",
+    description: `Motif ${kind} pour ${baseName}`,
+    pricingUnit: "piece",
+    prixPiece: Number(product.prixPiece) || 350,
+    updatedAt: nowIso(),
+  }));
 }
 
 // --- Clean Single-Line Invoice Designation (no duplicate "60/60 BATI") ---

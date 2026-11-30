@@ -44,7 +44,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BarChart
@@ -60,7 +62,13 @@ import androidx.compose.material.icons.filled.SquareFoot
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.WifiTethering
+import com.example.ui.components.GoogleAuthScreen
 import com.example.ui.components.LanSyncDialog
+import com.example.data.remote.GoogleAuthHelper
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CardDefaults
@@ -88,14 +96,18 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,6 +123,7 @@ import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.components.InvoicePreviewPrintSheet
 import com.example.ui.components.SmartTileCalculatorSheet
+import kotlinx.coroutines.launch
 import com.example.ui.screens.CaisseScreen
 import com.example.ui.screens.ClosingReportScreen
 import com.example.ui.screens.CustomersScreen
@@ -226,38 +239,66 @@ fun KaderCeramicPosApp(
     pendingNotificationTarget: Pair<Boolean, String?> = false to null,
     onConsumeNotificationTarget: () -> Unit = {}
 ) {
-    val viewModel: PosViewModel = viewModel(
-        key = "offline_local",
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
-                }
-                val localRepo = PosRepository(app.applicationContext, AppDatabase.getInstance(app.applicationContext))
-                PosViewModel(
-                    repository = localRepo,
-                    appContext = app.applicationContext
-                )
-            }
-        }
-    )
+    val auth = remember { Firebase.auth }
+    var currentUser by remember { mutableStateOf<FirebaseUser?>(auth.currentUser) }
 
-    KaderPosSignedInContent(
-        viewModel = viewModel,
-        pendingNotificationTarget = pendingNotificationTarget,
-        onConsumeNotificationTarget = onConsumeNotificationTarget
-    )
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentUser = firebaseAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    val signedInUser = currentUser
+    if (signedInUser == null) {
+        GoogleAuthScreen(onSignedIn = { user -> currentUser = user })
+        return
+    }
+
+    key(signedInUser.uid) {
+        val viewModel: PosViewModel = viewModel(
+            key = "pos_vm_${signedInUser.uid}",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing from CreationExtras"
+                    }
+                    val localRepo = PosRepository(app.applicationContext, AppDatabase.getInstance(app.applicationContext))
+                    PosViewModel(
+                        repository = localRepo,
+                        appContext = app.applicationContext
+                    )
+                }
+            }
+        )
+
+        LaunchedEffect(signedInUser.uid) {
+            viewModel.startCloudSync(signedInUser)
+        }
+
+        KaderPosSignedInContent(
+            viewModel = viewModel,
+            signedInUser = signedInUser,
+            pendingNotificationTarget = pendingNotificationTarget,
+            onConsumeNotificationTarget = onConsumeNotificationTarget
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun KaderPosSignedInContent(
     viewModel: PosViewModel,
+    signedInUser: FirebaseUser,
     pendingNotificationTarget: Pair<Boolean, String?>,
     onConsumeNotificationTarget: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lanSyncState by viewModel.lanSyncState.collectAsStateWithLifecycle()
+    val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showMoreTabsSheet by remember { mutableStateOf(false) }
     var showLanSyncDialog by remember { mutableStateOf(false) }
@@ -386,26 +427,95 @@ private fun KaderPosSignedInContent(
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                FilledTonalIconButton(
+                                // Online Cloud Sync indicator pill (Green / Red dot)
+                                val cloudOnline = cloudSyncState.isConnected || state.isCloudSynced
+                                Surface(
+                                    onClick = {
+                                        viewModel.startCloudSync(signedInUser)
+                                        viewModel.showMessage(
+                                            if (cloudOnline) "Synchronisation Internet active (${signedInUser.email ?: "Cloud"})"
+                                            else "Reconnexion Cloud en cours..."
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (cloudOnline) Emerald950 else Slate850,
+                                    border = BorderStroke(1.dp, if (cloudOnline) Emerald500 else Rose500.copy(alpha = 0.7f)),
+                                    modifier = Modifier.height(34.dp).testTag("topbar_cloud_sync_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(9.dp)
+                                                .clip(CircleShape)
+                                                .background(if (cloudOnline) Emerald500 else Rose500)
+                                        )
+                                        Text(
+                                            text = if (cloudOnline) "En ligne" else "Hors ligne",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (cloudOnline) Emerald300 else Slate200,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                // Local Hotspot / LAN Sync button with Green / Red dot
+                                Surface(
                                     onClick = {
                                         viewModel.refreshLanSyncEndpoints()
                                         showLanSyncDialog = true
                                     },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (lanSyncState.isRunning) Emerald950 else Slate850,
+                                    border = BorderStroke(1.dp, if (lanSyncState.isRunning) Emerald500 else Rose500.copy(alpha = 0.65f)),
+                                    modifier = Modifier.height(34.dp).testTag("topbar_lan_sync_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(if (lanSyncState.isRunning) Emerald500 else Rose500)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.WifiTethering,
+                                            contentDescription = "Synchronisation PC (Hotspot / Réseau Local)",
+                                            tint = if (lanSyncState.isRunning) Emerald300 else Slate400,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                // Sign out button
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            viewModel.stopCloudSync()
+                                            GoogleAuthHelper.signOut(context)
+                                        }
+                                    },
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = if (lanSyncState.isRunning) Emerald950 else Slate800,
-                                        contentColor = if (lanSyncState.isRunning) Emerald300 else Slate400
+                                        containerColor = Slate850,
+                                        contentColor = Slate400
                                     ),
                                     modifier = Modifier
-                                        .size(36.dp)
-                                        .testTag("topbar_lan_sync_btn")
+                                        .size(34.dp)
+                                        .testTag("topbar_signout_btn")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.WifiTethering,
-                                        contentDescription = "Synchronisation PC (Hotspot / Réseau Local)",
-                                        tint = if (lanSyncState.isRunning) Emerald300 else Slate400,
-                                        modifier = Modifier.size(18.dp)
+                                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                                        contentDescription = "Déconnexion Google",
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -785,6 +895,17 @@ private fun ActiveTabContent(
             onSaveProductWithAuto = { prod, createPlinthe, plinthePrix, createMotifs, createFrise ->
                 viewModel.saveProduct(prod, createPlinthe, plinthePrix, createMotifs, createFrise)
             },
+            onSaveProductExtended = { prod, createPlinthe, plinthePrix, plintheDim, motifKinds ->
+                viewModel.saveProduct(
+                    product = prod,
+                    autoCreateMatchingPlinthe = createPlinthe,
+                    matchingPlinthePrice = plinthePrix,
+                    autoCreateMotifs = false,
+                    autoCreateFrise = false,
+                    matchingPlintheDim = plintheDim,
+                    checkedMotifKinds = motifKinds
+                )
+            },
             onUpdateProductPhoto = { productId, imagePath ->
                 viewModel.updateProductPhoto(productId, imagePath)
             },
@@ -811,7 +932,8 @@ private fun ActiveTabContent(
             sqlSearchResults = state.invoiceSqlSearchResults,
             onSearchSql = { query -> viewModel.searchInvoicesSql(query) },
             onLoadMoreInvoices = { viewModel.loadMoreInvoices() },
-            onRecordBackupDone = { viewModel.recordBackupDone() }
+            onRecordBackupDone = { viewModel.recordBackupDone() },
+            onGenerateDailySoldesPdf = { onReady -> viewModel.generateDailyEtatDesSoldesPdf(onReady) }
         )
 
         "cloture" -> ClosingReportScreen(
@@ -845,6 +967,8 @@ private fun ActiveTabContent(
             customers = state.customers,
             onSaveCustomer = { viewModel.saveCustomer(it) },
             onPayDebt = { id, amt -> viewModel.payCustomerDebt(id, amt) },
+            onDeleteCustomer = { viewModel.deleteCustomer(it) },
+            onToggleFavorite = { viewModel.toggleCustomerFavorite(it) },
             invoices = state.invoices,
             lastVersementReceipt = state.lastVersementReceipt,
             storeInfo = state.storeInfo,
@@ -855,6 +979,7 @@ private fun ActiveTabContent(
             suppliers = state.suppliers,
             movements = state.supplierMovements,
             onSaveSupplier = { viewModel.saveSupplier(it) },
+            onDeleteSupplier = { viewModel.deleteSupplier(it) },
             onRecordVersement = { id, amt, motif, ref -> viewModel.recordSupplierVersement(id, amt, motif, ref) },
             onRecordInvoice = { id, amt, motif, ref -> viewModel.recordSupplierInvoice(id, amt, motif, ref) },
             onRecordInvoiceWithPaid = { id, amt, motif, ref, paidNow -> viewModel.recordSupplierInvoice(id, amt, motif, ref, paidNow) },

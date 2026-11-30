@@ -116,6 +116,9 @@ import com.example.ui.theme.Slate950
 import android.content.Intent
 import androidx.core.content.FileProvider
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PictureAsPdf
+import com.example.util.ArchivedPdfInfo
+import com.example.util.DailyArchivePdfManager
 import com.example.util.DailyClosingReportEngine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -141,13 +144,15 @@ fun InvoicesScreen(
     sqlSearchResults: List<Invoice>? = null,
     onSearchSql: (String) -> Unit = {},
     onLoadMoreInvoices: () -> Unit = {},
-    onRecordBackupDone: () -> Unit = {}
+    onRecordBackupDone: () -> Unit = {},
+    onGenerateDailySoldesPdf: (((File?) -> Unit) -> Unit)? = null
 ) {
     var search by remember { mutableStateOf("") }
     var dateFilter by remember { mutableStateOf("Toutes") }
     var typeFilter by remember { mutableStateOf("Tous") }
     var expandedId by remember { mutableStateOf<String?>(null) }
     var selectedInvoiceId by remember { mutableStateOf<String?>(null) }
+    var showArchivesDialog by remember { mutableStateOf(false) }
 
     var convertDevisTarget by remember { mutableStateOf<Invoice?>(null) }
     var returnTarget by remember { mutableStateOf<Invoice?>(null) }
@@ -293,6 +298,17 @@ fun InvoicesScreen(
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(3.dp))
                             Text("Sauvegarde", fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Button(
+                            onClick = { showArchivesDialog = true },
+                            modifier = Modifier.height(34.dp).testTag("invoices_archives_pdf_btn"),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Archives PDF", fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -785,6 +801,113 @@ fun InvoicesScreen(
                 returnTarget = null
             }
         )
+    }
+
+    // 4. Daily PDF Archives Dialog (État des Soldes, Factures, Versements)
+    if (showArchivesDialog) {
+        var refreshKey by remember { mutableStateOf(0) }
+        val archivedPdfs = remember(refreshKey) { DailyArchivePdfManager.listArchivedPdfs(context) }
+        Dialog(
+            onDismissRequest = { showArchivesDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .padding(14.dp)
+                    .testTag("daily_archives_pdf_dialog"),
+                shape = RoundedCornerShape(20.dp),
+                color = Slate900,
+                border = BorderStroke(1.5.dp, Amber500)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Archives PDF Quotidiennes", style = MaterialTheme.typography.titleMedium, color = BannerGold, fontWeight = FontWeight.Black)
+                            Text("Factures • Versements • État des Soldes (visibles aussi sur PC)", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                        }
+                        IconButton(onClick = { showArchivesDialog = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "Fermer", tint = Slate400)
+                        }
+                    }
+
+                    if (onGenerateDailySoldesPdf != null) {
+                        Button(
+                            onClick = {
+                                onGenerateDailySoldesPdf { file ->
+                                    refreshKey++
+                                    if (file != null) {
+                                        DailyArchivePdfManager.openOrSharePdf(context, file)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("generate_etat_soldes_pdf_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Générer & Ouvrir État des Soldes du jour (PDF)", fontWeight = FontWeight.Black)
+                        }
+                    }
+
+                    if (archivedPdfs.isEmpty()) {
+                        Text(
+                            text = "Aucun PDF archivé pour le moment. Les factures et versements sont archivés automatiquement chaque jour.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate400,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().height(340.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(archivedPdfs, key = { it.relativePath }) { pdf ->
+                                val badgeColor = when (pdf.category) {
+                                    "etat_soldes" -> Emerald400
+                                    "versement" -> Cyan400
+                                    else -> Amber300
+                                }
+                                val badgeLabel = when (pdf.category) {
+                                    "etat_soldes" -> "ÉTAT SOLDES"
+                                    "versement" -> "VERSEMENT"
+                                    else -> "FACTURE"
+                                }
+                                Surface(
+                                    onClick = {
+                                        DailyArchivePdfManager.resolveArchiveFile(context, pdf.relativePath)?.let { f ->
+                                            DailyArchivePdfManager.openOrSharePdf(context, f)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Slate950,
+                                    border = BorderStroke(1.dp, Slate800),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(pdf.fileName, style = MaterialTheme.typography.labelLarge, color = Slate100, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${pdf.dayFolder} • $badgeLabel • ${(pdf.sizeBytes / 1024).coerceAtLeast(1)} Ko", style = MaterialTheme.typography.labelSmall, color = badgeColor)
+                                        }
+                                        Icon(Icons.Default.Share, contentDescription = "Ouvrir / Partager PDF", tint = Cyan400, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

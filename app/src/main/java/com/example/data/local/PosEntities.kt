@@ -48,7 +48,12 @@ data class ProductEntity(
     val bain: String = "",
     val calibre: String = "",
     val prixGros: Double = 0.0,
-    val unitsPerPalette: Int = 0
+    val unitsPerPalette: Int = 0,
+    val hasDuoTone: Boolean = false,
+    val tone1Name: String = "",
+    val tone1Hex: String = "",
+    val tone2Name: String = "",
+    val tone2Hex: String = ""
 )
 
 @Entity(
@@ -89,7 +94,8 @@ data class CustomerEntity(
     val adresse: String,
     val dette: Double,
     val totalAchats: Double,
-    val tier: String = "Particulier"
+    val tier: String = "Particulier",
+    val isFavorite: Boolean = false
 )
 
 @Entity(tableName = "suppliers")
@@ -225,7 +231,12 @@ object PosJsonMapper {
         bain = bain,
         calibre = calibre,
         prixGros = prixGros,
-        unitsPerPalette = unitsPerPalette
+        unitsPerPalette = unitsPerPalette,
+        hasDuoTone = hasDuoTone,
+        tone1Name = tone1Name,
+        tone1Hex = tone1Hex,
+        tone2Name = tone2Name,
+        tone2Hex = tone2Hex
     )
 
     fun ProductEntity.toModel() = TileProduct(
@@ -250,11 +261,16 @@ object PosJsonMapper {
         bain = bain,
         calibre = calibre,
         prixGros = prixGros,
-        unitsPerPalette = unitsPerPalette
+        unitsPerPalette = unitsPerPalette,
+        hasDuoTone = hasDuoTone,
+        tone1Name = tone1Name,
+        tone1Hex = tone1Hex,
+        tone2Name = tone2Name,
+        tone2Hex = tone2Hex
     )
 
-    fun Customer.toEntity() = CustomerEntity(id, nom, tel, adresse, dette, totalAchats, tier.ifBlank { "Particulier" })
-    fun CustomerEntity.toModel() = Customer(id, nom, tel, adresse, dette, totalAchats, tier.ifBlank { "Particulier" })
+    fun Customer.toEntity() = CustomerEntity(id, nom, tel, adresse, dette, totalAchats, tier.ifBlank { "Particulier" }, isFavorite)
+    fun CustomerEntity.toModel() = Customer(id, nom, tel, adresse, dette, totalAchats, tier.ifBlank { "Particulier" }, isFavorite)
 
     fun Supplier.toEntity() = SupplierEntity(
         id, nom, contact, tel, adresse, usineRepresentee, soldeDette, totalAchats

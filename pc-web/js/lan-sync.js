@@ -88,6 +88,9 @@ function productFieldsChanged(a, b) {
     String(a.categorie || "") !== String(b.categorie || "") ||
     String(a.choix || "") !== String(b.choix || "") ||
     String(a.description || "") !== String(b.description || "") ||
+    Boolean(a.hasDuoTone) !== Boolean(b.hasDuoTone) ||
+    String(a.tone1Name || "") !== String(b.tone1Name || "") ||
+    String(a.tone2Name || "") !== String(b.tone2Name || "") ||
     (Boolean(b.image) && String(a.image || "") !== String(b.image || ""))
   );
 }
@@ -316,16 +319,46 @@ export function mergeLanSyncState(
   }
   const mergedCaisse = Array.from(caisseMap.values()).sort((a, b) => parseTs(b.date) - parseTs(a.date));
 
+  // 5. Merge Suppliers by id
+  let changedSuppliers = 0;
+  const supMap = new Map();
+  for (const s of Array.isArray(localState.suppliers) ? localState.suppliers : []) {
+    if (s && s.id) supMap.set(String(s.id), { ...s });
+  }
+  for (const rs of Array.isArray(remote.suppliers) ? remote.suppliers : []) {
+    if (!rs || !rs.id) continue;
+    const id = String(rs.id);
+    const existing = supMap.get(id);
+    if (!existing) {
+      supMap.set(id, { ...rs });
+      changedSuppliers += 1;
+    } else if (
+      rs.nom !== existing.nom ||
+      rs.tel !== existing.tel ||
+      Number(rs.soldeDette || 0) !== Number(existing.soldeDette || 0)
+    ) {
+      supMap.set(id, { ...existing, ...rs });
+      changedSuppliers += 1;
+    }
+  }
+
   return {
     products: Array.from(byId.values()),
     customers: Array.from(custMap.values()),
+    suppliers: Array.from(supMap.values()),
     invoices: mergedInvoices,
     caisseMovements: mergedCaisse,
     changedProducts,
     changedCustomers,
+    changedSuppliers,
     changedInvoices,
     changedCaisse,
-    hasChanges: changedProducts > 0 || changedCustomers > 0 || changedInvoices > 0 || changedCaisse > 0,
+    hasChanges:
+      changedProducts > 0 ||
+      changedCustomers > 0 ||
+      changedSuppliers > 0 ||
+      changedInvoices > 0 ||
+      changedCaisse > 0,
   };
 }
 
@@ -668,6 +701,26 @@ export class LanSyncClient {
       this.pollTimer = null;
     }
     clearTimeout(this.pushTimer);
+  }
+
+  async fetchPhoneArchives() {
+    if (!this.phoneUrl) return { ok: false, files: [], error: "Téléphone non connecté en LAN." };
+    try {
+      const headers = {};
+      if (this.pairingCode) headers["X-Casaceram-Code"] = String(this.pairingCode);
+      const res = await this.fetchWithTimeout(`${this.phoneUrl}/api/archives`, { method: "GET", headers }, 5000);
+      if (!res.ok) return { ok: false, files: [], error: `HTTP ${res.status}` };
+      const data = await res.json();
+      return { ok: true, files: Array.isArray(data.files) ? data.files : [] };
+    } catch (err) {
+      return { ok: false, files: [], error: err?.message || "Impossible de lire les archives du téléphone." };
+    }
+  }
+
+  getPhoneArchivePdfUrl(relativePath) {
+    if (!this.phoneUrl || !relativePath) return "";
+    const codeParam = this.pairingCode ? `&code=${encodeURIComponent(this.pairingCode)}` : "";
+    return `${this.phoneUrl}/api/archives/pdf?path=${encodeURIComponent(relativePath)}${codeParam}`;
   }
 
   disconnect() {

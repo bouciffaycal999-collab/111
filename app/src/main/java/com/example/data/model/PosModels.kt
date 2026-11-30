@@ -32,7 +32,12 @@ data class TileProduct(
     val bain: String = "",
     val calibre: String = "",
     val prixGros: Double = 0.0,
-    val unitsPerPalette: Int = 0 // cartons/palette (ou pièces/palette si pricingUnit == "piece")
+    val unitsPerPalette: Int = 0, // cartons/palette (ou pièces/palette si pricingUnit == "piece")
+    val hasDuoTone: Boolean = false,
+    val tone1Name: String = "",
+    val tone1Hex: String = "",
+    val tone2Name: String = "",
+    val tone2Hex: String = ""
 ) {
     val isSoldByPiece: Boolean get() = pricingUnit == "piece"
 }
@@ -184,7 +189,8 @@ data class Customer(
     val adresse: String,
     val dette: Double,
     val totalAchats: Double,
-    val tier: String = "Particulier" // "Particulier" | "Maçon" | "Revendeur"
+    val tier: String = "Particulier", // "Particulier" | "Maçon" | "Revendeur"
+    val isFavorite: Boolean = false
 )
 
 data class SupplierArrivalLine(
@@ -624,6 +630,11 @@ fun isPlinthe8x45(dimension: String): Boolean {
     return key == "8/45" || key == "45/8"
 }
 
+fun isPlintheDimension(dimension: String): Boolean {
+    val key = normalizeDimensionKey(dimension)
+    return key in setOf("8/60", "60/8", "8/45", "45/8", "9/45", "45/9", "8/33", "33/8")
+}
+
 fun isTile120x60(dimension: String): Boolean {
     val key = normalizeDimensionKey(dimension)
     return key == "120/60" || key == "60/120"
@@ -922,30 +933,60 @@ fun resolveDefaultColisage(dimension: String, usine: String = "", name: String =
     val isLimouzine = normName.contains("limouzine") || normName.contains("limousine") || normUsine.contains("limouzine")
     val isCmc = normUsine.contains("cmc") || normName.contains("cmc")
     val isFcm = normUsine.contains("fcm") || normUsine.contains("fc maleh") || normName.contains("fcm")
+    val isFcOnly = !isFcm && (normUsine == "fc" || normUsine.startsWith("fc ") || normName.startsWith("fc "))
     if (isLimouzine) return 1.44
-    if (isCmc) return 1.00
+    if (normDim == "60/60") return 1.44
     return when (normDim) {
-        "60/60" -> 1.44
         "45/45" -> when {
             isCmc -> 1.00
+            normUsine.contains("corso") -> 1.01
+            normUsine.contains("djemila") || normUsine.contains("djemilla") || normUsine.contains("djmila") -> 1.00
             normUsine.contains("cbm") || normUsine.contains("safcer") -> 1.45
-            normUsine.contains("bcram") || normUsine.contains("bati") || normUsine.contains("ncm") || normUsine.contains("nova") -> 1.42
+            normUsine.contains("bati") || normUsine.contains("ncm") ||
+                normUsine.contains("bcram") || normUsine.contains("bceram") || normUsine.contains("b ceram") ||
+                normUsine.contains("nova") || normUsine.contains("alceram") || isFcOnly -> 1.42
             else -> 1.42
         }
-        "30/65" -> 1.17
+        "30/65" -> when {
+            normUsine.contains("nova") -> 1.56
+            isFcm -> 1.17
+            else -> 1.17
+        }
         "30/60" -> when {
+            isCmc -> 1.00
             isFcm -> 1.08
+            normUsine.contains("royal") -> 1.08
             normUsine.contains("bordj") -> 1.44
             normUsine.contains("ncm") -> 1.26
             else -> 1.08
         }
-        "25/60" -> 1.50
-        "45/90" -> 1.21
-        "15/60" -> 1.00
+        "25/60" -> when {
+            normUsine.contains("nova") || normUsine.contains("bordj") -> 1.50
+            else -> 1.50
+        }
+        "45/90" -> 1.22
+        "15/60" -> when {
+            normUsine.contains("sitc") -> 1.00
+            else -> 1.00
+        }
+        "30/30" -> when {
+            normUsine.contains("bati") -> 0.75
+            isCmc -> 1.00
+            else -> 0.75
+        }
+        "33/33" -> when {
+            isFcOnly -> 0.77
+            normUsine.contains("corso") -> 1.00
+            isCmc -> 1.00
+            else -> 1.00
+        }
+        "34/34" -> when {
+            normUsine.contains("zetchi") -> 1.00
+            else -> 1.00
+        }
         "120/60", "60/120" -> 1.44
         "80/80" -> 1.28
-        "33/33", "30/30" -> 1.44
-        else -> 1.44
+        else -> if (isCmc) 1.00 else 1.44
     }
 }
 
@@ -1028,21 +1069,20 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
     val isCmc = normUsine.contains("cmc") || normName.contains("cmc")
     val isFcm = normUsine.contains("fcm") || normUsine.contains("fc maleh") || normName.contains("fcm")
 
+    val isPlintheDim = normDim in setOf("8/60", "8/45", "9/45", "8/33") ||
+        product.categorie.equals("plinthe", ignoreCase = true)
+    val isFriseDim = normDim in setOf("10/60", "15/60", "10/30", "7/60") &&
+        (product.categorie.equals("frise", ignoreCase = true) || normName.contains("frise") || normName.contains("friza"))
+    val isCourdon = isCordonDimension(product.dimension) || normName.contains("courdon") || normName.contains("cordon")
+
     val nextUnit = when {
-        is120x60 || is80x80 || isMotif -> "piece"
-        isPlinthe8x60(product.dimension) || isFrise10x60(product.dimension) || isCordonDimension(product.dimension) -> "piece"
-        isPlinthe8x45(product.dimension) -> "carton"
+        is120x60 || is80x80 || isMotif || isPlintheDim || isFriseDim || isCourdon -> "piece"
         else -> product.pricingUnit.ifBlank { "carton" }
     }
 
     val nextM2 = when {
-        is120x60 || is80x80 || isMotif -> if (product.m2Carton > 0.01) product.m2Carton else 1.0
-        isLimouzine -> 1.44
-        isCmc -> 1.00
+        nextUnit == "piece" -> if (product.m2Carton > 0.01) product.m2Carton else 1.0
         normDim == "60/60" -> 1.44
-        isFcm && normDim == "30/60" -> 1.08
-        isFcm && normDim == "30/65" -> 1.17
-        normDim == "30/65" -> 1.17
         else -> product.m2Carton.coerceAtLeast(0.01)
     }
 
@@ -1064,6 +1104,8 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
     }
 
     return product.copy(
+        usine = if (isPlintheDim) "" else product.usine,
+        finition = if (isPlintheDim) "" else product.finition,
         pricingUnit = nextUnit,
         m2Carton = nextM2,
         pcs = nextPcs,
@@ -1960,11 +2002,17 @@ val POS_ACCESSORY_DIM_KEYS = setOf(
     "2/30", "30/2", "2/60", "60/2", "3/60", "60/3", "4/60", "60/4"
 )
 
+val PLINTHE_ALLOWED_DIMENSIONS: List<String> = listOf("8/60", "8/45", "9/45", "8/33")
+val FRISE_ALLOWED_DIMENSIONS: List<String> = listOf("10/60", "15/60", "10/30", "7/60")
+val COURDON_MODEL_OPTIONS: List<String> = listOf(
+    "Simple", "Dam3a", "Versaci", "Sansla", "Pinasa", "Dolars", "Acaro", "4 Point"
+)
+
 val POS_DIMENSIONS_ORDER = listOf(
     "120/60", "60/60", "45/45", "45/90", "30/60", "30/65",
-    "33/33", "30/30", "25/60", "25/70", "80/80", "90/90",
-    "15/75", "20/75", "25/75", "30/90", "15/60", "8/33",
-    "8/45", "8/60", "9/45", "10/60", "10/30", "7/60"
+    "34/34", "33/33", "30/30", "25/60", "25/70", "80/80", "90/90",
+    "15/75", "20/75", "25/75", "30/90", "15/60",
+    "8/60", "8/45", "9/45", "8/33"
 )
 
 val POS_TILE_DIMENSIONS_ORDER = POS_DIMENSIONS_ORDER.filter {
@@ -2018,28 +2066,41 @@ fun matchesAccessoryFilter(product: TileProduct, selectedAccessory: String): Boo
     }
 }
 
-// Dynamic finitions only — user adds their own finitions, no artificial defaults
-val POS_FINITION_OPTIONS: List<String> = emptyList()
+val POS_FINITION_OPTIONS: List<String> = listOf(
+    "Mat",
+    "Lisse",
+    "Brillant",
+    "Semi-Mat",
+    "Rectifié",
+    "Polie",
+    "Extra Polie",
+    "Relief",
+    "3D",
+    "Façade"
+)
 
 val POS_COLOR_OPTIONS = listOf(
-    ColorFilterOption("Beige", "#E2D4C0"),
-    ColorFilterOption("Beige Clair", "#F3ECE1"),
-    ColorFilterOption("Beige Foncé", "#C4AD8E"),
-    ColorFilterOption("Gris", "#94A3B8"),
-    ColorFilterOption("Gris Clair", "#CBD5E1"),
-    ColorFilterOption("Gris Foncé", "#475569"),
     ColorFilterOption("Blanc", "#FFFFFF"),
-    ColorFilterOption("Blanc Marbré", "#F1F5F9"),
-    ColorFilterOption("Noir", "#1E293B"),
-    ColorFilterOption("Bleu", "#3B82F6"),
-    ColorFilterOption("Doré", "#F5C542"),
-    ColorFilterOption("Rouge", "#EF4444"),
-    ColorFilterOption("Jaune", "#FDE047"),
-    ColorFilterOption("Moucheté", "#C4B39D"),
+    ColorFilterOption("Blanc Marbre", "#EFF4F8"),
+    ColorFilterOption("Blanc Doré", "#FDF8E6"),
+    ColorFilterOption("Noir", "#0F172A"),
+    ColorFilterOption("Noir Marbre", "#1E2430"),
+    ColorFilterOption("Noir Doré", "#231F16"),
+    ColorFilterOption("Crème", "#FBF5E6"),
+    ColorFilterOption("Beige Clair", "#F3E8D7"),
+    ColorFilterOption("Beige", "#DFCBB0"),
+    ColorFilterOption("Beige Foncé", "#A68964"),
+    ColorFilterOption("Marron", "#7C4A21"),
+    ColorFilterOption("Gris Clair", "#CBD5E1"),
+    ColorFilterOption("Gris", "#8A97A8"),
+    ColorFilterOption("Gris Foncé", "#3E4A5C"),
+    ColorFilterOption("Jaune", "#FACC15"),
     ColorFilterOption("Vert", "#22C55E"),
-    ColorFilterOption("Marron", "#A16207"),
-    ColorFilterOption("Rose", "#F472B6"),
-    ColorFilterOption("Mauve", "#A855F7")
+    ColorFilterOption("Bleu", "#2563EB"),
+    ColorFilterOption("Rouge", "#DC2626"),
+    ColorFilterOption("Mauve", "#9333EA"),
+    ColorFilterOption("Rose", "#EC4899"),
+    ColorFilterOption("Colorado", "#B45339")
 )
 
 fun compileDimensionMatchRegex(normDim: String): Regex? {
@@ -2089,10 +2150,14 @@ private fun matchesSingleFinitionFilter(product: TileProduct, singleFinition: St
     val words = blob.split(' ').filter { it.isNotBlank() }.toSet()
     return when (normSel) {
         "brillant" -> "brillant" in normParts || "brillant" in words
+        "lisse" -> "lisse" in normParts || "lisse" in words
         "mat" -> "mat" in normParts || "matt" in normParts || ("mat" in words && "semi" !in words)
         "semi mat" -> "semi mat" in normParts || "semimat" in normParts ||
             ("semi" in words && "mat" in words) || "semimat" in words
+        "relief" -> "relief" in normParts || "relief" in words
+        "3d" -> "3d" in normParts || "3d" in words
         "relief 3d" -> "relief 3d" in normParts || "relief3d" in normParts || "relief" in words || "3d" in words
+        "facade" -> "facade" in normParts || "facade" in words
         "polie" -> ("polie" in normParts || "poli" in normParts || "polie" in words || "poli" in words) &&
             "extra polie" !in normParts && "extra" !in words
         "rectifie" -> "rectifie" in normParts || "rect" in normParts || "rectifie" in words || "rect" in words
@@ -2125,11 +2190,12 @@ fun matchesColorFilter(product: TileProduct, selectedColor: String): Boolean {
     val normColorName = normalizeSearchText(product.colorName)
     if (normColorName == normSel) return true
 
-    val blob = normalizeSearchText("${product.colorName} ${product.name}")
+    val blob = normalizeSearchText("${product.colorName} ${product.name} ${product.tone1Name} ${product.tone2Name}")
     val words = blob.split(' ').filter { it.isNotBlank() }.toSet()
 
     return when (normSel) {
-        "beige" -> normColorName.startsWith("beige") || "beige" in words || "creme" in words || "crema" in words
+        "creme" -> normColorName == "creme" || "creme" in words || "crema" in words
+        "beige" -> normColorName.startsWith("beige") || "beige" in words
         "beige clair" -> "beige" in words && ("clair" in words || "claire" in words)
         "beige fonce" -> "beige" in words && ("fonce" in words || "foncee" in words)
         "gris" -> normColorName.startsWith("gris") || "gris" in words || "grey" in words || "gray" in words
@@ -2138,16 +2204,18 @@ fun matchesColorFilter(product: TileProduct, selectedColor: String): Boolean {
         "blanc" -> normColorName.startsWith("blanc") || "blanc" in words || "blanche" in words || "white" in words
         "blanc marbre" -> ("blanc" in words || "white" in words) &&
             ("marbre" in words || "statuario" in words || "calacatta" in words || "carrara" in words)
+        "blanc dore" -> ("blanc" in words || "white" in words) && ("dore" in words || "gold" in words)
         "noir" -> normColorName.startsWith("noir") || "noir" in words || "noire" in words || "black" in words
+        "noir marbre" -> ("noir" in words || "black" in words) && ("marbre" in words || "nero" in words)
+        "noir dore" -> ("noir" in words || "black" in words) && ("dore" in words || "gold" in words)
         "rose" -> normColorName.startsWith("rose") || "rose" in words || "pink" in words
         "bleu" -> normColorName.startsWith("bleu") || "bleu" in words || "bleue" in words || "blue" in words || "azur" in words || "marine" in words
         "mauve" -> normColorName.startsWith("mauve") || "mauve" in words || "move" in words || "violet" in words
         "vert" -> normColorName.startsWith("vert") || "vert" in words || "verte" in words || "green" in words
         "dore" -> normColorName.startsWith("dore") || "dore" in words || "doree" in words || "gold" in words || "or" in words
-        "rouge" -> normColorName.startsWith("rouge") || "rouge" in words || "red" in words || "bordeaux" in words || "terracotta" in words
+        "rouge" -> normColorName.startsWith("rouge") || "rouge" in words || "red" in words || "bordeaux" in words
+        "colorado" -> normColorName.contains("colorado") || "colorado" in words || "terracotta" in words
         "jaune" -> normColorName.startsWith("jaune") || "jaune" in words || "yellow" in words || "ocre" in words
-        "mouchete" -> normColorName.startsWith("mouchete") || normColorName.startsWith("moucht") ||
-            "mouchete" in words || "mouchetee" in words || "mouchte" in words || "mouchti" in words || "granite" in words || "terrazzo" in words
         "marron" -> normColorName.startsWith("marron") || "marron" in words || "brown" in words || "bois" in words || "chocolat" in words || "chene" in words || "wenge" in words
         else -> normSel.split(' ').all { it in words }
     }
@@ -2414,15 +2482,74 @@ fun buildMotifProductsForProduct(
                 color = semanticColor,
                 colorName = source.colorName,
                 image = source.image,
-                finition = source.finition.ifBlank { "brillant" },
+                finition = "",
                 choix = "1er Choix",
-                categorie = "faience",
+                categorie = "motif",
                 description = "$motifName — Décor assorti $dimDisplay",
                 pricingUnit = "piece",
                 prixPiece = 450.0,
                 unitsPerPalette = 0
             )
         }
+    }
+}
+
+/**
+ * Builds explicitly checked motif articles (Cuisine, Douche, Mosaïque) for a newly created article.
+ * Each motif uses the model name, has NO factory/finition clutter, and is ALWAYS sold by piece.
+ */
+fun buildCheckedMotifProducts(
+    source: TileProduct,
+    checkedKinds: List<String>,
+    existingProducts: List<TileProduct>,
+    defaultMotifPrice: Double = 400.0
+): List<TileProduct> {
+    if (checkedKinds.isEmpty()) return emptyList()
+    val dimKey = normalizeDimensionKey(source.dimension)
+    if (dimKey == "30/65") return emptyList() // Pas de motif 30/65
+    val dimDisplay = formatDimensionSlash(source.dimension).ifBlank { "30/60" }
+    val baseName = extractMatchingPlintheName(source.name, source.dimension, source.usine).ifBlank { source.name.trim() }
+    val normBase = normalizeSearchText(baseName)
+    val safeSlugBase = normBase.replace(' ', '_').replace(Regex("""[^a-z0-9_]"""), "").ifBlank { "art" }
+    val safeDimSlug = dimKey.replace('/', '_')
+
+    return checkedKinds.distinct().mapNotNull { kindRaw ->
+        val kind = kindRaw.trim()
+        if (kind.isBlank()) return@mapNotNull null
+        val kindSlug = normalizeSearchText(kind).replace(' ', '_')
+        val motifName = "Motif $baseName $kind"
+        val alreadyExists = existingProducts.any { existing ->
+            normalizeDimensionKey(existing.dimension) == dimKey &&
+                normalizeSearchText(existing.name) == normalizeSearchText(motifName)
+        }
+        if (alreadyExists) return@mapNotNull null
+        val semanticColor = when {
+            kindSlug.contains("douche") -> "#0284C7"
+            kindSlug.contains("mosai") || kindSlug.contains("mozai") -> "#7C3AED"
+            else -> "#D97706"
+        }
+        val price = if (dimKey == "45/90") 600.0 else defaultMotifPrice.coerceAtLeast(0.0)
+        TileProduct(
+            id = "p_motif_${safeDimSlug}_${safeSlugBase}_${kindSlug}_${System.currentTimeMillis().toString().takeLast(4)}",
+            name = motifName,
+            usine = "",
+            dimension = dimDisplay,
+            m2Carton = 1.0,
+            pcs = 1,
+            prix = price,
+            prixAchat = 0.0,
+            stock = 0,
+            color = semanticColor,
+            colorName = source.colorName,
+            image = source.image,
+            finition = "",
+            choix = "1er Choix",
+            categorie = "motif",
+            description = "$motifName ($dimDisplay)",
+            pricingUnit = "piece",
+            prixPiece = price,
+            unitsPerPalette = 0
+        )
     }
 }
 

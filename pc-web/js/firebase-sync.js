@@ -32,11 +32,10 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 
 import {
+  DEFAULT_FIREBASE_CONFIG,
   FIRESTORE_DATABASE_ID,
   DEFAULT_ROLE_POLICIES,
   DEFAULT_USERS,
-  DEFAULT_CUSTOMERS,
-  DEFAULT_SUPPLIERS,
   DEFAULT_STORE_INFO,
   DEFAULT_SETTINGS,
   buildUserAccountPayload,
@@ -52,7 +51,6 @@ import {
   buildDepotNotificationPayload,
   buildStoreInfoPayload,
   buildAppSettingsPayload,
-  nowIso,
 } from "./pos-domain.js";
 
 const STORAGE_CONFIG_KEY = "ceramica_pc_firebase_config_v1";
@@ -60,15 +58,16 @@ const STORAGE_CONFIG_KEY = "ceramica_pc_firebase_config_v1";
 export function loadSavedFirebaseConfig() {
   try {
     const raw = localStorage.getItem(STORAGE_CONFIG_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.apiKey && parsed.authDomain && parsed.projectId) {
-      return parsed;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.apiKey && parsed.authDomain && parsed.projectId) {
+        return parsed;
+      }
     }
   } catch {
     // ignore corrupt localStorage
   }
-  return null;
+  return { ...DEFAULT_FIREBASE_CONFIG };
 }
 
 export function saveFirebaseConfig(config) {
@@ -269,43 +268,6 @@ export class FirebasePosSyncClient {
       await b.commit();
     }
 
-    const custSnap = await getDocs(query(this.colRef("customers", uid), limit(1)));
-    if (custSnap.empty) {
-      const b = writeBatch(this.db);
-      for (const c of DEFAULT_CUSTOMERS) {
-        b.set(this.itemRef("customers", c.id, uid), buildCustomerPayload(c, ts));
-      }
-      await b.commit();
-    }
-
-    const supSnap = await getDocs(query(this.colRef("suppliers", uid), limit(1)));
-    if (supSnap.empty) {
-      const b = writeBatch(this.db);
-      for (const s of DEFAULT_SUPPLIERS) {
-        b.set(this.itemRef("suppliers", s.id, uid), buildSupplierPayload(s, ts));
-      }
-      await b.commit();
-    }
-
-    const caisseSnap = await getDocs(query(this.colRef("caisse_movements", uid), limit(1)));
-    if (caisseSnap.empty) {
-      await setDoc(
-        this.itemRef("caisse_movements", "c_init", uid),
-        buildCaisseMovementPayload(
-          {
-            id: "c_init",
-            date: nowIso(),
-            type: "entree",
-            motif: "Fond de caisse ouverture",
-            montant: 50000,
-            auteur: "Walid",
-            referenceFacture: null,
-          },
-          ts
-        )
-      );
-    }
-
     const storeSnap = await getDoc(this.itemRef("store_info", "default", uid));
     if (!storeSnap.exists()) {
       await setDoc(this.itemRef("store_info", "default", uid), buildStoreInfoPayload(DEFAULT_STORE_INFO, ts));
@@ -314,26 +276,6 @@ export class FirebasePosSyncClient {
     const settingsSnap = await getDoc(this.itemRef("app_settings", "default", uid));
     if (!settingsSnap.exists()) {
       await setDoc(this.itemRef("app_settings", "default", uid), buildAppSettingsPayload(DEFAULT_SETTINGS, ts));
-    }
-
-    const prodSnap = await getDocs(query(this.colRef("products", uid), limit(1)));
-    if (prodSnap.empty) {
-      try {
-        const resp = await fetch("./data/catalog_seed.json");
-        if (resp.ok) {
-          const seedList = await resp.json();
-          for (let i = 0; i < seedList.length; i += 250) {
-            const chunk = seedList.slice(i, i + 250);
-            const b = writeBatch(this.db);
-            for (const p of chunk) {
-              b.set(this.itemRef("products", p.id, uid), buildProductPayload(p, ts));
-            }
-            await b.commit();
-          }
-        }
-      } catch {
-        // ignore if optional seed json unavailable
-      }
     }
   }
 
@@ -381,6 +323,18 @@ export class FirebasePosSyncClient {
         id,
         pricingUnit: d.pricingUnit || "carton",
         prixPiece: Number(d.prixPiece) || 0,
+        unitsPerPalette: Number(d.unitsPerPalette) || 0,
+        hasDuoTone: Boolean(d.hasDuoTone),
+        tone1Name: d.tone1Name || "",
+        tone1Hex: d.tone1Hex || "",
+        tone2Name: d.tone2Name || "",
+        tone2Hex: d.tone2Hex || "",
+        finitions: d.finition
+          ? String(d.finition)
+              .split(/[,/+]+/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [],
       }),
       handlers.onProducts
     );
@@ -393,7 +347,12 @@ export class FirebasePosSyncClient {
 
     watchCollection(
       "customers",
-      (id, d) => ({ ...d, id }),
+      (id, d) => ({
+        ...d,
+        id,
+        isFavorite: Boolean(d.isFavorite ?? d.favorite),
+        tier: d.tier || "standard",
+      }),
       (list) => handlers.onCustomers(list.sort((a, b) => String(a.nom).localeCompare(String(b.nom))))
     );
 
@@ -481,6 +440,12 @@ export class FirebasePosSyncClient {
     const ref = this.itemRef("products", product.id);
     const createdAt = await this.resolveCreatedAt(ref);
     await setDoc(ref, buildProductPayload(product, serverTimestamp(), createdAt));
+  }
+
+  async deleteProduct(productId) {
+    const ref = this.itemRef("products", productId);
+    await deleteDoc(ref);
+    this.createdAtCache.delete(ref.path);
   }
 
   async adjustProductStockDelta(productId, delta) {
@@ -590,6 +555,12 @@ export class FirebasePosSyncClient {
     await setDoc(ref, buildCustomerPayload(customer, serverTimestamp(), createdAt));
   }
 
+  async deleteCustomer(customerId) {
+    const ref = this.itemRef("customers", customerId);
+    await deleteDoc(ref);
+    this.createdAtCache.delete(ref.path);
+  }
+
   async payCustomerDebt(updatedCustomer, caisseMovement) {
     const ts = serverTimestamp();
     const custRef = this.itemRef("customers", updatedCustomer.id);
@@ -607,6 +578,12 @@ export class FirebasePosSyncClient {
     const ref = this.itemRef("suppliers", supplier.id);
     const createdAt = await this.resolveCreatedAt(ref);
     await setDoc(ref, buildSupplierPayload(supplier, serverTimestamp(), createdAt));
+  }
+
+  async deleteSupplier(supplierId) {
+    const ref = this.itemRef("suppliers", supplierId);
+    await deleteDoc(ref);
+    this.createdAtCache.delete(ref.path);
   }
 
   async commitSupplierMovement(updatedSupplier, supplierMovement, caisseMovement = null) {

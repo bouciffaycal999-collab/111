@@ -1,6 +1,7 @@
 // Casaceram POS — Local Hotspot / Wi-Fi LAN Sync HTTP Server
 package com.example.util
 
+import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.example.data.repository.LanSyncMergeSummary
@@ -12,7 +13,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -38,7 +41,8 @@ class LocalLanSyncServer(
     private val repository: PosRepository,
     val port: Int = DEFAULT_PORT,
     private val onPeerSynced: (LanSyncMergeSummary) -> Unit = {},
-    private val onError: (String) -> Unit = {}
+    private val onError: (String) -> Unit = {},
+    private val context: Context? = null
 ) {
     private var scope: CoroutineScope? = null
     private var acceptJob: Job? = null
@@ -107,7 +111,9 @@ class LocalLanSyncServer(
                 return
             }
             val method = requestParts[0].uppercase(Locale.US)
-            val rawPath = requestParts[1].substringBefore("?")
+            val fullTarget = requestParts[1]
+            val rawPath = fullTarget.substringBefore("?")
+            val rawQuery = fullTarget.substringAfter("?", "")
 
             val headers = mutableMapOf<String, String>()
             for (i in 1 until lines.size) {
@@ -189,6 +195,52 @@ class LocalLanSyncServer(
                     writeJsonResponse(output, 200, "OK", allowedOrigin, freshJson)
                 }
 
+                method == "GET" && rawPath == "/api/archives" -> {
+                    val ctx = context
+                    val arr = JSONArray()
+                    if (ctx != null) {
+                        DailyArchivePdfManager.listArchivedPdfs(ctx).forEach { info ->
+                            arr.put(
+                                JSONObject().apply {
+                                    put("relativePath", info.relativePath)
+                                    put("fileName", info.fileName)
+                                    put("dayFolder", info.dayFolder)
+                                    put("category", info.category)
+                                    put("sizeBytes", info.sizeBytes)
+                                    put("lastModifiedMs", info.lastModifiedMs)
+                                }
+                            )
+                        }
+                    }
+                    val resp = JSONObject().apply {
+                        put("ok", true)
+                        put("archives", arr)
+                    }.toString()
+                    writeJsonResponse(output, 200, "OK", allowedOrigin, resp)
+                }
+
+                method == "GET" && rawPath == "/api/archives/pdf" -> {
+                    val ctx = context
+                    val relPath = rawQuery.split("&")
+                        .mapNotNull { kv ->
+                            val idx = kv.indexOf('=')
+                            if (idx > 0 && kv.substring(0, idx) == "path") {
+                                runCatching { URLDecoder.decode(kv.substring(idx + 1), "UTF-8") }.getOrNull()
+                            } else null
+                        }
+                        .firstOrNull()
+                        .orEmpty()
+                    val file = if (ctx != null && relPath.isNotBlank()) {
+                        DailyArchivePdfManager.resolveArchiveFile(ctx, relPath)
+                    } else null
+                    if (file == null) {
+                        writeJsonResponse(output, 404, "Not Found", allowedOrigin, """{"ok":false,"error":"Archive PDF introuvable"}""")
+                    } else {
+                        val bytes = file.readBytes()
+                        writeBinaryResponse(output, 200, "OK", "application/pdf", file.name, allowedOrigin, bytes)
+                    }
+                }
+
                 else -> {
                     writeJsonResponse(output, 404, "Not Found", allowedOrigin, """{"ok":false,"error":"Not found"}""")
                 }
@@ -242,6 +294,32 @@ class LocalLanSyncServer(
         val sb = StringBuilder()
         sb.append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
         sb.append("Content-Type: application/json; charset=utf-8\r\n")
+        sb.append("Content-Length: ").append(bytes.size).append("\r\n")
+        sb.append("Cache-Control: no-store\r\n")
+        if (allowedOrigin != null) {
+            sb.append("Access-Control-Allow-Origin: ").append(allowedOrigin).append("\r\n")
+            sb.append("Vary: Origin\r\n")
+        }
+        sb.append("Connection: close\r\n\r\n")
+        output.write(sb.toString().toByteArray(StandardCharsets.ISO_8859_1))
+        output.write(bytes)
+        output.flush()
+    }
+
+    private fun writeBinaryResponse(
+        output: OutputStream,
+        status: Int,
+        reason: String,
+        contentType: String,
+        fileName: String,
+        allowedOrigin: String?,
+        bytes: ByteArray
+    ) {
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
+        sb.append("Content-Type: ").append(contentType).append("\r\n")
+        sb.append("Content-Disposition: inline; filename=\"").append(safeName).append("\"\r\n")
         sb.append("Content-Length: ").append(bytes.size).append("\r\n")
         sb.append("Cache-Control: no-store\r\n")
         if (allowedOrigin != null) {

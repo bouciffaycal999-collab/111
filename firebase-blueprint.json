@@ -1,164 +1,216 @@
 {
   "entities": {
-    "DeliveryNote": {
-      "title": "DeliveryNote",
-      "description": "A client delivery note listing paid articles waiting to be handed over at the depot.",
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated POS owner profile.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID."
-        },
-        "clientName": {
-          "type": "string",
-          "description": "Optional client display name."
-        },
-        "clientPhone": {
-          "type": "string",
-          "description": "Optional client phone number."
-        },
-        "clientAddress": {
-          "type": "string",
-          "description": "Optional client delivery address or depot remark."
-        },
-        "items": {
-          "type": "array",
-          "description": "Bounded list (1..50) of paid article objects ({lineId, text, delivered, deliveredAtMs})."
-        },
-        "completed": {
-          "type": "boolean",
-          "description": "True when every article in items has been checked off as delivered."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Immutable creation server timestamp (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Last modification server timestamp (FieldValue.serverTimestamp())."
-        }
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "clientName", "clientPhone", "clientAddress", "items", "completed", "createdAt", "updatedAt"]
+      "required": ["uid", "createdAt", "updatedAt"]
     },
-    "RestockNote": {
-      "title": "RestockNote",
-      "description": "An almost-sold-out depot article to order/purchase, checked off once bought.",
+    "Product": {
+      "title": "Product",
+      "description": "Ceramic tile or accessory article in depot catalog.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID."
-        },
-        "articleName": {
-          "type": "string",
-          "description": "Name or reference of the article to order."
-        },
-        "quantityNote": {
-          "type": "string",
-          "description": "Optional target quantity or supplier note."
-        },
-        "urgent": {
-          "type": "boolean",
-          "description": "True if the article is critically low or out of stock."
-        },
-        "purchased": {
-          "type": "boolean",
-          "description": "True once the user checks off the item as purchased/ordered."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Immutable creation server timestamp (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Last modification server timestamp (FieldValue.serverTimestamp())."
-        }
+        "name": { "type": "string" },
+        "usine": { "type": "string" },
+        "dimension": { "type": "string" },
+        "m2Carton": { "type": "number" },
+        "pcs": { "type": "integer" },
+        "prix": { "type": "number" },
+        "prixAchat": { "type": "number" },
+        "prixPiece": { "type": "number" },
+        "prixGros": { "type": "number" },
+        "stock": { "type": "integer" },
+        "color": { "type": "string" },
+        "colorName": { "type": "string" },
+        "image": { "type": "string" },
+        "finition": { "type": "string" },
+        "choix": { "type": "string" },
+        "categorie": { "type": "string" },
+        "description": { "type": "string" },
+        "pricingUnit": { "type": "string", "enum": ["carton", "piece"] },
+        "unitsPerPalette": { "type": "integer" },
+        "hasDuoTone": { "type": "boolean" },
+        "tone1Name": { "type": "string" },
+        "tone1Hex": { "type": "string" },
+        "tone2Name": { "type": "string" },
+        "tone2Hex": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "articleName", "quantityNote", "urgent", "purchased", "createdAt", "updatedAt"]
+      "required": ["name", "dimension", "m2Carton", "pcs", "prix", "stock", "pricingUnit", "createdAt", "updatedAt"]
     },
-    "JournalEntry": {
-      "title": "JournalEntry",
-      "description": "Daily history record created automatically when a client article is delivered or a restock article is purchased.",
+    "Invoice": {
+      "title": "Invoice",
+      "description": "POS sale invoice, devis, or avoir.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID."
-        },
-        "entryType": {
-          "type": "string",
-          "enum": ["DELIVERY", "PURCHASE"],
-          "description": "Whether this log entry records a client delivery or a depot restock purchase."
-        },
-        "articleText": {
-          "type": "string",
-          "description": "Description and quantity of the article delivered or purchased."
-        },
-        "quantityNote": {
-          "type": "string",
-          "description": "Optional extra quantity or remark."
-        },
-        "clientName": {
-          "type": "string",
-          "description": "Optional client name (for DELIVERY entries)."
-        },
-        "clientPhone": {
-          "type": "string",
-          "description": "Optional client phone (for DELIVERY entries)."
-        },
-        "clientAddress": {
-          "type": "string",
-          "description": "Optional client address (for DELIVERY entries)."
-        },
-        "sourceNoteId": {
-          "type": "string",
-          "description": "Document ID of the originating delivery or restock note."
-        },
-        "sourceLineId": {
-          "type": "string",
-          "description": "Line ID inside the originating delivery note (empty for restock)."
-        },
-        "dayKey": {
-          "type": "string",
-          "description": "Local calendar day key in yyyy-MM-dd format for grouping."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Immutable completion server timestamp (FieldValue.serverTimestamp())."
-        }
+        "reference": { "type": "string" },
+        "date": { "type": "string" },
+        "vendeur": { "type": "string" },
+        "magasin": { "type": "string" },
+        "client": { "type": "object" },
+        "articles": { "type": "array" },
+        "lignesLibres": { "type": "array" },
+        "totalBrut": { "type": "number" },
+        "remise": { "type": "number" },
+        "totalNet": { "type": "number" },
+        "montantPaye": { "type": "number" },
+        "resteAPayer": { "type": "number" },
+        "modePaiement": { "type": "string" },
+        "statut": { "type": "string" },
+        "notes": { "type": "string" },
+        "vendeurTel": { "type": "string" },
+        "hidePrices": { "type": "boolean" },
+        "hideDetails": { "type": "boolean" },
+        "whatsappSentBeforePrint": { "type": "boolean" },
+        "destination": { "type": "string" },
+        "deductionRetour": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "entryType",
-        "articleText",
-        "quantityNote",
-        "clientName",
-        "clientPhone",
-        "clientAddress",
-        "sourceNoteId",
-        "sourceLineId",
-        "dayKey",
-        "createdAt"
-      ]
+      "required": ["reference", "date", "client", "articles", "totalNet", "montantPaye", "resteAPayer", "statut", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Client record with credit balance and favorite flag.",
+      "type": "object",
+      "properties": {
+        "nom": { "type": "string" },
+        "tel": { "type": "string" },
+        "adresse": { "type": "string" },
+        "dette": { "type": "number" },
+        "totalAchats": { "type": "number" },
+        "tier": { "type": "string" },
+        "favorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nom", "dette", "totalAchats", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Factory/supplier record with balance.",
+      "type": "object",
+      "properties": {
+        "nom": { "type": "string" },
+        "contact": { "type": "string" },
+        "tel": { "type": "string" },
+        "adresse": { "type": "string" },
+        "usineRepresentee": { "type": "string" },
+        "soldeDette": { "type": "number" },
+        "totalAchats": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nom", "soldeDette", "totalAchats", "createdAt", "updatedAt"]
+    },
+    "SupplierMovement": {
+      "title": "SupplierMovement",
+      "description": "Supplier payment or invoice movement.",
+      "type": "object",
+      "properties": {
+        "supplierId": { "type": "string" },
+        "date": { "type": "string" },
+        "type": { "type": "string", "enum": ["versement", "achat"] },
+        "montant": { "type": "number" },
+        "motif": { "type": "string" },
+        "pieceJointeRef": { "type": "string" },
+        "auteur": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["supplierId", "date", "type", "montant", "motif", "createdAt", "updatedAt"]
+    },
+    "CaisseMovement": {
+      "title": "CaisseMovement",
+      "description": "Cash register entry or expense.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string" },
+        "type": { "type": "string", "enum": ["entree", "sortie"] },
+        "motif": { "type": "string" },
+        "montant": { "type": "number" },
+        "auteur": { "type": "string" },
+        "referenceFacture": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "type", "motif", "montant", "createdAt", "updatedAt"]
+    },
+    "FactoryPackagingRule": {
+      "title": "FactoryPackagingRule",
+      "description": "Remembered m2/carton, pcs/carton, and palette size per factory and dimension.",
+      "type": "object",
+      "properties": {
+        "ruleKey": { "type": "string" },
+        "usine": { "type": "string" },
+        "dimension": { "type": "string" },
+        "m2Carton": { "type": "number" },
+        "pcsPerCarton": { "type": "integer" },
+        "unitsPerPalette": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ruleKey", "m2Carton", "createdAt", "updatedAt"]
+    },
+    "StoreInfo": {
+      "title": "StoreInfo",
+      "description": "Store header & WhatsApp metadata.",
+      "type": "object",
+      "properties": {
+        "nom": { "type": "string" },
+        "adresse": { "type": "string" },
+        "tel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nom", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
-    "/users/{userId}/deliveryNotes/{noteId}": {
-      "schema": { "$ref": "#/entities/DeliveryNote" },
-      "description": "Per-user client delivery notes with paid articles checklist."
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authenticated user root document."
     },
-    "/users/{userId}/restockNotes/{noteId}": {
-      "schema": { "$ref": "#/entities/RestockNote" },
-      "description": "Per-user depot restock / purchase notes."
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Real-time synced ceramic catalog and depot stock."
     },
-    "/users/{userId}/journalEntries/{entryId}": {
-      "schema": { "$ref": "#/entities/JournalEntry" },
-      "description": "Per-user daily history journal of delivered and purchased articles."
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Real-time synced POS invoices."
+    },
+    "/users/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Real-time synced customers and credit balances."
+    },
+    "/users/{userId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Real-time synced suppliers."
+    },
+    "/users/{userId}/supplier_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/SupplierMovement" },
+      "description": "Real-time synced supplier payments and invoices."
+    },
+    "/users/{userId}/caisse_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/CaisseMovement" },
+      "description": "Real-time synced caisse movements."
+    },
+    "/users/{userId}/factory_packaging/{ruleId}": {
+      "schema": { "$ref": "#/entities/FactoryPackagingRule" },
+      "description": "Per-factory x dimension colisage memory."
+    },
+    "/users/{userId}/store_info/{docId}": {
+      "schema": { "$ref": "#/entities/StoreInfo" },
+      "description": "Store header information."
     }
   }
 }

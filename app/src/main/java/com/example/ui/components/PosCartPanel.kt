@@ -122,7 +122,8 @@ private enum class CartInlineEditField {
     PIECE_PRICE,
     METERS_WANTED,
     CARTONS_DIRECT,
-    PIECES_DIRECT
+    PIECES_DIRECT,
+    COLISAGE_M2
 }
 
 private val cartCleanFmt = DecimalFormat("0.##", DecimalFormatSymbols(Locale.US))
@@ -227,6 +228,7 @@ fun PosCartPanel(
                 val p = if (item.isSoldByPiece && item.cartons == 0) item.pieces else item.pieces.coerceAtLeast(item.cartons)
                 p.coerceAtLeast(1).toString()
             }
+            CartInlineEditField.COLISAGE_M2 -> fmtCartNum(item.m2Carton.coerceAtLeast(0.01))
         }
         inlineEditItemId = item.id
         inlineEditField = field
@@ -282,6 +284,14 @@ fun PosCartPanel(
                     onUpdateCartItemDirect(
                         item.id, item.name, nextPcs, 0,
                         item.m2Carton, item.pcs, item.prixUnitaire, item.prixPiece
+                    )
+                }
+            }
+            CartInlineEditField.COLISAGE_M2 -> {
+                if (parsed > 0.01) {
+                    onUpdateCartItemDirect(
+                        item.id, item.name, item.cartons, item.pieces,
+                        parsed, item.pcs, item.prixUnitaire, item.prixPiece
                     )
                 }
             }
@@ -764,14 +774,52 @@ fun PosCartPanel(
                                     }
                                 }
 
-                                // ROW 3: Tappable Unit Price Pill + BIG EMERALD LINE SUBTOTAL
+                                // ROW 3: Tappable Unit Price Pill + Editable m²/crt Pill + BIG EMERALD LINE SUBTOTAL
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Surface(
-                                        onClick = { if (canEditThisPrice) startInlineEdit(item, CartInlineEditField.UNIT_PRICE) },
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (isStandardTileRow) {
+                                            val isEditingColisage = inlineEditItemId == item.id && inlineEditField == CartInlineEditField.COLISAGE_M2
+                                            Surface(
+                                                onClick = { startInlineEdit(item, CartInlineEditField.COLISAGE_M2) },
+                                                modifier = Modifier
+                                                    .heightIn(min = 40.dp)
+                                                    .testTag("cart_inline_colisage_btn_${item.id}"),
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (isEditingColisage) Yellow950 else Slate950,
+                                                border = BorderStroke(
+                                                    if (isEditingColisage) 2.dp else 1.2.dp,
+                                                    if (isEditingColisage) Yellow400 else Yellow500.copy(alpha = 0.65f)
+                                                )
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "${fmtCartNum(item.m2Carton)} m²/c",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = Yellow300,
+                                                        fontWeight = FontWeight.Black
+                                                    )
+                                                    Icon(
+                                                        Icons.Default.Edit,
+                                                        contentDescription = "Modifier m² par carton",
+                                                        tint = Yellow400,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = { if (canEditThisPrice) startInlineEdit(item, CartInlineEditField.UNIT_PRICE) },
                                         enabled = canEditThisPrice,
                                         modifier = Modifier
                                             .heightIn(min = 40.dp)
@@ -808,6 +856,7 @@ fun PosCartPanel(
                                                 )
                                             }
                                         }
+                                    }
                                     }
 
                                     Text(
@@ -1077,7 +1126,8 @@ fun PosCartPanel(
                 val allowDecimal = inlineEditField in setOf(
                     CartInlineEditField.METERS_WANTED,
                     CartInlineEditField.UNIT_PRICE,
-                    CartInlineEditField.PIECE_PRICE
+                    CartInlineEditField.PIECE_PRICE,
+                    CartInlineEditField.COLISAGE_M2
                 )
                 val quickChips = when (inlineEditField) {
                     CartInlineEditField.METERS_WANTED -> listOf("+1" to 1.0, "+5" to 5.0, "+10" to 10.0, "+20" to 20.0)
@@ -1085,12 +1135,14 @@ fun PosCartPanel(
                     CartInlineEditField.PIECES_DIRECT -> listOf("+1" to 1.0, "+5" to 5.0, "+10" to 10.0, "+20" to 20.0)
                     CartInlineEditField.UNIT_PRICE,
                     CartInlineEditField.PIECE_PRICE -> listOf("+50" to 50.0, "+100" to 100.0, "-50" to -50.0)
+                    CartInlineEditField.COLISAGE_M2 -> listOf("+0.01" to 0.01, "+0.1" to 0.1, "-0.01" to -0.01)
                 }
 
                 val editLabel = when (inlineEditField) {
                     CartInlineEditField.METERS_WANTED -> "Saisir Surface voulue (m²)"
                     CartInlineEditField.CARTONS_DIRECT -> "Saisir Nombre de Cartons"
                     CartInlineEditField.PIECES_DIRECT -> if (isBagRow) "Saisir Nombre de Sacs" else "Saisir Nombre de Pièces"
+                    CartInlineEditField.COLISAGE_M2 -> "Corriger m² / Carton"
                     CartInlineEditField.PIECE_PRICE -> "Prix / Pièce (DA)"
                     CartInlineEditField.UNIT_PRICE -> when {
                         isBagRow -> "Prix / Sac (DA)"
@@ -1129,6 +1181,11 @@ fun PosCartPanel(
                         val unitRate = if (isPieceOnlyRow && editItem.prixPiece > 0.0) editItem.prixPiece else editItem.prixUnitaire
                         val unitWord = if (isBagRow) "sacs" else "pcs"
                         "$p $unitWord • ${formatDa(p * unitRate)}"
+                    }
+                    CartInlineEditField.COLISAGE_M2 -> {
+                        val newM2Ctn = parsedVal.coerceAtLeast(0.01)
+                        val nextM2 = round(editItem.cartons * newM2Ctn * 100.0) / 100.0
+                        "${editItem.cartons} ctn × ${fmtCartNum(newM2Ctn)} = ${formatM2(nextM2)} m² • ${formatDa(nextM2 * editItem.prixUnitaire)}"
                     }
                     CartInlineEditField.UNIT_PRICE,
                     CartInlineEditField.PIECE_PRICE -> "${inlineEditValue.ifBlank { "0" }} DA"

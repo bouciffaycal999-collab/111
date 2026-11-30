@@ -27,19 +27,26 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +110,8 @@ fun CustomersScreen(
     customers: List<Customer>,
     onSaveCustomer: (Customer) -> Unit,
     onPayDebt: (String, Double) -> Unit,
+    onDeleteCustomer: ((String) -> Unit)? = null,
+    onToggleFavorite: ((String) -> Unit)? = null,
     invoices: List<Invoice> = emptyList(),
     lastVersementReceipt: VersementReceipt? = null,
     storeInfo: StoreInfo = PosSeeds.DEFAULT_STORE_INFO,
@@ -111,11 +120,15 @@ fun CustomersScreen(
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
     var repayTarget by remember { mutableStateOf<Customer?>(null) }
+    var editingCustomer by remember { mutableStateOf<Customer?>(null) }
+    var deleteConfirmCustomer by remember { mutableStateOf<Customer?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
 
     val filtered = remember(customers, search) {
         val q = search.trim().lowercase()
-        customers.filter { q.isEmpty() || it.nom.lowercase().contains(q) || it.tel.contains(q) }
+        customers
+            .filter { q.isEmpty() || it.nom.lowercase().contains(q) || it.tel.contains(q) }
+            .sortedWith(compareByDescending<Customer> { it.isFavorite }.thenBy { it.nom.lowercase() })
     }
 
     Column(modifier = Modifier.fillMaxSize().background(Slate950)) {
@@ -157,6 +170,19 @@ fun CustomersScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    if (onToggleFavorite != null) {
+                                        IconButton(
+                                            onClick = { onToggleFavorite(c.id) },
+                                            modifier = Modifier.size(34.dp).testTag("customer_fav_btn_${c.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (c.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                                                contentDescription = if (c.isFavorite) "Retirer des favoris" else "Ajouter aux favoris",
+                                                tint = if (c.isFavorite) BannerGold else Slate400,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                     Text(c.nom, style = MaterialTheme.typography.titleMedium, color = Slate100, fontWeight = FontWeight.Black)
                                     val tierLabel = c.tier.ifBlank { "Particulier" }
                                     val isPro = !tierLabel.equals("Particulier", ignoreCase = true)
@@ -233,6 +259,20 @@ fun CustomersScreen(
                                     Icon(Icons.Default.Share, contentDescription = null, tint = Emerald400, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("WhatsApp", color = Emerald400, fontWeight = FontWeight.Black)
+                                }
+                            }
+                            IconButton(
+                                onClick = { editingCustomer = c },
+                                modifier = Modifier.size(44.dp).testTag("customer_edit_btn_${c.id}")
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = "Modifier client", tint = Cyan400, modifier = Modifier.size(20.dp))
+                            }
+                            if (onDeleteCustomer != null) {
+                                IconButton(
+                                    onClick = { deleteConfirmCustomer = c },
+                                    modifier = Modifier.size(44.dp).testTag("customer_delete_btn_${c.id}")
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Supprimer client", tint = Rose400, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
@@ -359,13 +399,50 @@ fun CustomersScreen(
         }
     }
 
-    if (showAddDialog) {
-        BackHandler { showAddDialog = false }
-        var nom by remember { mutableStateOf("") }
-        var tel by remember { mutableStateOf("") }
-        var adr by remember { mutableStateOf("") }
-        var tier by remember { mutableStateOf("Particulier") }
-        Dialog(onDismissRequest = { showAddDialog = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    deleteConfirmCustomer?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirmCustomer = null },
+            containerColor = Slate900,
+            titleContentColor = OnDark,
+            textContentColor = Slate100,
+            title = { Text("Supprimer ce client ?", fontWeight = FontWeight.Black) },
+            text = { Text("Voulez-vous supprimer \"${target.nom}\" définitivement ?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteCustomer?.invoke(target.id)
+                        deleteConfirmCustomer = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark),
+                    modifier = Modifier.testTag("confirm_delete_customer_btn")
+                ) { Text("Supprimer", fontWeight = FontWeight.Black) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmCustomer = null }) {
+                    Text("Annuler", color = Slate400)
+                }
+            }
+        )
+    }
+
+    if (showAddDialog || editingCustomer != null) {
+        val editTarget = editingCustomer
+        BackHandler {
+            showAddDialog = false
+            editingCustomer = null
+        }
+        var nom by remember(editTarget?.id) { mutableStateOf(editTarget?.nom ?: "") }
+        var tel by remember(editTarget?.id) { mutableStateOf(editTarget?.tel ?: "") }
+        var adr by remember(editTarget?.id) { mutableStateOf(editTarget?.adresse ?: "") }
+        var tier by remember(editTarget?.id) { mutableStateOf(editTarget?.tier?.ifBlank { "Particulier" } ?: "Particulier") }
+        var isFav by remember(editTarget?.id) { mutableStateOf(editTarget?.isFavorite ?: false) }
+        Dialog(
+            onDismissRequest = {
+                showAddDialog = false
+                editingCustomer = null
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
             Surface(
                 modifier = Modifier.fillMaxWidth().widthIn(max = 500.dp).padding(14.dp),
                 shape = RoundedCornerShape(22.dp),
@@ -379,9 +456,17 @@ fun CustomersScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Nouveau Client", style = MaterialTheme.typography.titleLarge, color = BannerGold, fontWeight = FontWeight.Black)
+                            Text(
+                                text = if (editTarget != null) "Modifier Client" else "Nouveau Client",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = BannerGold,
+                                fontWeight = FontWeight.Black
+                            )
                             Button(
-                                onClick = { showAddDialog = false },
+                                onClick = {
+                                    showAddDialog = false
+                                    editingCustomer = null
+                                },
                                 modifier = Modifier.height(42.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
@@ -391,6 +476,31 @@ fun CustomersScreen(
                     ClearableOutlinedTextField(value = nom, onValueChange = { nom = it }, label = { Text("Nom complet") }, modifier = Modifier.fillMaxWidth())
                     ClearableOutlinedTextField(value = tel, onValueChange = { tel = it }, label = { Text("Téléphone") }, modifier = Modifier.fillMaxWidth())
                     ClearableOutlinedTextField(value = adr, onValueChange = { adr = it }, label = { Text("Adresse") }, modifier = Modifier.fillMaxWidth())
+                    Surface(
+                        onClick = { isFav = !isFav },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isFav) Amber950 else Slate850,
+                        border = BorderStroke(1.dp, if (isFav) BannerGold else Slate700),
+                        modifier = Modifier.fillMaxWidth().testTag("client_fav_toggle_dialog")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isFav) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = null,
+                                tint = if (isFav) BannerGold else Slate400
+                            )
+                            Text(
+                                text = if (isFav) "Client Favori (affiché au panier)" else "Marquer comme Client Favori",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isFav) Amber300 else Slate100,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text("Tarif client :", style = MaterialTheme.typography.labelMedium, color = Slate400, fontWeight = FontWeight.Bold)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -417,15 +527,36 @@ fun CustomersScreen(
                     Button(
                         onClick = {
                             if (nom.isNotBlank()) {
-                                onSaveCustomer(Customer("c_${UUID.randomUUID().toString().take(6)}", nom.trim(), tel.trim(), adr.trim(), 0.0, 0.0, tier))
+                                val updated = if (editTarget != null) {
+                                    editTarget.copy(
+                                        nom = nom.trim(),
+                                        tel = tel.trim(),
+                                        adresse = adr.trim(),
+                                        tier = tier,
+                                        isFavorite = isFav
+                                    )
+                                } else {
+                                    Customer(
+                                        id = "c_${UUID.randomUUID().toString().take(6)}",
+                                        nom = nom.trim(),
+                                        tel = tel.trim(),
+                                        adresse = adr.trim(),
+                                        dette = 0.0,
+                                        totalAchats = 0.0,
+                                        tier = tier,
+                                        isFavorite = isFav
+                                    )
+                                }
+                                onSaveCustomer(updated)
                                 showAddDialog = false
+                                editingCustomer = null
                             }
                         },
                         enabled = nom.isNotBlank(),
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
-                    ) { Text("Créer Client", fontWeight = FontWeight.Black) }
+                    ) { Text(if (editTarget != null) "Enregistrer" else "Créer Client", fontWeight = FontWeight.Black) }
                 }
             }
         }
@@ -450,6 +581,7 @@ fun SuppliersScreen(
     suppliers: List<Supplier>,
     movements: List<SupplierMovement>,
     onSaveSupplier: (Supplier) -> Unit,
+    onDeleteSupplier: ((String) -> Unit)? = null,
     onRecordVersement: (String, Double, String, String?) -> Unit,
     onRecordInvoice: (String, Double, String, String?) -> Unit,
     onRecordInvoiceWithPaid: ((String, Double, String, String?, Double) -> Unit)? = null,
@@ -462,6 +594,8 @@ fun SuppliersScreen(
     var factureTarget by remember { mutableStateOf<Supplier?>(null) }
     var arrivageTarget by remember { mutableStateOf<Supplier?>(null) }
     var historyTarget by remember { mutableStateOf<Supplier?>(null) }
+    var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
+    var deleteConfirmSupplier by remember { mutableStateOf<Supplier?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
 
     val filtered = remember(suppliers, search) {
@@ -486,6 +620,10 @@ fun SuppliersScreen(
             { arrivageTarget = it }
         } else null,
         onHistory = { historyTarget = it },
+        onEditSupplier = { editingSupplier = it },
+        onDeleteSupplier = if (onDeleteSupplier != null) {
+            { deleteConfirmSupplier = it }
+        } else null,
         context = context
     )
 
@@ -612,13 +750,49 @@ fun SuppliersScreen(
         }
     }
 
-    if (showAddDialog) {
-        BackHandler { showAddDialog = false }
-        var nom by remember { mutableStateOf("") }
-        var usine by remember { mutableStateOf("") }
-        var contact by remember { mutableStateOf("") }
-        var tel by remember { mutableStateOf("") }
-        Dialog(onDismissRequest = { showAddDialog = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    deleteConfirmSupplier?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirmSupplier = null },
+            containerColor = Slate900,
+            titleContentColor = OnDark,
+            textContentColor = Slate100,
+            title = { Text("Supprimer ce fournisseur ?", fontWeight = FontWeight.Black) },
+            text = { Text("Voulez-vous supprimer \"${target.nom}\" définitivement ?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSupplier?.invoke(target.id)
+                        deleteConfirmSupplier = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark),
+                    modifier = Modifier.testTag("confirm_delete_supplier_btn")
+                ) { Text("Supprimer", fontWeight = FontWeight.Black) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmSupplier = null }) {
+                    Text("Annuler", color = Slate400)
+                }
+            }
+        )
+    }
+
+    if (showAddDialog || editingSupplier != null) {
+        val editTarget = editingSupplier
+        BackHandler {
+            showAddDialog = false
+            editingSupplier = null
+        }
+        var nom by remember(editTarget?.id) { mutableStateOf(editTarget?.nom ?: "") }
+        var usine by remember(editTarget?.id) { mutableStateOf(editTarget?.usineRepresentee ?: "") }
+        var contact by remember(editTarget?.id) { mutableStateOf(editTarget?.contact ?: "") }
+        var tel by remember(editTarget?.id) { mutableStateOf(editTarget?.tel ?: "") }
+        Dialog(
+            onDismissRequest = {
+                showAddDialog = false
+                editingSupplier = null
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
             Surface(
                 modifier = Modifier.fillMaxWidth().widthIn(max = 500.dp).padding(14.dp),
                 shape = RoundedCornerShape(22.dp),
@@ -632,9 +806,17 @@ fun SuppliersScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Nouveau Fournisseur", style = MaterialTheme.typography.titleLarge, color = BannerGold, fontWeight = FontWeight.Black)
+                            Text(
+                                text = if (editTarget != null) "Modifier Fournisseur" else "Nouveau Fournisseur",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = BannerGold,
+                                fontWeight = FontWeight.Black
+                            )
                             Button(
-                                onClick = { showAddDialog = false },
+                                onClick = {
+                                    showAddDialog = false
+                                    editingSupplier = null
+                                },
                                 modifier = Modifier.height(42.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
@@ -648,15 +830,26 @@ fun SuppliersScreen(
                     Button(
                         onClick = {
                             if (nom.isNotBlank()) {
-                                onSaveSupplier(Supplier("f_${UUID.randomUUID().toString().take(6)}", nom.trim(), contact.trim(), tel.trim(), "", usine.trim().ifBlank { "USINE" }, 0.0, 0.0))
+                                val updated = if (editTarget != null) {
+                                    editTarget.copy(
+                                        nom = nom.trim(),
+                                        contact = contact.trim(),
+                                        tel = tel.trim(),
+                                        usineRepresentee = usine.trim().ifBlank { "USINE" }
+                                    )
+                                } else {
+                                    Supplier("f_${UUID.randomUUID().toString().take(6)}", nom.trim(), contact.trim(), tel.trim(), "", usine.trim().ifBlank { "USINE" }, 0.0, 0.0)
+                                }
+                                onSaveSupplier(updated)
                                 showAddDialog = false
+                                editingSupplier = null
                             }
                         },
                         enabled = nom.isNotBlank(),
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
-                    ) { Text("Créer Fournisseur", fontWeight = FontWeight.Black) }
+                    ) { Text(if (editTarget != null) "Enregistrer" else "Créer Fournisseur", fontWeight = FontWeight.Black) }
                 }
             }
         }
@@ -742,6 +935,8 @@ private fun SuppliersScreenBody(
     onFacture: (Supplier) -> Unit,
     onArrivage: ((Supplier) -> Unit)? = null,
     onHistory: (Supplier) -> Unit,
+    onEditSupplier: (Supplier) -> Unit,
+    onDeleteSupplier: ((Supplier) -> Unit)? = null,
     context: android.content.Context
 ) {
     val paidBySupplier = remember(movements) {
@@ -867,7 +1062,11 @@ private fun SuppliersScreenBody(
                                 Text("Bon d'Entrée / Arrivage Stock Usine", fontWeight = FontWeight.Black)
                             }
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             OutlinedButton(
                                 onClick = { onHistory(s) },
                                 modifier = Modifier.height(44.dp),
@@ -878,14 +1077,30 @@ private fun SuppliersScreenBody(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Historique", color = Cyan400, fontWeight = FontWeight.Bold)
                             }
-                            if (s.tel.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = { openWhatsApp(context, toDzWhatsAppDigits(s.tel), "Salam ${s.nom}, CASACERAM Remchi.") },
-                                    modifier = Modifier.height(44.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.5.dp, Emerald500)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (s.tel.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = { openWhatsApp(context, toDzWhatsAppDigits(s.tel), "Salam ${s.nom}, CASACERAM Remchi.") },
+                                        modifier = Modifier.height(44.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.5.dp, Emerald500)
+                                    ) {
+                                        Text("WhatsApp", color = Emerald400, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onEditSupplier(s) },
+                                    modifier = Modifier.size(44.dp).testTag("supplier_edit_btn_${s.id}")
                                 ) {
-                                    Text("WhatsApp", color = Emerald400, fontWeight = FontWeight.Bold)
+                                    Icon(Icons.Default.Edit, contentDescription = "Modifier fournisseur", tint = Cyan400, modifier = Modifier.size(20.dp))
+                                }
+                                if (onDeleteSupplier != null) {
+                                    IconButton(
+                                        onClick = { onDeleteSupplier(s) },
+                                        modifier = Modifier.size(44.dp).testTag("supplier_delete_btn_${s.id}")
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Supprimer fournisseur", tint = Rose400, modifier = Modifier.size(20.dp))
+                                    }
                                 }
                             }
                         }

@@ -33,12 +33,17 @@ import com.example.data.model.factoryDimRuleKey
 import com.example.data.model.formatDimensionSlash
 import com.example.data.model.formatM2
 import com.example.data.model.isTile60x60
+import com.example.data.remote.CloudPosSyncManager
+import com.example.util.DailyArchivePdfManager
 import com.example.util.FullBackupPayload
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -89,6 +94,35 @@ class PosRepository(
     private val dao = db.posDao()
     private val syncRevisionCounter = AtomicLong(1L)
     val currentSyncRevision: Long get() = syncRevisionCounter.get()
+    private val cloudPushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val cloudSync: CloudPosSyncManager = CloudPosSyncManager(
+        context = context,
+        dao = dao,
+        onPackagingRuleSynced = { key, pkg ->
+            val parts = key.split("|")
+            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                rememberFactoryDimPackagingLocalOnly(parts[0], parts[1], pkg.m2Carton, pkg.pcsPerCarton, pkg.unitsPerPalette)
+            }
+        },
+        onStoreInfoSynced = { info ->
+            val current = getStoreInfoSnapshot()
+            val merged = current.copy(
+                nom = info.nom.ifBlank { current.nom },
+                adresse = info.adresse.ifBlank { current.adresse },
+                tel = info.tel.ifBlank { current.tel },
+                tel2 = info.tel2.ifBlank { current.tel2 },
+                slogan = info.slogan.ifBlank { current.slogan }
+            )
+            dao.putKv(AppKvEntity(KV_STORE_INFO, PosJsonMapper.storeInfoToJson(merged)))
+        }
+    )
+
+    private fun pushCloudAsync(block: suspend () -> Unit) {
+        cloudPushScope.launch {
+            runCatching { block() }
+        }
+    }
 
     fun bumpSyncRevision(): Long = syncRevisionCounter.incrementAndGet()
 
@@ -299,6 +333,45 @@ class PosRepository(
             fromUserMemory = true
         )
         current[key] = next
+        val root = JSONObject()
+        current.forEach { (k, rule) ->
+            root.put(
+                k,
+                JSONObject().apply {
+                    put("m2Carton", rule.m2Carton)
+                    put("pcsPerCarton", rule.pcsPerCarton)
+                    put("unitsPerPalette", rule.unitsPerPalette)
+                }
+            )
+        }
+        dao.putKv(AppKvEntity(KV_FACTORY_DIM_COLISAGE, root.toString()))
+        pushCloudAsync {
+            cloudSync.pushFactoryPackaging(key, cleanUsine, cleanDim, effectiveM2, next.pcsPerCarton, next.unitsPerPalette)
+        }
+    }
+
+    private suspend fun rememberFactoryDimPackagingLocalOnly(
+        usine: String,
+        dimension: String,
+        m2Carton: Double,
+        pcs: Int = 0,
+        unitsPerPalette: Int = 0
+    ) {
+        val cleanUsine = usine.trim()
+        val cleanDim = formatDimensionSlash(dimension)
+        if (cleanUsine.isBlank() || cleanDim.isBlank()) return
+        val effectiveM2 = if (isTile60x60(cleanDim)) 1.44 else m2Carton
+        if (effectiveM2 <= 0.0) return
+        val current = parseFactoryDimPackagingJson(dao.getKv(KV_FACTORY_DIM_COLISAGE)?.jsonValue).toMutableMap()
+        val key = factoryDimRuleKey(cleanUsine, cleanDim)
+        if (key.isBlank()) return
+        val prev = current[key]
+        current[key] = FactoryDimPackaging(
+            m2Carton = effectiveM2,
+            pcsPerCarton = if (pcs > 0) pcs else (prev?.pcsPerCarton ?: 0),
+            unitsPerPalette = if (unitsPerPalette > 0) unitsPerPalette else (prev?.unitsPerPalette ?: 0),
+            fromUserMemory = true
+        )
         val root = JSONObject()
         current.forEach { (k, rule) ->
             root.put(
@@ -767,7 +840,9 @@ class PosRepository(
         dao.adjustProductStock(productId, delta)
         markProductsTouchedLocked(listOf(productId))
         bumpSyncRevision()
-        dao.getProductsSnapshot().find { it.id == productId }?.stock
+        val updated = dao.getProductsSnapshot().find { it.id == productId }?.toModel()
+        if (updated != null) pushCloudAsync { cloudSync.pushProduct(updated) }
+        updated?.stock
     }
 
     suspend fun setProductStock(productId: String, stock: Int): Int = withContext(Dispatchers.IO) {
@@ -775,6 +850,8 @@ class PosRepository(
         dao.setProductStock(productId, safeStock)
         markProductsTouchedLocked(listOf(productId))
         bumpSyncRevision()
+        val updated = dao.getProductsSnapshot().find { it.id == productId }?.toModel()
+        if (updated != null) pushCloudAsync { cloudSync.pushProduct(updated) }
         safeStock
     }
 
@@ -782,13 +859,16 @@ class PosRepository(
         dao.upsertProduct(product.toEntity())
         markProductsTouchedLocked(listOf(product.id))
         bumpSyncRevision()
+        pushCloudAsync { cloudSync.pushProduct(product) }
     }
 
     suspend fun updateProductPhoto(productId: String, imagePath: String): Boolean = withContext(Dispatchers.IO) {
         val current = dao.getProductsSnapshot().find { it.id == productId } ?: return@withContext false
-        dao.upsertProduct(current.copy(image = imagePath.trim()))
+        val updated = current.copy(image = imagePath.trim())
+        dao.upsertProduct(updated)
         markProductsTouchedLocked(listOf(productId))
         bumpSyncRevision()
+        pushCloudAsync { cloudSync.pushProduct(updated.toModel()) }
         true
     }
 
@@ -796,6 +876,7 @@ class PosRepository(
         dao.deleteProductById(productId)
         markProductDeletedLocked(productId)
         bumpSyncRevision()
+        pushCloudAsync { cloudSync.deleteProduct(productId) }
     }
 
     // Invoices
@@ -807,9 +888,33 @@ class PosRepository(
         lateinit var createdNotification: DepotNotification
 
         val stockDeltas = mutableMapOf<String, Int>()
+        val touchedProductsForCloud = mutableListOf<TileProduct>()
         db.withTransaction {
             dao.upsertInvoice(invoice.toEntity())
-            // Inventory quantities are not tracked in Casaceram showroom mode — keep product rows untouched so best-sellers never degrade.
+            // Deduct sold stock for catalog items so Phone <-> PC stock stays live-synchronized
+            if (invoice.isRealSale) {
+                val prodMap = dao.getProductsSnapshot().associateBy { it.id }.toMutableMap()
+                invoice.articles.forEach { line ->
+                    if (line.productId.isBlank() || line.productId.startsWith("onetime_")) return@forEach
+                    val existing = prodMap[line.productId] ?: return@forEach
+                    val qtyDeduct = if (existing.pricingUnit == "piece" || line.isSoldByPiece) {
+                        if (line.pieces > 0) line.pieces else line.cartons
+                    } else {
+                        itemStockCartons(line)
+                    }
+                    if (qtyDeduct > 0) {
+                        val nextStock = (existing.stock - qtyDeduct).coerceAtLeast(0)
+                        val updatedEnt = existing.copy(stock = nextStock)
+                        dao.upsertProduct(updatedEnt)
+                        prodMap[line.productId] = updatedEnt
+                        updatedStocks[line.productId] = nextStock
+                        stockDeltas[line.productId] = -qtyDeduct
+                    }
+                }
+                updatedStocks.keys.forEach { pid ->
+                    prodMap[pid]?.toModel()?.let { touchedProductsForCloud += it }
+                }
+            }
             if (invoice.montantPaye > 0) {
                 val caisse = CaisseMovement(
                     id = "caisse_${System.currentTimeMillis()}_${shortId()}",
@@ -873,7 +978,27 @@ class PosRepository(
             dao.putKv(AppKvEntity(KV_CART, "[]"))
             dao.putKv(AppKvEntity(KV_FREE_LINES, "[]"))
         }
+        if (touchedProductsForCloud.isNotEmpty()) {
+            markProductsTouchedLocked(touchedProductsForCloud.map { it.id })
+        }
+        updatedCustomer?.let { markCustomersTouchedLocked(listOf(it.id)) }
         bumpSyncRevision()
+        pushCloudAsync {
+            cloudSync.pushInvoice(invoice)
+            touchedProductsForCloud.forEach { cloudSync.pushProduct(it) }
+            createdCaisse?.let { cloudSync.pushCaisseMovement(it) }
+            updatedCustomer?.let { cloudSync.pushCustomer(it) }
+            val storeInfo = getStoreInfoSnapshot()
+            DailyArchivePdfManager.archiveInvoicePdf(context, invoice, storeInfo)
+            DailyArchivePdfManager.generateDailyEtatDesSoldesPdf(
+                context = context,
+                storeInfo = storeInfo,
+                invoices = getInvoicesSnapshot(),
+                customers = getCustomersSnapshot(),
+                suppliers = getSuppliersSnapshot(),
+                caisseMovements = getCaisseSnapshot()
+            )
+        }
         SaleCommitResult(
             invoice = invoice,
             caisseMovement = createdCaisse,
@@ -1018,6 +1143,23 @@ class PosRepository(
             dao.putKv(AppKvEntity(KV_FREE_LINES, "[]"))
         }
 
+        updatedCustomer?.let { markCustomersTouchedLocked(listOf(it.id)) }
+        bumpSyncRevision()
+        pushCloudAsync {
+            cloudSync.pushInvoice(updatedInvoice)
+            caisseDiff?.let { cloudSync.pushCaisseMovement(it) }
+            updatedCustomer?.let { cloudSync.pushCustomer(it) }
+            val storeInfo = getStoreInfoSnapshot()
+            DailyArchivePdfManager.archiveInvoicePdf(context, updatedInvoice, storeInfo)
+            DailyArchivePdfManager.generateDailyEtatDesSoldesPdf(
+                context = context,
+                storeInfo = storeInfo,
+                invoices = getInvoicesSnapshot(),
+                customers = getCustomersSnapshot(),
+                suppliers = getSuppliersSnapshot(),
+                caisseMovements = getCaisseSnapshot()
+            )
+        }
         SaleCommitResult(
             invoice = updatedInvoice,
             caisseMovement = caisseDiff,
@@ -1038,10 +1180,35 @@ class PosRepository(
         var updatedCustomer: Customer? = null
         var notif: DepotNotification? = null
 
+        val restoredProductsForCloud = mutableListOf<TileProduct>()
+        var createdReverseCaisse: CaisseMovement? = null
         db.withTransaction {
             val inv = dao.getInvoiceById(invoiceId)?.toModel()
             if (inv != null) {
                 if (!inv.isDevis) {
+                    if (inv.isRealSale) {
+                        val prodMap = dao.getProductsSnapshot().associateBy { it.id }.toMutableMap()
+                        inv.articles.forEach { line ->
+                            if (line.productId.isBlank() || line.productId.startsWith("onetime_")) return@forEach
+                            val existing = prodMap[line.productId] ?: return@forEach
+                            val qtyRestore = if (existing.pricingUnit == "piece" || line.isSoldByPiece) {
+                                if (line.pieces > 0) line.pieces else line.cartons
+                            } else {
+                                itemStockCartons(line)
+                            }
+                            if (qtyRestore > 0) {
+                                val nextStock = (existing.stock + qtyRestore).coerceAtLeast(0)
+                                val updatedEnt = existing.copy(stock = nextStock)
+                                dao.upsertProduct(updatedEnt)
+                                prodMap[line.productId] = updatedEnt
+                                restoredStocks[line.productId] = nextStock
+                                restoredDeltas[line.productId] = qtyRestore
+                            }
+                        }
+                        restoredStocks.keys.forEach { pid ->
+                            prodMap[pid]?.toModel()?.let { restoredProductsForCloud += it }
+                        }
+                    }
                     // Reverse paid cash in Caisse so cash drawer stays 100% accurate
                     if (inv.montantPaye > 0.01) {
                         val reverseMov = CaisseMovement(
@@ -1054,6 +1221,7 @@ class PosRepository(
                             referenceFacture = inv.reference
                         )
                         dao.insertCaisseMovement(reverseMov.toEntity())
+                        createdReverseCaisse = reverseMov
                     }
                     val custId = inv.client.id
                     if (!custId.isNullOrBlank()) {
@@ -1097,6 +1265,15 @@ class PosRepository(
             }
             dao.deleteInvoiceById(invoiceId)
         }
+        if (restoredProductsForCloud.isNotEmpty()) markProductsTouchedLocked(restoredProductsForCloud.map { it.id })
+        updatedCustomer?.let { markCustomersTouchedLocked(listOf(it.id)) }
+        bumpSyncRevision()
+        pushCloudAsync {
+            cloudSync.deleteInvoice(invoiceId)
+            restoredProductsForCloud.forEach { cloudSync.pushProduct(it) }
+            createdReverseCaisse?.let { cloudSync.pushCaisseMovement(it) }
+            updatedCustomer?.let { cloudSync.pushCustomer(it) }
+        }
         DeleteInvoiceCommitResult(
             restoredProductStocks = restoredStocks,
             restoredStockDeltas = restoredDeltas,
@@ -1111,6 +1288,8 @@ class PosRepository(
             dao.putKv(AppKvEntity(KV_CART, "[]"))
             dao.putKv(AppKvEntity(KV_FREE_LINES, "[]"))
         }
+        bumpSyncRevision()
+        pushCloudAsync { cloudSync.pushInvoice(devis) }
         devis
     }
 
@@ -1412,6 +1591,13 @@ class PosRepository(
         dao.upsertCustomer(customer.toEntity())
         markCustomersTouchedLocked(listOf(customer.id))
         bumpSyncRevision()
+        pushCloudAsync { cloudSync.pushCustomer(customer) }
+    }
+
+    suspend fun deleteCustomer(customerId: String) = withContext(Dispatchers.IO) {
+        dao.deleteCustomerById(customerId)
+        bumpSyncRevision()
+        pushCloudAsync { cloudSync.deleteCustomer(customerId) }
     }
 
     suspend fun payCustomerDebt(
@@ -1496,7 +1682,34 @@ class PosRepository(
             markCustomersTouchedLocked(listOf(c.id))
             bumpSyncRevision()
         }
-        if (c != null && m != null && r != null) Triple(c, m, r) else null
+        if (c != null && m != null && r != null) {
+            pushCloudAsync {
+                cloudSync.pushCustomer(c)
+                cloudSync.pushCaisseMovement(m)
+                val storeInfo = getStoreInfoSnapshot()
+                DailyArchivePdfManager.archiveVersementPdf(context, r, storeInfo)
+                DailyArchivePdfManager.generateDailyEtatDesSoldesPdf(
+                    context = context,
+                    storeInfo = storeInfo,
+                    invoices = getInvoicesSnapshot(),
+                    customers = getCustomersSnapshot(),
+                    suppliers = getSuppliersSnapshot(),
+                    caisseMovements = getCaisseSnapshot()
+                )
+            }
+            Triple(c, m, r)
+        } else null
+    }
+
+    suspend fun generateDailyEtatDesSoldesPdfNow(): java.io.File? = withContext(Dispatchers.IO) {
+        DailyArchivePdfManager.generateDailyEtatDesSoldesPdf(
+            context = context,
+            storeInfo = getStoreInfoSnapshot(),
+            invoices = getInvoicesSnapshot(),
+            customers = getCustomersSnapshot(),
+            suppliers = getSuppliersSnapshot(),
+            caisseMovements = getCaisseSnapshot()
+        )
     }
 
     suspend fun buildFullBackupPayload(): FullBackupPayload = withContext(Dispatchers.IO) {
@@ -1541,6 +1754,14 @@ class PosRepository(
     // Suppliers
     suspend fun upsertSupplier(supplier: Supplier) = withContext(Dispatchers.IO) {
         dao.upsertSupplier(supplier.toEntity())
+        bumpSyncRevision()
+        pushCloudAsync { cloudSync.pushSupplier(supplier) }
+    }
+
+    suspend fun deleteSupplier(supplierId: String) = withContext(Dispatchers.IO) {
+        dao.deleteSupplierById(supplierId)
+        bumpSyncRevision()
+        pushCloudAsync { cloudSync.deleteSupplier(supplierId) }
     }
 
     suspend fun recordSupplierVersement(
@@ -1585,7 +1806,15 @@ class PosRepository(
         val s = updatedSup
         val sm = supMov
         val cm = caisseMov
-        if (s != null && sm != null && cm != null) Triple(s, sm, cm) else null
+        if (s != null && sm != null && cm != null) {
+            bumpSyncRevision()
+            pushCloudAsync {
+                cloudSync.pushSupplier(s)
+                cloudSync.pushSupplierMovement(sm)
+                cloudSync.pushCaisseMovement(cm)
+            }
+            Triple(s, sm, cm)
+        } else null
     }
 
     suspend fun recordSupplierInvoice(
@@ -1657,7 +1886,14 @@ class PosRepository(
         }
         val s = updatedSup
         val sm = supMov
-        if (s != null && sm != null) Pair(s, sm) else null
+        if (s != null && sm != null) {
+            bumpSyncRevision()
+            pushCloudAsync {
+                cloudSync.pushSupplier(s)
+                cloudSync.pushSupplierMovement(sm)
+            }
+            Pair(s, sm)
+        } else null
     }
 
     /**
@@ -1800,6 +2036,8 @@ class PosRepository(
         if (touchedIds.isNotEmpty()) {
             markProductsTouchedLocked(touchedIds)
             bumpSyncRevision()
+            val refreshed = dao.getProductsSnapshot().filter { it.id in touchedIds }.map { it.toModel() }
+            pushCloudAsync { refreshed.forEach { cloudSync.pushProduct(it) } }
         }
         InventoryAuditSummary(
             adjustedProducts = adjusted,
@@ -1811,10 +2049,14 @@ class PosRepository(
     // Caisse
     suspend fun addCaisseMovement(movement: CaisseMovement) = withContext(Dispatchers.IO) {
         dao.insertCaisseMovement(movement.toEntity())
+        bumpSyncRevision()
+        pushCloudAsync { cloudSync.pushCaisseMovement(movement) }
     }
 
     suspend fun saveDailyCaisseCount(count: DailyCaisseCount) = withContext(Dispatchers.IO) {
         dao.insertDailyCaisseCount(count.toEntity())
+        bumpSyncRevision()
+        pushCloudAsync { cloudSync.pushDailyCaisseCount(count) }
     }
 
     // Users & Session
@@ -1839,6 +2081,7 @@ class PosRepository(
         val json = PosJsonMapper.storeInfoToJson(info)
         if (dao.getKv(KV_STORE_INFO)?.jsonValue != json) {
             dao.putKv(AppKvEntity(KV_STORE_INFO, json))
+            pushCloudAsync { cloudSync.pushStoreInfo(info) }
         }
     }
 
@@ -2389,6 +2632,11 @@ class PosRepository(
                     put("pricingUnit", p.pricingUnit)
                     put("prixPiece", p.prixPiece)
                     put("unitsPerPalette", p.unitsPerPalette)
+                    put("hasDuoTone", p.hasDuoTone)
+                    put("tone1Name", p.tone1Name)
+                    put("tone1Hex", p.tone1Hex)
+                    put("tone2Name", p.tone2Name)
+                    put("tone2Hex", p.tone2Hex)
                     if (!stamp.isNullOrBlank()) {
                         put("updatedAt", stamp)
                         put("stockUpdatedAt", stamp)
@@ -2411,7 +2659,38 @@ class PosRepository(
                     put("adresse", c.adresse)
                     put("dette", c.dette)
                     put("totalAchats", c.totalAchats)
+                    put("isFavorite", c.isFavorite)
                     if (!cStamp.isNullOrBlank()) put("updatedAt", cStamp)
+                })
+            }
+        }
+
+        val suppliersArr = JSONArray().apply {
+            dao.getSuppliersSnapshot().forEach { s ->
+                put(JSONObject().apply {
+                    put("id", s.id)
+                    put("nom", s.nom)
+                    put("contact", s.contact)
+                    put("tel", s.tel)
+                    put("adresse", s.adresse)
+                    put("usineRepresentee", s.usineRepresentee)
+                    put("soldeDette", s.soldeDette)
+                    put("totalAchats", s.totalAchats)
+                })
+            }
+        }
+
+        val supplierMovementsArr = JSONArray().apply {
+            dao.getSupplierMovementsSnapshot().take(250).forEach { sm ->
+                put(JSONObject().apply {
+                    put("id", sm.id)
+                    put("supplierId", sm.supplierId)
+                    put("date", sm.date)
+                    put("type", sm.type)
+                    put("montant", sm.montant)
+                    put("motif", sm.motif)
+                    put("pieceJointeRef", sm.pieceJointeRef ?: JSONObject.NULL)
+                    put("auteur", sm.auteur)
                 })
             }
         }
@@ -2467,6 +2746,8 @@ class PosRepository(
             put("products", productsArr)
             put("deletedProductIds", deletedObj)
             put("customers", customersArr)
+            put("suppliers", suppliersArr)
+            put("supplierMovements", supplierMovementsArr)
             put("invoices", invoicesArr)
             put("caisseMovements", caisseArr)
         }.toString()
@@ -2596,7 +2877,12 @@ class PosRepository(
                                 categorie = nextCat,
                                 description = nextDesc,
                                 image = nextImage,
-                                unitsPerPalette = nextPal
+                                unitsPerPalette = nextPal,
+                                hasDuoTone = if (o.has("hasDuoTone")) o.optBoolean("hasDuoTone", existing.hasDuoTone) else existing.hasDuoTone,
+                                tone1Name = if (o.has("tone1Name")) o.optString("tone1Name", existing.tone1Name) else existing.tone1Name,
+                                tone1Hex = if (o.has("tone1Hex")) o.optString("tone1Hex", existing.tone1Hex) else existing.tone1Hex,
+                                tone2Name = if (o.has("tone2Name")) o.optString("tone2Name", existing.tone2Name) else existing.tone2Name,
+                                tone2Hex = if (o.has("tone2Hex")) o.optString("tone2Hex", existing.tone2Hex) else existing.tone2Hex
                             )
                             if (updated != existing) {
                                 dao.upsertProduct(updated)
@@ -2615,7 +2901,7 @@ class PosRepository(
                                 id = incomingId,
                                 name = incomingName,
                                 usine = o.optString("usine", "").trim(),
-                                dimension = incomingDim.ifBlank { "60×60" },
+                                dimension = incomingDim.ifBlank { "60/60" },
                                 m2Carton = incomingM2,
                                 pcs = o.optInt("pcs", 1).coerceAtLeast(1),
                                 prix = o.optDouble("prix", 0.0).coerceAtLeast(0.0),
@@ -2630,7 +2916,12 @@ class PosRepository(
                                 description = o.optString("description", ""),
                                 pricingUnit = o.optString("pricingUnit", "carton").ifBlank { "carton" },
                                 prixPiece = o.optDouble("prixPiece", 0.0).coerceAtLeast(0.0),
-                                unitsPerPalette = o.optInt("unitsPerPalette", 0).coerceAtLeast(0)
+                                unitsPerPalette = o.optInt("unitsPerPalette", 0).coerceAtLeast(0),
+                                hasDuoTone = o.optBoolean("hasDuoTone", false),
+                                tone1Name = o.optString("tone1Name", ""),
+                                tone1Hex = o.optString("tone1Hex", ""),
+                                tone2Name = o.optString("tone2Name", ""),
+                                tone2Hex = o.optString("tone2Hex", "")
                             ).toEntity()
                             dao.upsertProduct(newProd)
                             byId[newProd.id] = newProd
@@ -2643,7 +2934,7 @@ class PosRepository(
                 }
             }
 
-            // 3. Merge Customers (both new AND updates to existing customers like debt / tel / name)
+            // 3. Merge Customers (both new AND updates to existing customers like debt / tel / name / favorite)
             root.optJSONArray("customers")?.let { arr ->
                 val existingCustMap = dao.getCustomersSnapshot().associateBy { it.id }.toMutableMap()
                 for (i in 0 until arr.length()) {
@@ -2662,7 +2953,8 @@ class PosRepository(
                             tel = o.optString("tel", ""),
                             adresse = o.optString("adresse", ""),
                             dette = o.optDouble("dette", 0.0).coerceAtLeast(0.0),
-                            totalAchats = o.optDouble("totalAchats", 0.0).coerceAtLeast(0.0)
+                            totalAchats = o.optDouble("totalAchats", 0.0).coerceAtLeast(0.0),
+                            isFavorite = o.optBoolean("isFavorite", false)
                         ).toEntity()
                         dao.upsertCustomer(ent)
                         existingCustMap[cid] = ent
@@ -2676,7 +2968,8 @@ class PosRepository(
                                 tel = o.optString("tel", existing.tel),
                                 adresse = o.optString("adresse", existing.adresse),
                                 dette = if (o.has("dette") && !o.isNull("dette")) o.optDouble("dette", existing.dette).coerceAtLeast(0.0) else existing.dette,
-                                totalAchats = if (o.has("totalAchats") && !o.isNull("totalAchats")) o.optDouble("totalAchats", existing.totalAchats).coerceAtLeast(0.0) else existing.totalAchats
+                                totalAchats = if (o.has("totalAchats") && !o.isNull("totalAchats")) o.optDouble("totalAchats", existing.totalAchats).coerceAtLeast(0.0) else existing.totalAchats,
+                                isFavorite = if (o.has("isFavorite")) o.optBoolean("isFavorite", existing.isFavorite) else existing.isFavorite
                             )
                             if (updatedCust != existing) {
                                 dao.upsertCustomer(updatedCust)
@@ -2685,6 +2978,31 @@ class PosRepository(
                             }
                             custTsMap[cid] = nowStamp
                         }
+                    }
+                }
+            }
+
+            // 3b. Merge Suppliers
+            root.optJSONArray("suppliers")?.let { arr ->
+                val existingSupMap = dao.getSuppliersSnapshot().associateBy { it.id }
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val sid = o.optString("id").trim()
+                    val snom = o.optString("nom").trim()
+                    if (sid.isBlank() || snom.isBlank()) continue
+                    if (!existingSupMap.containsKey(sid)) {
+                        dao.upsertSupplier(
+                            Supplier(
+                                id = sid,
+                                nom = snom,
+                                contact = o.optString("contact", ""),
+                                tel = o.optString("tel", ""),
+                                adresse = o.optString("adresse", ""),
+                                usineRepresentee = o.optString("usineRepresentee", ""),
+                                soldeDette = o.optDouble("soldeDette", 0.0),
+                                totalAchats = o.optDouble("totalAchats", 0.0)
+                            ).toEntity()
+                        )
                     }
                 }
             }

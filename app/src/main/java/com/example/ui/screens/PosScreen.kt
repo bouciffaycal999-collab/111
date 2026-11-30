@@ -4239,7 +4239,10 @@ private fun CheckoutModalDialog(
                             labelColor = Slate400
                         )
                     )
-                    customers.forEach { c ->
+                    val orderedCustomers = remember(customers) {
+                        customers.sortedWith(compareByDescending<Customer> { it.isFavorite }.thenBy { it.nom.lowercase() })
+                    }
+                    orderedCustomers.forEach { c ->
                         FilterChip(
                             selected = selectedCustomerId == c.id,
                             onClick = {
@@ -4249,10 +4252,17 @@ private fun CheckoutModalDialog(
                                 showKeypad = false
                                 showAlphaKeypad = false
                             },
-                            label = { Text(c.nom, fontWeight = FontWeight.Bold) },
+                            label = {
+                                Text(
+                                    text = if (c.isFavorite) "★ ${c.nom}" else c.nom,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Amber500,
-                                selectedLabelColor = OnGold
+                                selectedLabelColor = OnGold,
+                                containerColor = if (c.isFavorite) Amber950 else Slate950,
+                                labelColor = if (c.isFavorite) Amber300 else Slate200
                             )
                         )
                     }

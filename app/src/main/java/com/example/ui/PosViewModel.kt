@@ -33,13 +33,16 @@ import com.example.data.model.buildCatalogIndex
 import com.example.data.model.computeTopFavoriteProducts
 import com.example.data.model.isPriceBelowFloor
 import com.example.data.model.resolveFloorUnitPrice
+import com.example.data.remote.CloudSyncUiState
 import com.example.data.repository.PosRepository
 import com.example.util.ClosingMergeResult
+import com.example.util.DailyArchivePdfManager
 import com.example.util.DailyClosingReportEngine
 import com.example.util.FullBackupEngine
 import com.example.util.LanSyncEndpointInfo
 import com.example.util.LocalLanSyncServer
 import com.example.util.SaleSystemNotifier
+import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -184,6 +187,16 @@ class PosViewModel(
     private val _lanSyncState = MutableStateFlow(LanSyncUiState())
     val lanSyncState: StateFlow<LanSyncUiState> = _lanSyncState.asStateFlow()
 
+    val cloudSyncState: StateFlow<CloudSyncUiState> = repository.cloudSync.state
+
+    fun startCloudSync(user: FirebaseUser) {
+        repository.cloudSync.startForUser(user)
+    }
+
+    fun stopCloudSync() {
+        repository.cloudSync.stop()
+    }
+
     private val lanSyncServer = LocalLanSyncServer(
         repository = repository,
         onPeerSynced = { summary ->
@@ -199,7 +212,8 @@ class PosViewModel(
         },
         onError = { msg ->
             _lanSyncState.update { it.copy(isRunning = false, errorMessage = msg) }
-        }
+        },
+        context = appContext
     )
 
     init {
@@ -269,6 +283,7 @@ class PosViewModel(
 
     override fun onCleared() {
         lanSyncServer.stop()
+        repository.cloudSync.stop()
         super.onCleared()
     }
 
@@ -378,8 +393,9 @@ class PosViewModel(
         coreDataFlow,
         opsDataFlow,
         sessionDataFlow,
-        statusAndNavFlow
-    ) { core, ops, session, statusBundle ->
+        statusAndNavFlow,
+        repository.cloudSync.state
+    ) { core, ops, session, statusBundle, cloudState ->
         val rolePolicies = statusBundle.rolePolicies
         val nav = statusBundle.nav
         val isNetworkAvailable = statusBundle.isNetworkAvailable
@@ -430,12 +446,12 @@ class PosViewModel(
             showNotificationsSheet = nav.showNotificationsSheet,
             editingInvoice = nav.editingInvoice,
             statusMessage = nav.statusMessage,
-            firebaseUserEmail = null,
-            isCloudSynced = false,
-            isSyncingCloud = false,
+            firebaseUserEmail = cloudState.userEmail,
+            isCloudSynced = cloudState.isConnected,
+            isSyncingCloud = cloudState.isSyncing,
             isNetworkAvailable = isNetworkAvailable,
             pendingCloudWrites = 0,
-            cloudSyncError = null,
+            cloudSyncError = cloudState.errorMessage,
             autoEmailPdf = false,
             autoWhatsappPhoto = session.autoWhatsappPhoto,
             depotWatchEnabled = false,
@@ -1696,24 +1712,25 @@ class PosViewModel(
         autoCreateMatchingPlinthe: Boolean = false,
         matchingPlinthePrice: Double = 0.0,
         autoCreateMotifs: Boolean = false,
-        autoCreateFrise: Boolean = false
+        autoCreateFrise: Boolean = false,
+        matchingPlintheDim: String = "",
+        checkedMotifKinds: List<String> = emptyList()
     ) {
         val state = uiState.value
         val perms = state.effectivePermissions
         val existingProd = state.products.find { it.id == product.id }
         val existed = existingProd != null
-        val enforcedM2 = if (com.example.data.model.isTile60x60(product.dimension)) 1.44 else product.m2Carton
-        val baseProduct = product.copy(m2Carton = enforcedM2)
+        val normalizedProduct = com.example.data.model.applyDepotPackagingRules(product)
+        val enforcedM2 = if (com.example.data.model.isTile60x60(normalizedProduct.dimension)) 1.44 else normalizedProduct.m2Carton
+        val baseProduct = normalizedProduct.copy(m2Carton = enforcedM2)
         val cleanProduct = if (!perms.canViewPrixAchat) {
             baseProduct.copy(prixAchat = existingProd?.prixAchat ?: 0.0)
         } else {
             baseProduct
         }
-        val actor = state.currentUser?.name ?: "Vendeur"
-        val site = state.settings.activeStore
         viewModelScope.launch {
             repository.upsertProduct(cleanProduct)
-            if (cleanProduct.usine.isNotBlank() && cleanProduct.dimension.isNotBlank()) {
+            if (cleanProduct.usine.isNotBlank() && cleanProduct.dimension.isNotBlank() && !cleanProduct.isSoldByPiece) {
                 repository.rememberFactoryDimPackaging(
                     usine = cleanProduct.usine,
                     dimension = cleanProduct.dimension,
@@ -1727,19 +1744,25 @@ class PosViewModel(
             if (!existed && autoCreateMatchingPlinthe) {
                 val is60 = com.example.data.model.isTile60x60(cleanProduct.dimension)
                 val is45 = com.example.data.model.isTile45x45(cleanProduct.dimension)
+                val is33 = com.example.data.model.normalizeDimensionKey(cleanProduct.dimension) == "33x33"
                 val isAlreadyPlinthe = cleanProduct.categorie.equals("plinthe", ignoreCase = true) ||
-                    com.example.data.model.isPlinthe8x60(cleanProduct.dimension) ||
-                    com.example.data.model.isPlinthe8x45(cleanProduct.dimension)
-                if ((is60 || is45) && !isAlreadyPlinthe) {
-                    val plintheDim = if (is60) "8/60" else "8/45"
-                    val plintheUnit = if (is60) "piece" else "carton"
+                    com.example.data.model.isPlintheDimension(cleanProduct.dimension)
+                val resolvedPlintheDim = when {
+                    matchingPlintheDim.trim() in com.example.data.model.PLINTHE_ALLOWED_DIMENSIONS -> matchingPlintheDim.trim()
+                    is60 -> "8/60"
+                    is45 -> "8/45"
+                    is33 -> "8/33"
+                    else -> ""
+                }
+                if (resolvedPlintheDim.isNotBlank() && !isAlreadyPlinthe) {
+                    // Plinthe strictly takes ONLY the model name — NEVER factory (usine) or finish (finition), sold by piece
                     val cleanModelName = com.example.data.model.extractMatchingPlintheName(
                         cleanProduct.name,
                         cleanProduct.dimension,
                         cleanProduct.usine
                     ).ifBlank { cleanProduct.name.trim() }
                     val existingPlinthe = state.products.find { existing ->
-                        com.example.data.model.normalizeDimensionKey(existing.dimension) == com.example.data.model.normalizeDimensionKey(plintheDim) &&
+                        com.example.data.model.normalizeDimensionKey(existing.dimension) == com.example.data.model.normalizeDimensionKey(resolvedPlintheDim) &&
                             com.example.data.model.extractMatchingPlintheName(existing.name, existing.dimension, existing.usine)
                                 .equals(cleanModelName, ignoreCase = true)
                     }
@@ -1749,45 +1772,50 @@ class PosViewModel(
                             id = "plinthe_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
                             name = cleanModelName,
                             usine = "",
-                            dimension = plintheDim,
+                            dimension = resolvedPlintheDim,
                             m2Carton = 1.0,
-                            pcs = if (is60) 15 else 20,
+                            pcs = 1,
                             prix = finalPlinthePrice,
                             prixAchat = 0.0,
                             stock = 0,
                             color = cleanProduct.color,
                             colorName = cleanProduct.colorName,
                             image = cleanProduct.image,
-                            finition = cleanProduct.finition,
+                            finition = "",
                             choix = cleanProduct.choix,
                             categorie = "plinthe",
-                            description = "Plinthe assortie $plintheDim pour $cleanModelName",
-                            pricingUnit = plintheUnit,
-                            prixPiece = if (is60) finalPlinthePrice else 0.0
+                            description = "Plinthe $resolvedPlintheDim $cleanModelName",
+                            pricingUnit = "piece",
+                            prixPiece = finalPlinthePrice
                         )
                         repository.upsertProduct(plintheProduct)
                         createdPlintheProduct = plintheProduct
-                        createdExtrasMsg += " + Plinthe $plintheDim ($cleanModelName)"
+                        createdExtrasMsg += " + Plinthe $resolvedPlintheDim ($cleanModelName)"
                     }
                 }
             }
-            val createdMotifProducts = if (!existed && autoCreateMotifs && com.example.data.model.isMotifEligibleDimension(cleanProduct.dimension)) {
+            val effectiveMotifKinds = when {
+                checkedMotifKinds.isNotEmpty() -> checkedMotifKinds
+                autoCreateMotifs -> listOf("Cuisine", "Douche")
+                else -> emptyList()
+            }
+            if (!existed && effectiveMotifKinds.isNotEmpty() && com.example.data.model.isMotifEligibleDimension(cleanProduct.dimension)) {
                 val baseList = state.products + listOfNotNull(createdPlintheProduct) + cleanProduct
-                com.example.data.model.buildMotifProductsForProduct(cleanProduct, baseList).also { motifs ->
+                com.example.data.model.buildCheckedMotifProducts(cleanProduct, effectiveMotifKinds, baseList).also { motifs ->
                     motifs.forEach { motif -> repository.upsertProduct(motif) }
                     if (motifs.isNotEmpty()) {
-                        createdExtrasMsg += " + ${motifs.size} Motifs"
+                        createdExtrasMsg += " + ${motifs.size} Motif(s)"
                     }
                 }
-            } else emptyList()
+            }
 
-            val createdFriseProduct = if (!existed && autoCreateFrise && com.example.data.model.isTile120x60(cleanProduct.dimension)) {
+            if (!existed && autoCreateFrise && com.example.data.model.isTile120x60(cleanProduct.dimension)) {
                 val baseList = state.products + cleanProduct
                 com.example.data.model.buildFriseFor120x60(cleanProduct, baseList)?.also { frise ->
                     repository.upsertProduct(frise)
                     createdExtrasMsg += " + Frise 10/60 (${frise.name})"
                 }
-            } else null
+            }
 
             showMessage(
                 if (existed) "Fiche produit mise à jour"
@@ -1814,6 +1842,34 @@ class PosViewModel(
         viewModelScope.launch {
             repository.upsertCustomer(customer)
             showMessage("Client enregistré")
+        }
+    }
+
+    fun deleteCustomer(customerId: String) {
+        viewModelScope.launch {
+            repository.deleteCustomer(customerId)
+            showMessage("Client supprimé")
+        }
+    }
+
+    fun toggleCustomerFavorite(customerId: String) {
+        val target = uiState.value.customers.find { it.id == customerId } ?: return
+        viewModelScope.launch {
+            repository.upsertCustomer(target.copy(isFavorite = !target.isFavorite))
+            showMessage(
+                if (!target.isFavorite) "${target.nom} ajouté aux favoris panier"
+                else "${target.nom} retiré des favoris"
+            )
+        }
+    }
+
+    fun generateDailyEtatDesSoldesPdf(onReady: (File?) -> Unit = {}) {
+        viewModelScope.launch {
+            val file = repository.generateDailyEtatDesSoldesPdfNow()
+            if (file != null) {
+                showMessage("PDF État des Soldes archivé : ${file.name}")
+            }
+            onReady(file)
         }
     }
 
@@ -1870,6 +1926,13 @@ class PosViewModel(
         viewModelScope.launch {
             repository.upsertSupplier(supplier)
             showMessage("Fournisseur enregistré")
+        }
+    }
+
+    fun deleteSupplier(supplierId: String) {
+        viewModelScope.launch {
+            repository.deleteSupplier(supplierId)
+            showMessage("Fournisseur supprimé")
         }
     }
 

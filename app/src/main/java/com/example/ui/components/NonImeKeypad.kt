@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -120,7 +121,11 @@ fun ClearableOutlinedTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     readOnly: Boolean = false
 ) {
+    val isNumericField = keyboardOptions.keyboardType == KeyboardType.Number ||
+        keyboardOptions.keyboardType == KeyboardType.Decimal ||
+        keyboardOptions.keyboardType == KeyboardType.NumberPassword
     var didAutoClearThisFocus by remember { mutableStateOf(false) }
+    var previousValueOnFocus by remember { mutableStateOf("") }
 
     OutlinedTextField(
         value = value,
@@ -166,12 +171,21 @@ fun ClearableOutlinedTextField(
         modifier = modifier.onFocusChanged { state ->
             if (state.isFocused) {
                 onDismissKeypad?.invoke()
-                if (!didAutoClearThisFocus && autoClearValues.any { it.equals(value.trim(), ignoreCase = true) }) {
-                    didAutoClearThisFocus = true
-                    onValueChange("")
+                if (!didAutoClearThisFocus && !readOnly) {
+                    val shouldClear = (isNumericField && value.isNotBlank()) ||
+                        autoClearValues.any { it.equals(value.trim(), ignoreCase = true) }
+                    if (shouldClear) {
+                        previousValueOnFocus = value
+                        didAutoClearThisFocus = true
+                        onValueChange("")
+                    }
                 }
             } else {
+                if (didAutoClearThisFocus && value.isBlank() && isNumericField && previousValueOnFocus.isNotBlank()) {
+                    onValueChange(previousValueOnFocus)
+                }
                 didAutoClearThisFocus = false
+                previousValueOnFocus = ""
             }
         }
     )

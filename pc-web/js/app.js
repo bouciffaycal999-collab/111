@@ -4,6 +4,13 @@ import {
   SITES,
   ALL_TABS,
   FINISH_OPTIONS,
+  POS_COLOR_OPTIONS,
+  PLINTHE_DIMENSIONS,
+  FRISE_DIMENSIONS,
+  COURDON_MODELS,
+  MOTIF_KINDS,
+  resolveFactoryDimM2,
+  buildMotifProducts,
   DEFAULT_ROLE_POLICIES,
   DEFAULT_USERS,
   DEFAULT_CUSTOMERS,
@@ -70,35 +77,7 @@ const TAB_META = [
   { id: "settings", label: "Réglages", icon: "⚙️" },
 ];
 
-const COLOR_FORM_OPTIONS = [
-  "Blanc",
-  "Crème Clair",
-  "Crème",
-  "Crème Foncé",
-  "Beige Clair",
-  "Beige",
-  "Beige Foncé",
-  "Gris Clair",
-  "Gris",
-  "Gris Foncé",
-  "Marron Clair",
-  "Marron",
-  "Marron Foncé",
-  "Noir",
-  "Bleu Clair",
-  "Bleu",
-  "Bleu Foncé",
-  "Vert Clair",
-  "Vert",
-  "Vert Foncé",
-  "Rouge",
-  "Rose Clair",
-  "Rose Foncé",
-  "Mauve",
-  "Doré",
-  "Jaune",
-  "Moucheté",
-];
+const COLOR_FORM_OPTIONS = POS_COLOR_OPTIONS.map((c) => c.label);
 
 const esc = (s) =>
   String(s ?? "")
@@ -271,26 +250,22 @@ function ensureValidActiveTab() {
 
 // --- Cloud Bootstrap ---
 
-async function bootFirebase(config) {
+async function initCloudSyncInBackground(config = state.firebaseConfig) {
+  if (!config || !config.apiKey || !config.projectId) return;
   try {
-    state.isSyncing = true;
-    state.cloudError = null;
-    render();
-    await syncClient.init(config, { useEmulator });
-    state.firebaseReady = true;
-    state.mode = "auth";
-
+    if (!state.firebaseReady) {
+      await syncClient.init(config, { useEmulator });
+      state.firebaseReady = true;
+    }
     syncClient.onAuthChange(async (user) => {
       state.googleUser = user;
       if (!user) {
         syncClient.stopListeners();
-        state.mode = "auth";
         state.isSyncing = false;
         render();
         return;
       }
 
-      state.mode = "ready";
       state.isSyncing = true;
       state.cloudError = null;
       state.initialNotifLoaded = false;
@@ -304,20 +279,24 @@ async function bootFirebase(config) {
 
       syncClient.startListeners(user.uid, {
         onProducts: (list) => {
-          state.products = list;
+          state.products = list.map(normalizeProductRecord);
           state.isSyncing = false;
+          scheduleDesktopSave(false, { skipLanPush: true });
           render();
         },
         onInvoices: (list) => {
           state.invoices = list;
+          scheduleDesktopSave(false, { skipLanPush: true });
           render();
         },
         onCustomers: (list) => {
-          if (list.length) state.customers = list;
+          state.customers = list;
+          scheduleDesktopSave(false, { skipLanPush: true });
           render();
         },
         onSuppliers: (list) => {
-          if (list.length) state.suppliers = list;
+          state.suppliers = list;
+          scheduleDesktopSave(false, { skipLanPush: true });
           render();
         },
         onSupplierMovements: (list) => {
@@ -365,9 +344,23 @@ async function bootFirebase(config) {
   } catch (err) {
     state.cloudError = err?.message || String(err);
     state.isSyncing = false;
-    state.mode = "setup";
-    render();
   }
+}
+
+async function bootFirebase(config) {
+  state.firebaseConfig = config;
+  await initCloudSyncInBackground(config);
+  render();
+}
+
+function mirrorCloudWrite(fn) {
+  if (!state.googleUser || !state.firebaseReady) return;
+  Promise.resolve()
+    .then(fn)
+    .catch((err) => {
+      state.cloudError = err?.message || String(err);
+      render();
+    });
 }
 
 function handleIncomingNotifications(list) {
@@ -389,7 +382,7 @@ function handleIncomingNotifications(list) {
 
 async function runCloudWrite(fn, successMsg = null) {
   state.cloudError = null;
-  if (state.mode === "local_preview") {
+  if (!state.googleUser || !state.firebaseReady) {
     if (successMsg) showToast(successMsg);
     render();
     return true;
@@ -418,9 +411,6 @@ async function runCloudWrite(fn, successMsg = null) {
 async function enterLocalPreviewMode() {
   state.mode = "local_preview";
   state.isPinLocked = false;
-  if (state.products.length === 0) {
-    await loadSeedProductsIntoState();
-  }
   render();
 }
 
@@ -467,37 +457,15 @@ function normalizeProductRecord(p) {
 }
 
 async function fetchSeedProducts() {
-  try {
-    const resp = await fetch("./data/catalog_seed.json");
-    if (resp.ok) {
-      const seed = await resp.json();
-      if (Array.isArray(seed)) return seed.map(normalizeProductRecord);
-    }
-  } catch {
-    // ignore
-  }
   return [];
 }
 
 async function loadSeedProductsIntoState() {
-  const seed = await fetchSeedProducts();
-  if (seed.length > 0) {
-    state.products = seed;
-  }
+  // Catalog starts empty so user enters products cleanly one by one
 }
 
 async function mergeMissingSeedProductsIntoState() {
-  const seed = await fetchSeedProducts();
-  if (!seed.length) return;
-  if (state.products.length === 0) {
-    state.products = seed;
-    return;
-  }
-  const existingIds = new Set(state.products.map((p) => String(p.id)));
-  const missing = seed.filter((p) => !existingIds.has(String(p.id)));
-  if (missing.length > 0) {
-    state.products = [...state.products, ...missing];
-  }
+  // No pre-seeded archive products
 }
 
 function runOneTimeDataMigrations() {
@@ -627,11 +595,18 @@ const lanSyncClient = new LanSyncClient({
       choix: p.choix,
       categorie: p.categorie,
       description: p.description,
+      unitsPerPalette: p.unitsPerPalette || 0,
+      hasDuoTone: Boolean(p.hasDuoTone),
+      tone1Name: p.tone1Name || "",
+      tone1Hex: p.tone1Hex || "",
+      tone2Name: p.tone2Name || "",
+      tone2Hex: p.tone2Hex || "",
       image: typeof p.image === "string" && p.image.length <= 180000 ? p.image : "",
       updatedAt: p.updatedAt,
       stockUpdatedAt: p.stockUpdatedAt,
     })),
     customers: state.customers,
+    suppliers: state.suppliers,
     invoices: state.invoices.slice(0, 200),
     caisseMovements: state.caisseMovements.slice(0, 200),
   }),
@@ -645,6 +620,7 @@ const lanSyncClient = new LanSyncClient({
     if (merged.hasChanges) {
       state.products = merged.products.map(normalizeProductRecord);
       state.customers = merged.customers;
+      if (Array.isArray(merged.suppliers)) state.suppliers = merged.suppliers;
       state.invoices = merged.invoices;
       state.caisseMovements = merged.caisseMovements;
       scheduleDesktopSave(true, { skipLanPush: true });
@@ -652,6 +628,7 @@ const lanSyncClient = new LanSyncClient({
       if (merged.changedProducts > 0) parts.push(`${merged.changedProducts} article(s)`);
       if (merged.changedInvoices > 0) parts.push(`${merged.changedInvoices} facture(s)`);
       if (merged.changedCustomers > 0) parts.push(`${merged.changedCustomers} client(s)`);
+      if (merged.changedSuppliers > 0) parts.push(`${merged.changedSuppliers} fournisseur(s)`);
       if (merged.changedCaisse > 0) parts.push(`${merged.changedCaisse} caisse`);
       showToast(`📡 Synchronisé depuis le Téléphone : ${parts.join(", ")}`);
       render();
@@ -755,11 +732,11 @@ async function bootUniversalApp() {
     }
   }
 
-  if (saved && Array.isArray(saved.products) && saved.products.length > 0) {
+  if (saved) {
     applySnapshotToState(saved);
-    await mergeMissingSeedProductsIntoState();
   } else {
-    await loadSeedProductsIntoState();
+    state.products = [];
+    state.customers = [];
     state.suppliers = [];
   }
 
@@ -767,6 +744,36 @@ async function bootUniversalApp() {
   state.desktopBooted = true;
   scheduleDesktopSave(true, { skipLanPush: true });
   render();
+
+  // Global numeric input auto-clear on focus (restores previous value if left blank on blur)
+  if (!window.__casaceramAutoClearInstalled) {
+    window.__casaceramAutoClearInstalled = true;
+    const isNumericInput = (el) => {
+      if (!el || el.tagName !== "INPUT" || el.readOnly || el.disabled) return false;
+      const im = String(el.getAttribute("inputmode") || "").toLowerCase();
+      const t = String(el.type || "").toLowerCase();
+      return t === "number" || im === "numeric" || im === "decimal";
+    };
+    document.addEventListener("focusin", (e) => {
+      const el = e.target;
+      if (!isNumericInput(el)) return;
+      if (el.value !== "") {
+        el.dataset.prevNumericVal = el.value;
+        el.value = "";
+      }
+    });
+    document.addEventListener("focusout", (e) => {
+      const el = e.target;
+      if (!isNumericInput(el)) return;
+      if (el.value.trim() === "" && el.dataset.prevNumericVal !== undefined) {
+        el.value = el.dataset.prevNumericVal;
+        delete el.dataset.prevNumericVal;
+      }
+    });
+  }
+
+  // Initialize real-time Internet Cloud Sync (Firebase Firestore) in background
+  initCloudSyncInBackground(state.firebaseConfig);
 
   // Auto-reconnect to Phone Hotspot/LAN server if previously configured
   if (lanSyncClient.autoSync && lanSyncClient.phoneUrl && lanSyncClient.pairingCode) {
@@ -1045,6 +1052,7 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
     if (plan.caisseMovement) state.caisseMovements = [plan.caisseMovement, ...state.caisseMovements];
     state.notifications = [...plan.notifications, ...state.notifications];
     scheduleDesktopSave(true);
+    mirrorCloudWrite(() => syncClient.commitSaleBatch(plan));
   } else {
     const ok = await runCloudWrite(() => syncClient.commitSaleBatch(plan));
     if (!ok) return;
@@ -1519,12 +1527,20 @@ function render() {
   const lan = state.lanSync || {};
   const lanLabel =
     lan.status === "connected"
-      ? `SYNCHRO • ${lan.deviceName || "Téléphone"}`
+      ? `LAN • ${lan.deviceName || "Téléphone"}`
       : lan.status === "connecting"
-      ? "CONNEXION TÉLÉPHONE..."
+      ? "LAN CONNEXION..."
       : lan.status === "error"
-      ? "TÉLÉPHONE HORS LIGNE"
-      : "SYNCHRO TÉLÉPHONE";
+      ? "LAN HORS LIGNE"
+      : "LAN HOTSPOT";
+
+  const cloudOnline = Boolean(state.googleUser && state.isOnline);
+  const cloudStatusClass = cloudOnline ? "connected" : state.isSyncing ? "connecting" : "error";
+  const cloudLabel = cloudOnline
+    ? `CLOUD EN LIGNE (${(state.googleUser.email || "Google").split("@")[0]})`
+    : state.isSyncing
+    ? "CLOUD SYNCHRO..."
+    : "CLOUD HORS LIGNE • Connecter";
 
   root.innerHTML = `
     <div class="app-shell ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}">
@@ -1536,11 +1552,16 @@ function render() {
           </div>
           <div>
             <div class="brand-title">${esc(state.storeInfo.nom || "CASACERAM")} <span style="font-weight:700;color:#00d29a;font-size:11.5px">POS PRO</span></div>
-            <div class="brand-sub">${esc(isDesktopApp ? "Bureau & Réseau Local • Sauvegarde Auto" : state.webServerAvailable ? "Mode Web / Réseau Local (LAN) • Sauvegarde Auto" : "Mode Web Universel • Synchro Hotspot")}</div>
+            <div class="brand-sub">${esc(cloudOnline ? "Synchro Internet Temps Réel • Téléphone ↔ PC" : "Mode Local & Hotspot • Connectez Google pour Synchro Internet")}</div>
           </div>
         </div>
 
         <div class="topbar-actions">
+          <button id="top-cloud-sync-pill" class="sync-pill ${cloudStatusClass}" title="${cloudOnline ? "Connecté au Cloud temps réel avec votre téléphone Android (cliquer pour forcer synchro ou déconnecter)" : "Cliquer pour vous connecter avec Google et activer la synchro Internet temps réel avec votre téléphone"}">
+            <span class="sync-dot"></span>
+            <span class="sync-pill-text">☁️ ${esc(cloudLabel)}</span>
+          </button>
+
           <button id="top-lan-sync-pill" class="sync-pill ${esc(lan.status || "disconnected")}" title="Synchroniser en direct avec votre téléphone via Hotspot / Wi-Fi local">
             <span class="sync-dot"></span>
             <span class="sync-pill-text">📡 ${esc(lanLabel)}</span>
@@ -3042,6 +3063,7 @@ function renderSuppliersTab() {
                     ? `<span class="voyant-red mono">JE DOIS : ${formatDa(s.soldeDette)}</span>`
                     : `<span class="voyant-green">SOLDÉ (0 DA)</span>`
                 }
+                <button type="button" class="btn btn-secondary btn-sm" data-edit-sup="${esc(s.id)}" title="Modifier ce fournisseur" style="min-height:26px;padding:0 7px">✏️</button>
                 <button type="button" class="btn btn-danger btn-sm" data-delete-sup="${esc(s.id)}" title="Supprimer ce fournisseur" style="min-height:26px;padding:0 7px">🗑️</button>
               </div>
             </div>
@@ -3760,6 +3782,10 @@ function renderModal() {
                 <label class="field-label">Nombre de Cartons (crt)</label>
                 <input id="mc-cartons" type="text" inputmode="numeric" autocomplete="off" class="input mono" style="font-size:18px;font-weight:900" value="1" />
               </div>
+              <div style="grid-column:1/-1">
+                <label class="field-label" style="color:#fde047">📦 Métrage / Carton (m²/crt — modifiable ici en cas d'erreur)</label>
+                <input id="mc-m2-crt" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:16px;font-weight:800" value="${formatM2(p.m2Carton)}" />
+              </div>
             </div>
 
             <div class="calc-result-hero" style="margin-bottom:14px">
@@ -3769,6 +3795,31 @@ function renderModal() {
                 <button type="button" id="mc-plus-crt-btn" class="stepper-big-btn">+ 1 crt</button>
               </div>
             </div>
+
+            ${
+              p.hasDuoTone
+                ? `
+            <div style="background:rgba(6,182,212,0.12);border:1.5px solid rgba(6,182,212,0.5);border-radius:12px;padding:12px;margin-bottom:14px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+                <label style="display:flex;align-items:center;gap:8px;font-weight:900;color:#67e8f9;cursor:pointer;margin:0">
+                  <input type="checkbox" id="mc-duotone-enable" checked />
+                  <span>🎨 Répartir en 2 Tons (${esc(p.tone1Name || "Ton 1")} / ${esc(p.tone2Name || "Ton 2")})</span>
+                </label>
+                <button type="button" id="mc-duotone-5050-btn" class="btn btn-secondary btn-sm">⚖️ 50 / 50</button>
+              </div>
+              <div id="mc-duotone-grid" class="form-grid">
+                <div>
+                  <label class="field-label">Ton 1 : ${esc(p.tone1Name || "Clair")} (crt)</label>
+                  <input id="mc-tone1-crt" type="text" inputmode="numeric" autocomplete="off" class="input mono" value="1" />
+                </div>
+                <div>
+                  <label class="field-label">Ton 2 : ${esc(p.tone2Name || "Foncé")} (crt)</label>
+                  <input id="mc-tone2-crt" type="text" inputmode="numeric" autocomplete="off" class="input mono" value="0" />
+                </div>
+              </div>
+            </div>`
+                : ""
+            }
 
             <div style="background:rgba(168,85,247,0.14);border:1.5px solid rgba(168,85,247,0.5);border-radius:12px;padding:12px;margin-bottom:14px">
               <div style="font-weight:900;color:#e9d5ff;font-size:12.5px;margin-bottom:8px">
@@ -4291,14 +4342,21 @@ function renderModal() {
             <h2 class="card-title">${isNew ? "Nouvel Article Catalogue" : "Modifier Produit"}</h2>
             <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button>
           </div>
-          <div id="pe-dds-banner" class="alert-banner info" style="margin-bottom:12px;display:${isNew && p.categorie === "sol" ? "flex" : "none"}">
+          <div id="pe-dds-banner" class="alert-banner info" style="margin-bottom:12px;display:${isNew && p.categorie === "sol" ? "flex" : "none"};flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;margin:0">
               <input type="checkbox" id="pe-auto-plinthe" checked />
-              <span>✨ Dalle de Sol (DDS) : créer automatiquement la <strong>PLINTHE associée (accessoire sans usine)</strong></span>
+              <span>✨ Créer la <strong>PLINTHE dédiée</strong> (nom seul, sans usine/finition, pièce pc)</span>
             </label>
+            <select id="pe-auto-plinthe-dim" class="select" style="width:110px;min-height:32px;padding:4px 8px">
+              ${PLINTHE_DIMENSIONS.map((d) => `<option value="${d}" ${d === "8/60" ? "selected" : ""}>${d}</option>`).join("")}
+            </select>
+          </div>
+          <div id="pe-motif-auto-box" class="alert-banner info" style="margin-bottom:12px;display:${isNew && (p.categorie === "faience" || p.categorie === "sol") && normalizeDimensionKey(p.dimension).replace(/×/g, "/") !== "30/65" ? "flex" : "none"};flex-wrap:wrap;gap:10px;align-items:center">
+            <span style="font-weight:800">🎨 Créer Motifs associés (pièce pc, sans 30/65) :</span>
+            ${MOTIF_KINDS.map((mk) => `<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:800;margin:0"><input type="checkbox" class="pe-auto-motif-cb" value="${mk}" /> ${mk}</label>`).join("")}
           </div>
           <div id="pe-acc-banner" class="alert-banner info" style="margin-bottom:12px;display:${isAccCat ? "flex" : "none"}">
-            <span>🧰 Accessoire (Plinthe / Frise / Courdon) : <strong>pas d'usine</strong> — uniquement désignation, couleur &amp; vente à la pièce (pc).</span>
+            <span>🧰 Accessoire (Plinthe / Frise / Courdon) : <strong>pas d'usine ni finition</strong> — uniquement désignation, couleur &amp; vente à la pièce (pc).</span>
           </div>
           <div id="pe-piece-dim-banner" class="alert-banner info" style="margin-bottom:12px;display:${isPieceBannerShown ? "flex" : "none"}">
             <span>📐 Article vendu automatiquement à la <strong>Pièce (pc)</strong> (120×60, 80×80, Plinthe, Motif, Frise, Courdon).</span>
@@ -4333,28 +4391,28 @@ function renderModal() {
                   ["faience", "🧱 Faïence Murale"],
                   ["sol", "⬜ Dalle de Sol (DDS — crée Plinthe auto)"],
                   ["motif", "🎨 Motif / Décor (pièce pc)"],
-                  ["plinthe", "📏 Plinthe (Accessoire — sans usine, sans stock)"],
-                  ["frise", "〰️ Frise (Accessoire — sans usine, sans stock)"],
-                  ["courdon", "➰ Courdon / Listel (Accessoire — sans usine, sans stock)"],
+                  ["plinthe", "📏 Plinthe (8/60, 8/45, 9/45, 8/33 — sans usine/finition)"],
+                  ["frise", "〰️ Frise (10/60, 15/60, 10/30, 7/60 — sans usine)"],
+                  ["courdon", "➰ Courdon (Simple, Dam3a, Versaci, Sansla, Pinasa, Dolars, Acaro, 4 Point)"],
                   ["divers", "🧰 Divers / Colle"],
                 ]
                   .map(([v, lbl]) => `<option value="${v}" ${p.categorie === v ? "selected" : ""}>${lbl}</option>`)
                   .join("")}
               </select>
             </div>
-            <div style="grid-column:1/-1"><label class="field-label">Nom / Désignation</label><input id="pe-name" class="input" value="${esc(p.name)}" placeholder="Ex: 30/60 ARBERO, Plinthe Marbre, Courdon Or..." autofocus /></div>
+            <div style="grid-column:1/-1"><label class="field-label">Nom / Désignation</label><input id="pe-name" class="input" value="${esc(p.name)}" placeholder="Ex: LISHBONA, STORM, LUNA, Dam3a..." autofocus /></div>
             <div id="pe-usine-wrap" style="display:${isAccCat ? "none" : "block"}">
-              <label class="field-label">Usine / Marque (ex: BATI, CEVICO, CERAM...)</label>
+              <label class="field-label">Usine / Marque (ex: BATI, NCM, FCM, NOVA, CMC...)</label>
               <input id="pe-usine" list="pe-usines-list" class="input" value="${esc(isAccCat ? "" : p.usine)}" placeholder="Saisir ou choisir une usine..." />
               <datalist id="pe-usines-list">${existingUsines.map((u) => `<option value="${esc(u)}"></option>`).join("")}</datalist>
             </div>
             <div>
-              <label class="field-label">Dimension (ex: 30×60, 60×60, 120×60)</label>
-              <input id="pe-dim" list="pe-dims-list" class="input" value="${esc(p.dimension)}" placeholder="Ex: 30×60, 60×60, 120×60..." />
-              <datalist id="pe-dims-list">${existingDims.map((d) => `<option value="${esc(d)}"></option>`).join("")}</datalist>
+              <label class="field-label">Dimension (ex: 30/60, 60/60, 45/45, 120/60)</label>
+              <input id="pe-dim" list="pe-dims-list" class="input" value="${esc(p.dimension)}" placeholder="Ex: 30/60, 60/60, 8/60..." />
+              <datalist id="pe-dims-list">${Array.from(new Set(["60/60", "45/45", "30/60", "25/60", "30/65", "45/90", "120/60", "80/80", "33/33", "30/30", "34/34", "15/60", ...PLINTHE_DIMENSIONS, ...FRISE_DIMENSIONS, ...existingDims])).map((d) => `<option value="${esc(d)}"></option>`).join("")}</datalist>
             </div>
-            <div style="grid-column:1/-1">
-              <label class="field-label">Finitions (Multi-choix — ex: Mat + Rectifié, Extra Poli + Rectifié)</label>
+            <div id="pe-fin-wrap" style="grid-column:1/-1;display:${isAccCat ? "none" : "block"}">
+              <label class="field-label">Finitions (Multi-choix — Mat, Lisse, Brillant, Semi-Mat, Rectifié, Polie, Extra Polie, Relief, 3D, Façade)</label>
               <div class="fin-toggle-grid" id="pe-fin-chips">
                 ${Array.from(allFinChoices)
                   .map((fl) => {
@@ -4364,15 +4422,39 @@ function renderModal() {
                   .join("")}
               </div>
               <div style="display:flex;gap:6px;margin-top:8px">
-                <input id="pe-custom-fin-input" class="input" style="flex:1" placeholder="Ajouter une autre finition personnalisée..." />
+                <input id="pe-custom-fin-input" class="input" style="flex:1" placeholder="Ajouter une autre finition (apparaît dans les filtres)..." />
                 <button type="button" id="pe-add-fin-btn" class="btn btn-secondary btn-sm">+ Ajouter</button>
               </div>
             </div>
             <div>
-              <label class="field-label">Couleur &amp; Teinte (Clair / Foncé)</label>
+              <label class="field-label">Couleur (21 couleurs + personnalisée)</label>
               <select id="pe-colorname" class="select">
                 ${COLOR_FORM_OPTIONS.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(p.colorName) ? "selected" : ""}>${esc(cName)}</option>`).join("")}
               </select>
+            </div>
+            <div>
+              <label class="field-label">Ou Autre Couleur (apparaît dans filtres)</label>
+              <input id="pe-custom-color" class="input" placeholder="Laisser vide si choisie à gauche" value="${COLOR_FORM_OPTIONS.some((c) => normalizeTextFr(c) === normalizeTextFr(p.colorName)) ? "" : esc(p.colorName || "")}" />
+            </div>
+            <div style="grid-column:1/-1;background:rgba(6,182,212,0.1);border:1px solid rgba(6,182,212,0.4);border-radius:10px;padding:10px">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;color:#67e8f9;margin:0">
+                <input type="checkbox" id="pe-duotone" ${p.hasDuoTone ? "checked" : ""} />
+                <span>🎨 Modèle disponible en 2 Tons de couleur (ex: Beige Clair + Beige Foncé, Rose + Blanc)</span>
+              </label>
+              <div id="pe-duotone-fields" class="form-grid" style="margin-top:8px;display:${p.hasDuoTone ? "grid" : "none"}">
+                <div>
+                  <label class="field-label">Ton 1</label>
+                  <select id="pe-tone1" class="select">
+                    ${COLOR_FORM_OPTIONS.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(p.tone1Name || "Blanc") ? "selected" : ""}>${esc(cName)}</option>`).join("")}
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label">Ton 2</label>
+                  <select id="pe-tone2" class="select">
+                    ${COLOR_FORM_OPTIONS.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(p.tone2Name || "Beige Foncé") ? "selected" : ""}>${esc(cName)}</option>`).join("")}
+                  </select>
+                </div>
+              </div>
             </div>
             <div>
               <label class="field-label">Unité de Vente</label>
@@ -4384,6 +4466,7 @@ function renderModal() {
             <div><label class="field-label">Choix</label><input id="pe-choix" class="input" value="${esc(p.choix)}" /></div>
             <div><label class="field-label">m² / crt (Métrage)</label><input id="pe-m2" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${p.m2Carton}" /></div>
             <div><label class="field-label">pc / crt</label><input id="pe-pcs" type="text" inputmode="numeric" autocomplete="off" class="input mono" value="${p.pcs}" /></div>
+            <div><label class="field-label">crt ou pc / Palette</label><input id="pe-palette" type="text" inputmode="numeric" autocomplete="off" class="input mono" value="${Math.max(0, Math.trunc(Number(p.unitsPerPalette) || 0))}" /></div>
             <div><label class="field-label">Prix Vente / m² (DA)</label><input id="pe-prix" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${p.prix}" /></div>
             <div><label class="field-label">Prix Vente / pc (DA)</label><input id="pe-prix-pc" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${p.prixPiece || 0}" /></div>
             <div><label class="field-label">Prix Achat (DA)</label><input id="pe-achat" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${p.prixAchat}" /></div>
@@ -4640,6 +4723,67 @@ function renderModal() {
               </table>`
                 : ""
             }
+            <h3 style="margin:14px 0 6px;font-size:14px;font-weight:900;border-bottom:2px solid #000;padding-bottom:3px">4. ÉTAT DES SOLDES CLIENTS &amp; FOURNISSEURS</h3>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+              <div>
+                <div style="font-weight:800;font-size:12px;margin-bottom:4px">Clients à Solde (${state.customers.filter((c) => Number(c.dette) > 0.01).length}) — Total : ${formatDa(state.customers.reduce((s, c) => s + (Number(c.dette) || 0), 0))}</div>
+                <table>
+                  <thead><tr><th>Client</th><th style="text-align:right">Solde Dû</th></tr></thead>
+                  <tbody>
+                    ${
+                      state.customers.filter((c) => Number(c.dette) > 0.01).length === 0
+                        ? `<tr><td colspan="2" style="text-align:center">Aucun crédit client</td></tr>`
+                        : state.customers
+                            .filter((c) => Number(c.dette) > 0.01)
+                            .map((c) => `<tr><td>${esc(c.nom)}</td><td class="mono" style="text-align:right">${formatDa(c.dette)}</td></tr>`)
+                            .join("")
+                    }
+                  </tbody>
+                </table>
+              </div>
+              <div>
+                <div style="font-weight:800;font-size:12px;margin-bottom:4px">Fournisseurs à Solde (${state.suppliers.filter((f) => Number(f.soldeDette) > 0.01).length}) — Total : ${formatDa(state.suppliers.reduce((s, f) => s + (Number(f.soldeDette) || 0), 0))}</div>
+                <table>
+                  <thead><tr><th>Fournisseur</th><th style="text-align:right">Solde Dû</th></tr></thead>
+                  <tbody>
+                    ${
+                      state.suppliers.filter((f) => Number(f.soldeDette) > 0.01).length === 0
+                        ? `<tr><td colspan="2" style="text-align:center">Aucun solde fournisseur</td></tr>`
+                        : state.suppliers
+                            .filter((f) => Number(f.soldeDette) > 0.01)
+                            .map((f) => `<tr><td>${esc(f.nom)}</td><td class="mono" style="text-align:right">${formatDa(f.soldeDette)}</td></tr>`)
+                            .join("")
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="no-print" style="margin-top:14px;padding:12px;border-radius:12px;border:1px solid var(--border-strong);background:rgba(15,23,42,0.5)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+              <strong style="color:#67e8f9">📱 Archives PDF Automatiques du Téléphone (Hotspot/LAN)</strong>
+              <button type="button" id="archive-load-phone-btn" class="btn btn-secondary btn-sm">🔄 Actualiser Archives Téléphone</button>
+            </div>
+            <div id="archive-phone-list" style="font-size:12.5px;color:#cbd5e1">
+              ${
+                m.phoneArchivesLoading
+                  ? "Chargement des archives PDF du téléphone..."
+                  : Array.isArray(m.phoneArchives) && m.phoneArchives.length > 0
+                  ? m.phoneArchives
+                      .map(
+                        (f) =>
+                          `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.08)">
+                            <span class="mono">${esc(f.date || "")} • ${esc(f.name || f.path)}</span>
+                            <a href="${esc(lanSyncClient.getPhoneArchivePdfUrl(f.path))}" target="_blank" rel="noopener" class="btn btn-primary btn-sm" style="text-decoration:none">📄 Ouvrir PDF</a>
+                          </div>`
+                      )
+                      .join("")
+                  : m.phoneArchivesError
+                  ? esc(m.phoneArchivesError)
+                  : "Cliquez sur « Actualiser Archives Téléphone » lorsque votre téléphone est connecté en Hotspot/LAN."
+              }
+            </div>
           </div>
         </div>
       </div>`;
@@ -4693,16 +4837,17 @@ function renderModal() {
         </div>
       </div>`;
   } else if (m.type === "supplier_edit") {
+    const s = m.supplier || { id: makeId("f"), nom: "", usineRepresentee: "", contact: "", tel: "", adresse: "", soldeDette: 0, totalAchats: 0 };
     html = `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-box">
-          <div class="card-header"><h2 class="card-title">Nouveau Fournisseur / Usine</h2><button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button></div>
+          <div class="card-header"><h2 class="card-title">${m.supplier ? "Modifier Fournisseur / Usine" : "Nouveau Fournisseur / Usine"}</h2><button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button></div>
           <div class="form-grid">
-            <div style="grid-column:1/-1"><label class="field-label">Raison Sociale</label><input id="se-nom" class="input" autofocus /></div>
-            <div><label class="field-label">Usine Représentée</label><input id="se-usine" class="input" /></div>
-            <div><label class="field-label">Contact</label><input id="se-contact" class="input" /></div>
-            <div><label class="field-label">Téléphone</label><input id="se-tel" class="input" /></div>
-            <div><label class="field-label">Adresse</label><input id="se-addr" class="input" /></div>
+            <div style="grid-column:1/-1"><label class="field-label">Raison Sociale</label><input id="se-nom" class="input" value="${esc(s.nom)}" autofocus /></div>
+            <div><label class="field-label">Usine Représentée</label><input id="se-usine" class="input" value="${esc(s.usineRepresentee || "")}" /></div>
+            <div><label class="field-label">Contact</label><input id="se-contact" class="input" value="${esc(s.contact || "")}" /></div>
+            <div><label class="field-label">Téléphone</label><input id="se-tel" class="input" value="${esc(s.tel || "")}" /></div>
+            <div><label class="field-label">Adresse</label><input id="se-addr" class="input" value="${esc(s.adresse || "")}" /></div>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
             <button id="modal-close-btn-2" class="btn btn-secondary">Annuler</button>
@@ -5066,6 +5211,33 @@ function bindAppShellHandlers() {
   };
   document.getElementById("top-lan-sync-pill")?.addEventListener("click", openLanSync);
   document.getElementById("sidebar-lan-sync-btn")?.addEventListener("click", openLanSync);
+
+  document.getElementById("top-cloud-sync-pill")?.addEventListener("click", async () => {
+    if (!state.firebaseReady) {
+      await initCloudSyncInBackground(state.firebaseConfig);
+    }
+    if (state.googleUser) {
+      if (confirm(`Connecté en ligne (${state.googleUser.email}).\nVoulez-vous vous déconnecter du Cloud Google ? (Annuler pour simplement forcer la synchro)`)) {
+        await syncClient.signOutUser();
+        showToast("Déconnecté du Cloud Google.");
+        render();
+      } else {
+        await runCloudWrite(() => syncClient.awaitPendingSync(10000), "☁️ Synchronisation Internet à jour !");
+      }
+      return;
+    }
+    try {
+      state.isSyncing = true;
+      render();
+      await syncClient.signInWithGoogle();
+      showToast("☁️ Connecté au Cloud Internet temps réel !");
+    } catch (err) {
+      state.isSyncing = false;
+      state.cloudError = err?.message || String(err);
+      showToast("Connexion Google annulée ou bloquée.");
+      render();
+    }
+  });
 
   document.getElementById("top-fullscreen-btn")?.addEventListener("click", async () => {
     if (isDesktopApp && typeof desktopApi?.toggleFullscreen === "function") {
@@ -5595,6 +5767,7 @@ function bindActiveTabHandlers() {
         refreshStockKpisLive();
         if (state.mode === "local_preview") {
           scheduleDesktopSave(notify);
+          mirrorCloudWrite(() => syncClient.upsertProduct(updated));
           if (notify) showToast(`Stock enregistré : ${updated.name} = ${nextQty}`);
         } else if (notify) {
           await runCloudWrite(() => syncClient.upsertProduct(updated), `Stock mis à jour : ${nextQty}`);
@@ -5648,6 +5821,7 @@ function bindActiveTabHandlers() {
         lanSyncClient.markProductDeleted(p.id);
         if (state.mode === "local_preview") {
           scheduleDesktopSave(true);
+          mirrorCloudWrite(() => syncClient.deleteProduct(p.id));
           showToast(`Article supprimé : ${p.name}`);
           render();
           return;
@@ -5820,6 +5994,7 @@ function bindActiveTabHandlers() {
         if (state.selectedCustomerId === cid) state.selectedCustomerId = state.customers[0]?.id || null;
         if (state.selectedCartClientId === cid) state.selectedCartClientId = null;
         scheduleDesktopSave(true);
+        mirrorCloudWrite(() => syncClient.deleteCustomer(cid));
         showToast(`Client « ${c.nom} » supprimé.`);
         render();
       });
@@ -5850,6 +6025,16 @@ function bindActiveTabHandlers() {
         render();
       });
     });
+    document.querySelectorAll("[data-edit-sup]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const sup = state.suppliers.find((s) => s.id === btn.dataset.editSup);
+        if (sup) {
+          state.modal = { type: "supplier_edit", supplier: sup };
+          renderModal();
+        }
+      });
+    });
     document.querySelectorAll("[data-delete-sup]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -5861,6 +6046,7 @@ function bindActiveTabHandlers() {
         state.supplierMovements = state.supplierMovements.filter((m) => m.supplierId !== sid);
         if (state.selectedSupplierId === sid) state.selectedSupplierId = state.suppliers[0]?.id || null;
         scheduleDesktopSave(true);
+        mirrorCloudWrite(() => syncClient.deleteSupplier(sid));
         showToast(`Fournisseur ${sup.nom} supprimé.`);
         render();
       });
@@ -6257,19 +6443,35 @@ function bindModalHandlers() {
     const surfEl = document.getElementById("mc-surface");
     const marginEl = document.getElementById("mc-margin");
     const ctnEl = document.getElementById("mc-cartons");
+    const m2CrtEl = document.getElementById("mc-m2-crt");
     const pcsEl = document.getElementById("mc-pieces");
     const prixEl = document.getElementById("mc-prix");
     const prixPieceEl = document.getElementById("mc-prix-piece");
+    const duoEnableEl = document.getElementById("mc-duotone-enable");
+    const duoGridEl = document.getElementById("mc-duotone-grid");
+    const tone1El = document.getElementById("mc-tone1-crt");
+    const tone2El = document.getElementById("mc-tone2-crt");
     const heroEl = document.getElementById("mc-hero-readout");
     const branchEl = document.getElementById("mc-piece-branch-summary");
     const sumEl = document.getElementById("mc-summary");
 
+    const getActiveM2Crt = () => Math.max(0.01, parseFrNumber(m2CrtEl?.value, p.m2Carton || 1));
+
+    const splitDuoTone5050 = (totalCrt) => {
+      if (!p.hasDuoTone || !tone1El || !tone2El) return;
+      const t1 = Math.ceil(totalCrt / 2);
+      const t2 = Math.max(0, totalCrt - t1);
+      tone1El.value = String(t1);
+      tone2El.value = String(t2);
+    };
+
     const updateSummary = () => {
+      const activeM2 = getActiveM2Crt();
       const crt = pieceOnly ? 0 : Math.max(0, Math.trunc(parseFrNumber(ctnEl?.value, 0)));
       const pcs = Math.max(0, Math.trunc(parseFrNumber(pcsEl?.value, 0)));
       const pxM2 = Math.max(0, parseFrNumber(prixEl?.value, 0));
       const pxPc = Math.max(0, parseFrNumber(prixPieceEl?.value, 0));
-      const res = TileCalculatorMath.calculateFromCartonsAndPieces(crt, pcs, p.m2Carton, p.pcs, pxM2, pxPc);
+      const res = TileCalculatorMath.calculateFromCartonsAndPieces(crt, pcs, activeM2, p.pcs, pxM2, pxPc);
 
       if (pieceOnly) {
         if (sumEl) {
@@ -6292,7 +6494,7 @@ function bindModalHandlers() {
       const diff = wantedSurf > 0 ? round2(res.deliveredM2 - wantedSurf) : null;
       if (heroEl) {
         heroEl.innerHTML = `
-          <div style="font-size:11.5px;font-weight:800;color:#67e8f9;letter-spacing:0.5px">RÉSULTAT CARTONS</div>
+          <div style="font-size:11.5px;font-weight:800;color:#67e8f9;letter-spacing:0.5px">RÉSULTAT CARTONS (${formatM2(activeM2)} m²/crt)</div>
           <div class="mono" style="font-size:28px;font-weight:900;color:#ffffff;line-height:1.15">
             ${crt} crt <span style="color:#34d399">= ${formatM2(res.deliveredM2)} m²</span>
           </div>
@@ -6331,21 +6533,51 @@ function bindModalHandlers() {
         const res = TileCalculatorMath.calculateFromSurface(
           s,
           parseFrNumber(marginEl?.value, 0),
-          p.m2Carton,
+          getActiveM2Crt(),
           p.pcs,
           parseFrNumber(prixEl?.value, 0)
         );
         ctnEl.value = String(res.cartons);
+        splitDuoTone5050(res.cartons);
       }
       updateSummary();
     };
 
     const confirmTileCalc = () => {
+      const activeM2 = getActiveM2Crt();
+      const prodWithM2 = { ...p, m2Carton: activeM2, m2_carton: activeM2 };
       const pxPc = Math.max(0, parseFrNumber(prixPieceEl?.value, 0));
       const pxM2 = Math.max(0, parseFrNumber(prixEl?.value, 0));
-      addOrUpdateCartItemFromModal(p, {
-        cartons: pieceOnly ? 0 : Math.max(0, Math.trunc(parseFrNumber(ctnEl?.value, 0))),
-        loosePieces: Math.max(0, Math.trunc(parseFrNumber(pcsEl?.value, 0))),
+      const totalCrt = pieceOnly ? 0 : Math.max(0, Math.trunc(parseFrNumber(ctnEl?.value, 0)));
+      const loosePcs = Math.max(0, Math.trunc(parseFrNumber(pcsEl?.value, 0)));
+
+      if (!pieceOnly && p.hasDuoTone && duoEnableEl?.checked) {
+        const t1Crt = Math.max(0, Math.trunc(parseFrNumber(tone1El?.value, 0)));
+        const t2Crt = Math.max(0, Math.trunc(parseFrNumber(tone2El?.value, 0)));
+        if (t1Crt > 0 && t2Crt > 0) {
+          addOrUpdateCartItemFromModal(
+            { ...prodWithM2, id: `${p.id}_t1`, name: `${p.name} (${p.tone1Name || "Ton 1"})` },
+            { cartons: t1Crt, loosePieces: loosePcs, prixUnitaire: pxM2, prixPiece: pxPc }
+          );
+          addOrUpdateCartItemFromModal(
+            { ...prodWithM2, id: `${p.id}_t2`, name: `${p.name} (${p.tone2Name || "Ton 2"})` },
+            { cartons: t2Crt, loosePieces: 0, prixUnitaire: pxM2, prixPiece: pxPc }
+          );
+          return;
+        }
+        if (t1Crt > 0 || t2Crt > 0) {
+          const singleToneName = t1Crt > 0 ? p.tone1Name || "Ton 1" : p.tone2Name || "Ton 2";
+          addOrUpdateCartItemFromModal(
+            { ...prodWithM2, name: `${p.name} (${singleToneName})` },
+            { cartons: Math.max(t1Crt, t2Crt), loosePieces: loosePcs, prixUnitaire: pxM2, prixPiece: pxPc }
+          );
+          return;
+        }
+      }
+
+      addOrUpdateCartItemFromModal(prodWithM2, {
+        cartons: totalCrt,
+        loosePieces: loosePcs,
         prixUnitaire: pieceOnly ? pxPc : pxM2,
         prixPiece: pxPc,
       });
@@ -6353,11 +6585,24 @@ function bindModalHandlers() {
 
     surfEl?.addEventListener("input", recalcFromSurface);
     marginEl?.addEventListener("change", recalcFromSurface);
-    ctnEl?.addEventListener("input", updateSummary);
+    m2CrtEl?.addEventListener("input", () => {
+      if (parseFrNumber(surfEl?.value, 0) > 0) recalcFromSurface();
+      else updateSummary();
+    });
+    ctnEl?.addEventListener("input", () => {
+      splitDuoTone5050(Math.max(0, Math.trunc(parseFrNumber(ctnEl.value, 0))));
+      updateSummary();
+    });
+    duoEnableEl?.addEventListener("change", () => {
+      if (duoGridEl) duoGridEl.style.display = duoEnableEl.checked ? "grid" : "none";
+    });
+    document.getElementById("mc-duotone-5050-btn")?.addEventListener("click", () => {
+      splitDuoTone5050(Math.max(0, Math.trunc(parseFrNumber(ctnEl?.value, 0))));
+    });
     pcsEl?.addEventListener("input", updateSummary);
     prixEl?.addEventListener("input", updateSummary);
     prixPieceEl?.addEventListener("input", updateSummary);
-    [surfEl, ctnEl, pcsEl, prixEl, prixPieceEl].forEach((el) => {
+    [surfEl, ctnEl, m2CrtEl, pcsEl, prixEl, prixPieceEl].forEach((el) => {
       el?.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
@@ -6377,14 +6622,19 @@ function bindModalHandlers() {
     });
     document.getElementById("mc-minus-crt-btn")?.addEventListener("click", () => {
       if (!ctnEl) return;
-      ctnEl.value = String(Math.max(0, Math.trunc(parseFrNumber(ctnEl.value, 0)) - 1));
+      const nextCrt = Math.max(0, Math.trunc(parseFrNumber(ctnEl.value, 0)) - 1);
+      ctnEl.value = String(nextCrt);
+      splitDuoTone5050(nextCrt);
       updateSummary();
     });
     document.getElementById("mc-plus-crt-btn")?.addEventListener("click", () => {
       if (!ctnEl) return;
-      ctnEl.value = String(Math.max(0, Math.trunc(parseFrNumber(ctnEl.value, 0)) + 1));
+      const nextCrt = Math.max(0, Math.trunc(parseFrNumber(ctnEl.value, 0)) + 1);
+      ctnEl.value = String(nextCrt);
+      splitDuoTone5050(nextCrt);
       updateSummary();
     });
+    splitDuoTone5050(Math.max(0, Math.trunc(parseFrNumber(ctnEl?.value, 1))));
     updateSummary();
 
     document.getElementById("mc-confirm-btn")?.addEventListener("click", confirmTileCalc);
@@ -6779,8 +7029,16 @@ function bindModalHandlers() {
     const m2El = document.getElementById("pe-m2");
     const pcsEl = document.getElementById("pe-pcs");
     const ddsBanner = document.getElementById("pe-dds-banner");
+    const motifBox = document.getElementById("pe-motif-auto-box");
     const accBanner = document.getElementById("pe-acc-banner");
+    const finWrap = document.getElementById("pe-fin-wrap");
     const pieceDimBanner = document.getElementById("pe-piece-dim-banner");
+    const duoCheck = document.getElementById("pe-duotone");
+    const duoFields = document.getElementById("pe-duotone-fields");
+
+    duoCheck?.addEventListener("change", () => {
+      if (duoFields) duoFields.style.display = duoCheck.checked ? "grid" : "none";
+    });
 
     const isAccessoryCat = (catVal) => ["plinthe", "frise", "courdon"].includes(String(catVal || "").toLowerCase());
     const isPieceCat = (catVal, dimVal) =>
@@ -6791,9 +7049,14 @@ function bindModalHandlers() {
     const refreshCategoryUi = () => {
       const c = catEl?.value || "faience";
       const acc = isAccessoryCat(c);
+      const normD = normalizeDimensionKey(dimEl?.value || "").replace(/×/g, "/");
       if (ddsBanner && isNew) ddsBanner.style.display = c === "sol" ? "flex" : "none";
+      if (motifBox && isNew) {
+        motifBox.style.display = (c === "faience" || c === "sol") && normD !== "30/65" ? "flex" : "none";
+      }
       if (accBanner) accBanner.style.display = acc ? "flex" : "none";
       if (usineWrap) usineWrap.style.display = acc ? "none" : "block";
+      if (finWrap) finWrap.style.display = acc ? "none" : "block";
       if (acc && usineEl) usineEl.value = "";
       const pieceForced = isPieceCat(c, dimEl?.value || "");
       if (pieceDimBanner) pieceDimBanner.style.display = pieceForced ? "flex" : "none";
@@ -6802,19 +7065,17 @@ function bindModalHandlers() {
 
     const refreshDimHint = () => {
       const dimVal = dimEl?.value || "";
+      const usineVal = usineEl?.value || "";
       const isLarge = isLargeFormatPieceDimension(dimVal);
       refreshCategoryUi();
+      if (isNew && m2El) {
+        const autoM2 = resolveFactoryDimM2(usineVal, dimVal);
+        if (autoM2 > 0) m2El.value = String(autoM2);
+      }
       if (isLarge && unitEl) {
         unitEl.value = "piece";
-        if (isNew) {
-          const clean = dimVal.replace(/[^\d]/g, " ").trim();
-          if (clean.includes("120") && clean.includes("60")) {
-            if (m2El) m2El.value = "1.44";
-            if (pcsEl) pcsEl.value = "2";
-          } else if (clean.includes("80")) {
-            if (m2El) m2El.value = "1.28";
-            if (pcsEl) pcsEl.value = "2";
-          }
+        if (isNew && pcsEl) {
+          pcsEl.value = "2";
         }
       }
     };
@@ -6829,15 +7090,21 @@ function bindModalHandlers() {
           unitEl.value = "carton";
         }
         if (c === "sol" && dimEl && dimEl.value === "30×60") {
-          dimEl.value = "60×60";
+          dimEl.value = "60/60";
           if (pcsEl) pcsEl.value = "4";
         } else if (c === "faience" && dimEl && dimEl.value === "60×60") {
-          dimEl.value = "30×60";
+          dimEl.value = "30/60";
           if (pcsEl) pcsEl.value = "8";
+        } else if (c === "plinthe" && dimEl) {
+          dimEl.value = "8/60";
+        } else if (c === "frise" && dimEl) {
+          dimEl.value = "10/60";
         }
+        refreshDimHint();
       }
     });
     dimEl?.addEventListener("input", refreshDimHint);
+    usineEl?.addEventListener("input", refreshDimHint);
     refreshCategoryUi();
 
     // Photo file upload & automatic canvas compression (max 420px JPEG)
@@ -6943,16 +7210,27 @@ function bindModalHandlers() {
         description: "",
         stock: 0,
       };
-      const colorName = document.getElementById("pe-colorname")?.value || "Beige Clair";
+      const customColor = (document.getElementById("pe-custom-color")?.value || "").trim();
+      const colorName = customColor || document.getElementById("pe-colorname")?.value || "Blanc";
+      const posColorObj = POS_COLOR_OPTIONS.find((c) => normalizeTextFr(c.label) === normalizeTextFr(colorName));
       const spec = resolveDesktopTileColorSpec({ name: "", colorName });
-      const chosenFins =
-        Array.isArray(m.selectedFinitions) && m.selectedFinitions.length > 0 ? m.selectedFinitions : ["Brillant"];
       const dimVal = document.getElementById("pe-dim").value.trim();
       const catVal = document.getElementById("pe-cat")?.value || "faience";
       const acc = isAccessoryCat(catVal);
+      const chosenFins = acc
+        ? []
+        : Array.isArray(m.selectedFinitions) && m.selectedFinitions.length > 0
+        ? m.selectedFinitions
+        : ["Brillant"];
       const unitVal = isPieceCat(catVal, dimVal) ? "piece" : document.getElementById("pe-unit")?.value || "carton";
       const m2Val = Math.max(0.01, round2(parseFrNumber(document.getElementById("pe-m2").value, 1)));
       const pcsVal = Math.max(1, Math.trunc(parseFrNumber(document.getElementById("pe-pcs").value, 1)));
+      const palVal = Math.max(0, Math.trunc(parseFrNumber(document.getElementById("pe-palette")?.value, 0)));
+      const hasDuoTone = Boolean(document.getElementById("pe-duotone")?.checked);
+      const tone1Name = hasDuoTone ? document.getElementById("pe-tone1")?.value || "" : "";
+      const tone2Name = hasDuoTone ? document.getElementById("pe-tone2")?.value || "" : "";
+      const tone1Hex = POS_COLOR_OPTIONS.find((c) => c.label === tone1Name)?.hex || "";
+      const tone2Hex = POS_COLOR_OPTIONS.find((c) => c.label === tone2Name)?.hex || "";
       const stamp = nowIso();
       const prod = normalizeProductRecord({
         ...base,
@@ -6960,14 +7238,20 @@ function bindModalHandlers() {
         usine: acc ? "" : document.getElementById("pe-usine").value.trim(),
         dimension: dimVal,
         finitions: chosenFins,
-        finition: chosenFins.join(", "),
+        finition: acc ? "" : chosenFins.join(", "),
         colorName,
-        color: spec?.railColor || base.color || "#94a3b8",
+        color: posColorObj?.hex || spec?.railColor || base.color || "#94a3b8",
         categorie: catVal,
         pricingUnit: unitVal,
         m2Carton: m2Val,
         m2_carton: m2Val,
         pcs: pcsVal,
+        unitsPerPalette: palVal,
+        hasDuoTone,
+        tone1Name,
+        tone1Hex,
+        tone2Name,
+        tone2Hex,
         prix: Math.max(0, parseFrNumber(document.getElementById("pe-prix").value, 0)),
         prixPiece: Math.max(0, parseFrNumber(document.getElementById("pe-prix-pc")?.value, 0)),
         prixAchat: Math.max(0, parseFrNumber(document.getElementById("pe-achat").value, 0)),
@@ -6980,31 +7264,45 @@ function bindModalHandlers() {
       if (!prod.name) return showToast("Le nom de l'article est obligatoire.");
 
       const wantAutoPlinthe = isNew && catVal === "sol" && Boolean(document.getElementById("pe-auto-plinthe")?.checked);
-      const autoPlinthe = wantAutoPlinthe ? buildAssociatedDdsPlinthe(prod) : null;
+      const explicitPlintheDim = document.getElementById("pe-auto-plinthe-dim")?.value || "";
+      const autoPlinthe = wantAutoPlinthe ? buildAssociatedDdsPlinthe(prod, explicitPlintheDim) : null;
+      const checkedMotifKinds = isNew
+        ? Array.from(document.querySelectorAll(".pe-auto-motif-cb:checked")).map((cb) => cb.value)
+        : [];
+      const autoMotifs = buildMotifProducts(prod, checkedMotifKinds);
+      const extras = [...(autoPlinthe ? [autoPlinthe] : []), ...autoMotifs];
 
       if (state.mode === "local_preview") {
         const idx = state.products.findIndex((x) => x.id === prod.id);
         if (idx >= 0) {
           state.products[idx] = prod;
         } else {
-          if (autoPlinthe) {
-            const pNorm = normalizeProductRecord({ ...autoPlinthe, updatedAt: stamp, stockUpdatedAt: stamp });
-            state.products.unshift(pNorm);
-            lanSyncClient.markProductDirty(pNorm.id);
+          for (const ex of extras) {
+            const exNorm = normalizeProductRecord({ ...ex, updatedAt: stamp, stockUpdatedAt: stamp });
+            state.products.unshift(exNorm);
+            lanSyncClient.markProductDirty(exNorm.id);
           }
           state.products.unshift(prod);
         }
         lanSyncClient.markProductDirty(prod.id);
         scheduleDesktopSave(true);
-        showToast(autoPlinthe ? `Article DDS + « ${autoPlinthe.name} » créés !` : `Article enregistré (${formatM2(prod.m2Carton)} m²/crt) !`);
+        mirrorCloudWrite(async () => {
+          await syncClient.upsertProduct(prod);
+          for (const ex of extras) await syncClient.upsertProduct(ex);
+        });
+        showToast(
+          extras.length > 0
+            ? `Article + ${extras.length} élément(s) associé(s) créés !`
+            : `Article enregistré (${formatM2(prod.m2Carton)} m²/crt) !`
+        );
         close();
         render();
         return;
       }
       const ok = await runCloudWrite(async () => {
         await syncClient.upsertProduct(prod);
-        if (autoPlinthe) await syncClient.upsertProduct(autoPlinthe);
-      }, autoPlinthe ? `Article DDS + Plinthe associée créés !` : "Article enregistré");
+        for (const ex of extras) await syncClient.upsertProduct(ex);
+      }, extras.length > 0 ? `Article + ${extras.length} associé(s) créés !` : "Article enregistré");
       if (ok) close();
     });
   } else if (m.type === "eco_inventory") {
@@ -7028,6 +7326,20 @@ function bindModalHandlers() {
   } else if (m.type === "daily_archive") {
     document.getElementById("archive-date-input")?.addEventListener("change", (e) => {
       m.date = e.target.value || new Date().toISOString().slice(0, 10);
+      renderModal();
+    });
+    document.getElementById("archive-load-phone-btn")?.addEventListener("click", async () => {
+      m.phoneArchivesLoading = true;
+      m.phoneArchivesError = "";
+      renderModal();
+      const res = await lanSyncClient.fetchPhoneArchives();
+      m.phoneArchivesLoading = false;
+      if (res.ok) {
+        m.phoneArchives = res.files;
+      } else {
+        m.phoneArchives = [];
+        m.phoneArchivesError = res.error || "Téléphone non connecté en Hotspot/LAN.";
+      }
       renderModal();
     });
     document.getElementById("archive-print-btn")?.addEventListener("click", async () => {
@@ -7062,6 +7374,7 @@ function bindModalHandlers() {
         else state.customers.push(cust);
         lanSyncClient.markCustomerDirty(cust.id);
         scheduleDesktopSave(true);
+        mirrorCloudWrite(() => syncClient.upsertCustomer(cust));
         close();
         render();
         return;
@@ -7090,6 +7403,7 @@ function bindModalHandlers() {
         state.caisseMovements.unshift(caisseMov);
         lanSyncClient.markCustomerDirty(updatedCust.id);
         scheduleDesktopSave(true);
+        mirrorCloudWrite(() => syncClient.payCustomerDebt(updatedCust, caisseMov));
         showToast(`Remboursement ${formatDa(amt)} encaissé (${site})`);
         close();
         render();
@@ -7100,22 +7414,24 @@ function bindModalHandlers() {
     });
   } else if (m.type === "supplier_edit") {
     document.getElementById("se-save-btn")?.addEventListener("click", async () => {
+      const base = m.supplier || { id: makeId("f"), soldeDette: 0, totalAchats: 0 };
       const sup = {
-        id: makeId("f"),
+        ...base,
         nom: document.getElementById("se-nom").value.trim(),
         usineRepresentee: document.getElementById("se-usine").value.trim(),
         contact: document.getElementById("se-contact").value.trim(),
         tel: document.getElementById("se-tel").value.trim(),
         adresse: document.getElementById("se-addr").value.trim(),
-        soldeDette: 0,
-        totalAchats: 0,
       };
       if (!sup.nom) return showToast("Nom usine obligatoire.");
       if (state.mode === "local_preview") {
-        state.suppliers.push(sup);
+        const idx = state.suppliers.findIndex((x) => x.id === sup.id);
+        if (idx >= 0) state.suppliers[idx] = sup;
+        else state.suppliers.push(sup);
         state.selectedSupplierId = sup.id;
         scheduleDesktopSave(true);
-        showToast(`Fournisseur ${sup.nom} ajouté`);
+        mirrorCloudWrite(() => syncClient.upsertSupplier(sup));
+        showToast(`Fournisseur ${sup.nom} enregistré`);
         close();
         render();
         return;

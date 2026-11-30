@@ -73,8 +73,12 @@ import com.example.data.model.AccessoryCategory
 import com.example.data.model.ActiveTileContext
 import com.example.data.model.BAGUETTE_TYPE_OPTIONS
 import com.example.data.model.COURDON_COLOR_OPTIONS
+import com.example.data.model.COURDON_MODEL_OPTIONS
 import com.example.data.model.CartItem
+import com.example.data.model.FRISE_ALLOWED_DIMENSIONS
 import com.example.data.model.PATE_A_JOINT_COLOR_OPTIONS
+import com.example.data.model.PLINTHE_ALLOWED_DIMENSIONS
+import com.example.data.model.POS_COLOR_OPTIONS
 import com.example.data.model.TileProduct
 import com.example.data.model.baguetteColorsForType
 import com.example.data.model.estimateCimentColleBags
@@ -126,20 +130,8 @@ private data class AccessoryCardOption(
     val tagKey: String
 )
 
-private val PLINTHE_DIM_OPTIONS = listOf("8/60", "8/45", "9/45", "10/60", "7/60", "8/33")
-private val PLINTHE_COLOR_OPTIONS = listOf(
-    "Beige" to "#E2D4C0",
-    "Blanc" to "#F8FAFC",
-    "Noir" to "#111827",
-    "Gris" to "#94A3B8",
-    "Bleu" to "#3B82F6",
-    "Doré" to "#F5C542",
-    "Rouge" to "#EF4444",
-    "Jaune" to "#FDE047",
-    "Moucheté" to "#C4B39D",
-    "Vert" to "#22C55E",
-    "Marron" to "#A16207"
-)
+private val PLINTHE_DIM_OPTIONS = PLINTHE_ALLOWED_DIMENSIONS // strictly 8/60, 8/45, 9/45, 8/33
+private val PLINTHE_COLOR_OPTIONS: List<Pair<String, String>> = POS_COLOR_OPTIONS.map { it.label to it.hex }
 
 private data class MotifTypePreset(
     val label: String,
@@ -154,34 +146,12 @@ private val MOTIF_TYPE_PRESETS = listOf(
     MotifTypePreset("Relief", "3D / Structuré", "relief"),
     MotifTypePreset("Autre", "Libre", "autre")
 )
-private val MOTIF_DIM_OPTIONS = listOf("30/60", "30/65", "25/60", "25/70", "25/75", "45/90")
-private val FRISE_DIM_OPTIONS = listOf("10/60", "8/60", "10/45", "10/30", "7/60")
-private val FRISE_COLOR_OPTIONS = listOf(
-    "Beige" to "#E2D4C0",
-    "Gris" to "#94A3B8",
-    "Blanc" to "#F8FAFC",
-    "Noir" to "#111827",
-    "Doré" to "#D4AF37",
-    "Argent" to "#C0C8D2",
-    "Bleu" to "#3B82F6",
-    "Rose" to "#F472B6",
-    "Marron" to "#A16207",
-    "Vert" to "#22C55E"
-)
-private val MOTIF_COLOR_OPTIONS = listOf(
-    "Beige" to "#E2D4C0",
-    "Blanc" to "#F8FAFC",
-    "Noir" to "#111827",
-    "Gris" to "#94A3B8",
-    "Bleu" to "#3B82F6",
-    "Doré" to "#F5C542",
-    "Rouge" to "#EF4444",
-    "Jaune" to "#FDE047",
-    "Moucheté" to "#C4B39D",
-    "Vert" to "#22C55E",
-    "Rose" to "#F472B6",
-    "Mauve" to "#A855F7"
-)
+// Strictly NO 30/65 motif
+private val MOTIF_DIM_OPTIONS = listOf("30/60", "25/60", "25/70", "25/75", "45/90")
+// Strictly 10/60, 15/60, 10/30, 7/60
+private val FRISE_DIM_OPTIONS = FRISE_ALLOWED_DIMENSIONS
+private val FRISE_COLOR_OPTIONS: List<Pair<String, String>> = POS_COLOR_OPTIONS.map { it.label to it.hex }
+private val MOTIF_COLOR_OPTIONS: List<Pair<String, String>> = POS_COLOR_OPTIONS.map { it.label to it.hex }
 
 private data class CourdonQuickPreset(
     val title: String,
@@ -194,10 +164,10 @@ private data class CourdonQuickPreset(
 
 private val COURDON_PRESETS = listOf(
     CourdonQuickPreset("2/60 Simple", "150 DA / pc", "2/60", "Simple", "150", "2_60_simple"),
-    CourdonQuickPreset("2/60 Modèle", "200 DA / pc", "2/60", "Modèle", "200", "2_60_modele"),
-    CourdonQuickPreset("3/60", "250 DA / pc", "3/60", "", "250", "3_60"),
-    CourdonQuickPreset("4/60", "280 DA / pc", "4/60", "", "280", "4_60"),
-    CourdonQuickPreset("2/30", "150 DA / pc", "2/30", "", "150", "2_30")
+    CourdonQuickPreset("2/60 Modèle", "200 DA / pc", "2/60", "Dam3a", "200", "2_60_modele"),
+    CourdonQuickPreset("3/60", "250 DA / pc", "3/60", "Simple", "250", "3_60"),
+    CourdonQuickPreset("4/60", "280 DA / pc", "4/60", "Simple", "280", "4_60"),
+    CourdonQuickPreset("2/30", "150 DA / pc", "2/30", "Simple", "150", "2_30")
 )
 
 fun resolveAccessoryDefaultPrice(
@@ -208,10 +178,8 @@ fun resolveAccessoryDefaultPrice(
 ): String {
     return when (category) {
         AccessoryCategory.PLINTHE -> when (normalizeDimensionKey(dimension)) {
-            "8/45" -> "800"
-            "9/45" -> "850"
-            "10/60" -> if (colorLabel.contains("Doré", ignoreCase = true) || colorLabel.contains("Dore", ignoreCase = true)) "300" else "250"
-            "7/60", "8/60", "8/33" -> "150"
+            "8/45", "9/45", "8/33" -> "120"
+            "8/60" -> "150"
             else -> "150"
         }
         AccessoryCategory.MOTIF -> when (normalizeDimensionKey(dimension)) {
@@ -222,7 +190,7 @@ fun resolveAccessoryDefaultPrice(
             if (colorLabel.contains("Doré", ignoreCase = true) || colorLabel.contains("Dore", ignoreCase = true)) "300" else "250"
         }
         AccessoryCategory.COURDON -> when (normalizeDimensionKey(dimension)) {
-            "2/60" -> if (subtype.equals("Modèle", ignoreCase = true) || subtype.equals("Modele", ignoreCase = true)) "200" else "150"
+            "2/60" -> if (subtype.isNotBlank() && !subtype.equals("Simple", ignoreCase = true)) "200" else "150"
             "3/60" -> "250"
             "4/60" -> "280"
             "2/30" -> "150"
@@ -462,7 +430,7 @@ fun GuidedAccessoryLibreWizardDialog(
                 listOf(
                     "COURDON",
                     effectiveDimension,
-                    if (effectiveDimension == "2/60" && selectedSubtype.equals("Simple", ignoreCase = true)) "SIMPLE" else "",
+                    selectedSubtype.uppercase(Locale.ROOT),
                     selectedColorLabel.uppercase(Locale.ROOT)
                 ).filter { it.isNotBlank() }.joinToString(" ")
             AccessoryCategory.BAGUETTE -> {
@@ -486,7 +454,8 @@ fun GuidedAccessoryLibreWizardDialog(
         if (extraModel.isBlank()) autoPrefix else "$autoPrefix ${extraModel.uppercase(Locale.ROOT)}"
     }
 
-    val isCartonMode = selectedCategory == AccessoryCategory.PLINTHE && (isPlinthe8x45(effectiveDimension) || normalizeDimensionKey(effectiveDimension) == "9/45")
+    // All Plinthes (8/60, 8/45, 9/45, 8/33), Motifs, Frises, Courdons are strictly sold by piece
+    val isCartonMode = false
     val isBagCategory = selectedCategory == AccessoryCategory.CIMENT_COLLE || selectedCategory == AccessoryCategory.PATE_A_JOINT
     val qtyInt = qtyStr.toIntOrNull()?.coerceAtLeast(0) ?: 0
     val unitPrice = priceStr.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
@@ -739,10 +708,9 @@ fun GuidedAccessoryLibreWizardDialog(
                                     val plintheOptions = remember(selectedColorLabel) {
                                         PLINTHE_DIM_OPTIONS.map { dim ->
                                             val p = resolveAccessoryDefaultPrice(AccessoryCategory.PLINTHE, dim, "", selectedColorLabel)
-                                            val unit = if (isPlinthe8x45(dim) || normalizeDimensionKey(dim) == "9/45") "DA/crt" else "DA/pc"
                                             AccessoryCardOption(
                                                 title = dim,
-                                                subtitle = "$p $unit",
+                                                subtitle = "$p DA/pc",
                                                 key = dim,
                                                 tagKey = "acc_dim_${normalizeSearchText(dim).replace("/", "_").replace(" ", "_")}"
                                             )
@@ -751,14 +719,14 @@ fun GuidedAccessoryLibreWizardDialog(
                                     AccessoryOptionCardGrid(
                                         options = plintheOptions,
                                         selectedKey = selectedDimension,
-                                        columns = 3,
+                                        columns = 2,
                                         accent = Cyan500,
                                         activeBg = Cyan950,
                                         activeText = Cyan300,
                                         onSelect = { dim ->
                                             selectedDimension = dim
                                             priceStr = resolveAccessoryDefaultPrice(selectedCategory, dim, selectedSubtype, selectedColorLabel)
-                                            qtyStr = if (dim == "8/45" || dim == "9/45") "2" else "15"
+                                            qtyStr = "15"
                                             qtyPristine = true
                                             pricePristine = true
                                         }
@@ -976,9 +944,9 @@ fun GuidedAccessoryLibreWizardDialog(
                                     )
                                     val activeCourdonKey = remember(selectedDimension, selectedSubtype) {
                                         when {
-                                            selectedDimension == "2/60" && selectedSubtype.equals("Modèle", ignoreCase = true) -> "2/60|Modèle"
+                                            selectedDimension == "2/60" && selectedSubtype.isNotBlank() && !selectedSubtype.equals("Simple", ignoreCase = true) -> "2/60|Dam3a"
                                             selectedDimension == "2/60" -> "2/60|Simple"
-                                            else -> "$selectedDimension|"
+                                            else -> "$selectedDimension|Simple"
                                         }
                                     }
                                     val courdonCards = remember {
@@ -998,14 +966,43 @@ fun GuidedAccessoryLibreWizardDialog(
                                         accent = BannerGold,
                                         activeBg = Amber950,
                                         activeText = Amber300,
-                                        cardMinHeightDp = 62,
+                                        cardMinHeightDp = 56,
                                         onSelect = { combined ->
                                             val parts = combined.split("|")
                                             val dim = parts.getOrNull(0).orEmpty().ifBlank { "2/60" }
-                                            val sub = parts.getOrNull(1).orEmpty()
+                                            val sub = parts.getOrNull(1).orEmpty().ifBlank { "Simple" }
                                             selectedDimension = dim
                                             selectedSubtype = sub
                                             priceStr = resolveAccessoryDefaultPrice(AccessoryCategory.COURDON, dim, sub, selectedColorLabel)
+                                            pricePristine = true
+                                        }
+                                    )
+
+                                    AccessorySectionHeader(
+                                        title = "MODÈLE DE COURDON",
+                                        accentColor = BannerGold
+                                    )
+                                    val courdonModelCards = remember {
+                                        COURDON_MODEL_OPTIONS.map { model ->
+                                            AccessoryCardOption(
+                                                title = model,
+                                                subtitle = if (model == "Simple") "Standard" else "Modèle",
+                                                key = model,
+                                                tagKey = "acc_courdon_model_${normalizeSearchText(model).replace(" ", "_")}"
+                                            )
+                                        }
+                                    }
+                                    AccessoryOptionCardGrid(
+                                        options = courdonModelCards,
+                                        selectedKey = selectedSubtype.ifBlank { "Simple" },
+                                        columns = 4,
+                                        accent = BannerGold,
+                                        activeBg = Amber950,
+                                        activeText = Amber300,
+                                        cardMinHeightDp = 50,
+                                        onSelect = { model ->
+                                            selectedSubtype = model
+                                            priceStr = resolveAccessoryDefaultPrice(AccessoryCategory.COURDON, selectedDimension, model, selectedColorLabel)
                                             pricePristine = true
                                         }
                                     )

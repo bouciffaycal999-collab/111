@@ -218,18 +218,18 @@ fun SmartTileCalculatorSheet(
 
     val isCatalogBound = product != null && !isOneTimeProduct
     val canEditPrice = canModifyPrices || isOneTimeProduct || !isCatalogBound
-    val colisageEditable = !isCatalogBound || canEditColisage
+    // Always allow editing m²/carton live during calculation in case of packaging error
+    val colisageEditable = true
 
     val rawDim = editingCartItem?.dimension ?: product?.dimension ?: ""
     val is120x60Tile = isTile120x60(rawDim)
     val isPieceEligibleTile = isPieceEligibleTileDimension(rawDim)
-    val is8x60Plinthe = isPlinthe8x60(rawDim)
-    val is8x45Plinthe = isPlinthe8x45(rawDim)
+    val is8x60Plinthe = com.example.data.model.isPlintheDimension(rawDim)
+    val is8x45Plinthe = false
 
     var activeUnit by remember(product?.id, editingCartItem?.id) {
         val initial = when {
             is8x60Plinthe -> "piece"
-            is8x45Plinthe -> "carton"
             editingCartItem != null -> editingCartItem.pricingUnit
             is120x60Tile -> product?.pricingUnit?.takeIf { it == "piece" || it == "carton" } ?: "piece"
             isPieceEligibleTile -> product?.pricingUnit?.takeIf { it == "piece" || it == "carton" } ?: "carton"
@@ -375,14 +375,13 @@ fun SmartTileCalculatorSheet(
     val parsedTypedQty = (quantityStr.trim().replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
     var cartonOffset by remember(product?.id, editingCartItem?.id) { mutableIntStateOf(0) }
 
-    // Universal single-article Clair / Foncé split (e.g. 14 crt -> 7 Clair + 7 Foncé, or +/- 1 carton)
-    val isWallFaienceFormat = remember(product?.dimension) {
-        val normDim = com.example.data.model.normalizeDimensionKey(product?.dimension ?: "")
-        normDim in setOf("30/60", "30/65", "25/60", "25/70", "25/75", "45/90")
-    }
-    var duoSplitMode by remember(product?.id, editingCartItem?.id) {
+    // 2-Tone split is proposed ONLY when the article explicitly has `hasDuoTone == true`
+    val productHasDuoTone = product?.hasDuoTone == true
+    val tone1Label = product?.tone1Name?.trim().orEmpty().ifBlank { "Clair" }
+    val tone2Label = product?.tone2Name?.trim().orEmpty().ifBlank { "Foncé" }
+    var duoSplitMode by remember(product?.id, editingCartItem?.id, productHasDuoTone) {
         mutableStateOf(
-            if (isWallFaienceFormat) DuoToneSplitMode.HALF_HALF else DuoToneSplitMode.SINGLE
+            if (productHasDuoTone) DuoToneSplitMode.HALF_HALF else DuoToneSplitMode.SINGLE
         )
     }
     var customClairCartons by remember(product?.id, editingCartItem?.id) { mutableIntStateOf(0) }
@@ -403,7 +402,7 @@ fun SmartTileCalculatorSheet(
         if (base <= 0 && cartonOffset <= 0) 0 else (base + cartonOffset).coerceAtLeast(0)
     }
 
-    val canOfferDuoSplit = product != null && !isPieceOnlyMode && !is8x45Plinthe && !isOneTimeProduct && editingCartItem == null && onConfirmDuoToneCart != null
+    val canOfferDuoSplit = product != null && productHasDuoTone && !isPieceOnlyMode && !is8x45Plinthe && !isOneTimeProduct && editingCartItem == null && onConfirmDuoToneCart != null
     val hasDuoSplit = canOfferDuoSplit && duoSplitMode != DuoToneSplitMode.SINGLE
     val duoClairCartons = remember(hasDuoSplit, resolvedCartonsForStandard, duoSplitMode, customClairCartons) {
         if (!hasDuoSplit || resolvedCartonsForStandard <= 0) 0
@@ -656,14 +655,18 @@ fun SmartTileCalculatorSheet(
                     .replace(Regex("\\s*\\((?:Clair|Foncé|Fonce)\\)\\s*$", RegexOption.IGNORE_CASE), "")
                     .trim()
                 val clairUpdated = updatedProduct.copy(
-                    name = "$baseName (Clair)",
+                    name = "$baseName ($tone1Label)",
+                    colorName = tone1Label,
+                    color = updatedProduct.tone1Hex.ifBlank { updatedProduct.color },
                     m2Carton = lockedM2Carton,
                     pcs = internalPcs,
                     pricingUnit = "carton",
                     prixPiece = prixPieceVal
                 )
                 val fonceUpdated = updatedProduct.copy(
-                    name = "$baseName (Foncé)",
+                    name = "$baseName ($tone2Label)",
+                    colorName = tone2Label,
+                    color = updatedProduct.tone2Hex.ifBlank { updatedProduct.color },
                     m2Carton = lockedM2Carton,
                     pcs = internalPcs,
                     pricingUnit = "carton",
@@ -1559,10 +1562,13 @@ fun SmartTileCalculatorSheet(
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Text(
-                                                        text = "CLAIR / FONCÉ (${result.cartons} crt)",
+                                                        text = "${tone1Label.uppercase(Locale.ROOT)} / ${tone2Label.uppercase(Locale.ROOT)} (${result.cartons} crt)",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = if (hasDuoSplit) BannerGold else Slate400,
-                                                        fontWeight = FontWeight.Black
+                                                        fontWeight = FontWeight.Black,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
                                                     )
                                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                         Surface(
@@ -1603,7 +1609,7 @@ fun SmartTileCalculatorSheet(
                                                             modifier = Modifier.testTag("calc_duo_preset_clair")
                                                         ) {
                                                             Text(
-                                                                text = "Clair",
+                                                                text = tone1Label.take(8),
                                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = if (isOnlyClair) OnGold else Slate200,
@@ -1618,7 +1624,7 @@ fun SmartTileCalculatorSheet(
                                                             modifier = Modifier.testTag("calc_duo_preset_fonce")
                                                         ) {
                                                             Text(
-                                                                text = "Foncé",
+                                                                text = tone2Label.take(8),
                                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = if (isOnlyFonce) OnDark else Slate200,
@@ -1633,7 +1639,7 @@ fun SmartTileCalculatorSheet(
                                                         modifier = Modifier.fillMaxWidth(),
                                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                     ) {
-                                                        // CLAIR side stepper
+                                                        // TON 1 side stepper
                                                         Surface(
                                                             modifier = Modifier.weight(1f),
                                                             shape = RoundedCornerShape(9.dp),
@@ -1662,11 +1668,11 @@ fun SmartTileCalculatorSheet(
                                                                     modifier = Modifier.size(32.dp).testTag("calc_duo_clair_minus")
                                                                 ) {
                                                                     Box(contentAlignment = Alignment.Center) {
-                                                                        Icon(Icons.Default.Remove, contentDescription = "Moins Clair", tint = Slate100, modifier = Modifier.size(16.dp))
+                                                                        Icon(Icons.Default.Remove, contentDescription = "Moins $tone1Label", tint = Slate100, modifier = Modifier.size(16.dp))
                                                                     }
                                                                 }
                                                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                                    Text("CLAIR", style = MaterialTheme.typography.labelSmall, color = Amber300, fontWeight = FontWeight.Black)
+                                                                    Text(tone1Label.uppercase(Locale.ROOT).take(12), style = MaterialTheme.typography.labelSmall, color = Amber300, fontWeight = FontWeight.Black, maxLines = 1)
                                                                     Text(
                                                                         text = "$duoClairCartons crt",
                                                                         style = PosNumericTextStyle.copy(fontSize = 15.sp),
@@ -1729,7 +1735,7 @@ fun SmartTileCalculatorSheet(
                                                                     }
                                                                 }
                                                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                                    Text("FONCÉ", style = MaterialTheme.typography.labelSmall, color = Purple300, fontWeight = FontWeight.Black)
+                                                                    Text(tone2Label.uppercase(Locale.ROOT).take(12), style = MaterialTheme.typography.labelSmall, color = Purple300, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                                     Text(
                                                                         text = "$duoFonceCartons crt",
                                                                         style = PosNumericTextStyle.copy(fontSize = 15.sp),

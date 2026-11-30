@@ -72,7 +72,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.example.data.model.CatalogIndex
 import com.example.data.model.FactoryDimPackaging
+import com.example.data.model.POS_COLOR_OPTIONS
 import com.example.data.model.POS_DIMENSIONS_ORDER
+import com.example.data.model.POS_FINITION_OPTIONS
 import com.example.data.model.PosSeeds
 import com.example.data.model.StoreInfo
 import com.example.data.model.TileProduct
@@ -157,6 +159,7 @@ fun StockScreen(
     onRequestDepotDispo: (TileProduct) -> Unit,
     onSaveProductWithPlinthe: ((TileProduct, Boolean, Double) -> Unit)? = null,
     onSaveProductWithAuto: ((TileProduct, Boolean, Double, Boolean, Boolean) -> Unit)? = null,
+    onSaveProductExtended: ((TileProduct, Boolean, Double, String, List<String>) -> Unit)? = null,
     onUpdateProductPhoto: ((String, String) -> Unit)? = null,
     onImportSpreadsheetCatalog: ((List<TileProduct>, Boolean) -> Unit)? = null,
     onDeleteProduct: ((String) -> Unit)? = null,
@@ -206,17 +209,15 @@ fun StockScreen(
             .sorted()
     }
     val userFinitions = remember(products) {
-        products.flatMap { splitFinitions(it.finition) }
+        (POS_FINITION_OPTIONS + products.flatMap { splitFinitions(it.finition) })
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinctBy { normalizeSearchText(it) }
-            .sorted()
     }
     val userColors = remember(products) {
-        products.map { it.colorName.trim() }
+        (POS_COLOR_OPTIONS.map { it.label } + products.map { it.colorName.trim() })
             .filter { it.isNotBlank() }
             .distinctBy { normalizeSearchText(it) }
-            .sorted()
     }
     val searchBlobById = remember(effectiveIndex) {
         effectiveIndex.entries.associate { it.product.id to it.searchBlob }
@@ -760,9 +761,10 @@ fun StockScreen(
                 showNewFiche = false
                 ficheProduct = null
             },
-            onSave = { savedProduct, createPlinthe, plinthePrice ->
+            onSave = { savedProduct, createPlinthe, plinthePrice, plintheDim, motifKinds ->
                 when {
-                    onSaveProductWithAuto != null -> onSaveProductWithAuto(savedProduct, createPlinthe, plinthePrice, false, false)
+                    onSaveProductExtended != null -> onSaveProductExtended(savedProduct, createPlinthe, plinthePrice, plintheDim, motifKinds)
+                    onSaveProductWithAuto != null -> onSaveProductWithAuto(savedProduct, createPlinthe, plinthePrice, motifKinds.isNotEmpty(), false)
                     onSaveProductWithPlinthe != null -> onSaveProductWithPlinthe(savedProduct, createPlinthe, plinthePrice)
                     else -> onSaveProduct(savedProduct)
                 }
@@ -903,7 +905,6 @@ private fun StockProductRowCard(
         else -> Emerald950
     }
     val priceDisplay = when {
-        is8x45 -> "${formatDa(product.prix)}/crt"
         isPiece && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/pc"
         isPiece -> "${formatDa(product.prix)}/pc"
         else -> "${formatDa(product.prix)}/m²"

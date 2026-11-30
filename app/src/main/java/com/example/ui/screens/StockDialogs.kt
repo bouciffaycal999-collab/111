@@ -73,8 +73,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.ColorFilterOption
 import com.example.data.model.FactoryDimPackaging
+import com.example.data.model.POS_COLOR_OPTIONS
 import com.example.data.model.POS_DIMENSIONS_ORDER
+import com.example.data.model.POS_FINITION_OPTIONS
 import com.example.data.model.TileProduct
 import com.example.data.model.factoryDimRuleKey
 import com.example.data.model.formatDa
@@ -145,18 +148,9 @@ import kotlin.math.roundToInt
 
 private enum class StockAdjustOp { ADD, SUBTRACT, SET }
 
-private val FICHE_COLOR_SWATCHES = listOf(
-    "Blanc" to "#F8FAFC",
-    "Beige" to "#E2D4C0",
-    "Gris" to "#94A3B8",
-    "Gris Foncé" to "#475569",
-    "Noir" to "#111827",
-    "Marron" to "#854D0E",
-    "Bleu" to "#3B82F6",
-    "Vert" to "#22C55E",
-    "Rose" to "#F472B6",
-    "Doré" to "#D4AF37"
-)
+private val PLINTHE_DIMS_STRICT = listOf("8/60", "8/45", "9/45", "8/33")
+private val MOTIF_KIND_OPTIONS = listOf("Cuisine", "Douche", "Mosaïque")
+private val STRICT_PIECE_DIMS = setOf("120/60", "80/80", "8/60", "8/45", "9/45", "8/33", "10/60", "15/60", "10/30", "7/60")
 
 /**
  * Phone-first POS Stock & Palette Reception / Recalcul Dialog.
@@ -500,7 +494,13 @@ fun ProductFicheDialog(
     factoryDimPackaging: Map<String, FactoryDimPackaging>,
     canViewPrixAchat: Boolean,
     onDismiss: () -> Unit,
-    onSave: (product: TileProduct, autoCreatePlinthe: Boolean, plinthePrice: Double) -> Unit
+    onSave: (
+        product: TileProduct,
+        autoCreatePlinthe: Boolean,
+        plinthePrice: Double,
+        matchingPlintheDim: String,
+        checkedMotifKinds: List<String>
+    ) -> Unit
 ) {
     BackHandler { onDismiss() }
     val context = LocalContext.current
@@ -514,11 +514,23 @@ fun ProductFicheDialog(
             .sorted()
     }
     val existingFinitions = remember(existingProducts) {
-        existingProducts.flatMap { splitFinitions(it.finition) }
+        (POS_FINITION_OPTIONS + existingProducts.flatMap { splitFinitions(it.finition) })
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinctBy { normalizeSearchText(it) }
-            .sorted()
+    }
+    val allColorOptions = remember(existingProducts) {
+        val base = POS_COLOR_OPTIONS
+        val baseKeys = base.map { normalizeSearchText(it.label) }.toSet()
+        val custom = existingProducts
+            .mapNotNull { p ->
+                val lbl = p.colorName.trim()
+                if (lbl.isNotBlank() && normalizeSearchText(lbl) !in baseKeys) {
+                    ColorFilterOption(lbl, p.color.ifBlank { "#94A3B8" })
+                } else null
+            }
+            .distinctBy { normalizeSearchText(it.label) }
+        base + custom
     }
     val allDimOptions = remember(existingProducts) {
         val base = POS_DIMENSIONS_ORDER
@@ -541,16 +553,34 @@ fun ProductFicheDialog(
     var usine by remember { mutableStateOf(initialProduct?.usine ?: "") }
     var selectedFinitions by remember { mutableStateOf(initialProduct?.finition ?: "") }
     var newFinitionInput by remember { mutableStateOf("") }
-    var colorHex by remember { mutableStateOf(initialProduct?.color ?: "#E2D4C0") }
+    var colorHex by remember { mutableStateOf(initialProduct?.color ?: "#DFCBB0") }
     var colorName by remember { mutableStateOf(initialProduct?.colorName ?: "Beige") }
+    var customColorInput by remember { mutableStateOf("") }
     var imagePath by remember { mutableStateOf(initialProduct?.image ?: "") }
+
+    // 2-Tone (Duo-Tone) configuration
+    var hasDuoTone by remember { mutableStateOf(initialProduct?.hasDuoTone ?: false) }
+    var tone1Name by remember { mutableStateOf(initialProduct?.tone1Name?.ifBlank { "Beige Clair" } ?: "Beige Clair") }
+    var tone1Hex by remember { mutableStateOf(initialProduct?.tone1Hex?.ifBlank { "#F3E8D7" } ?: "#F3E8D7") }
+    var tone2Name by remember { mutableStateOf(initialProduct?.tone2Name?.ifBlank { "Beige Foncé" } ?: "Beige Foncé") }
+    var tone2Hex by remember { mutableStateOf(initialProduct?.tone2Hex?.ifBlank { "#A68964" } ?: "#A68964") }
+
+    // Motifs checkboxes (Cuisine, Douche, Mosaïque) — NEVER for 30/65!
+    var checkedMotifs by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val effectiveDim = remember(selectedDim, customDimInput) {
         formatDimensionSlash(customDimInput.trim().ifBlank { selectedDim })
     }
+    val normEffectiveDim = remember(effectiveDim) { normalizeDimensionKey(effectiveDim) }
     val is60 = isTile60x60(effectiveDim)
     val is45 = isTile45x45(effectiveDim)
-    val isPlintheEligible = !isEditing && (is60 || is45)
+    val isStrictPieceDim = normEffectiveDim in STRICT_PIECE_DIMS
+    val isPlintheDim = normEffectiveDim in PLINTHE_DIMS_STRICT
+    val isPlintheEligible = !isEditing && !isPlintheDim && (is60 || is45 || normEffectiveDim == "33/33")
+    val isMotifEligible = !isEditing &&
+        normEffectiveDim != "30/65" &&
+        !isPlintheDim &&
+        normEffectiveDim !in setOf("10/60", "15/60", "10/30", "7/60")
 
     var pricingUnit by remember {
         mutableStateOf(
@@ -560,7 +590,7 @@ fun ProductFicheDialog(
     var m2CartonStr by remember {
         mutableStateOf(
             initialProduct?.m2Carton?.takeIf { it > 0.0 }?.let { formatM2(it) }
-                ?: if (is60) "1.44" else "1.44"
+                ?: "1.44"
         )
     }
     var pcsStr by remember {
@@ -613,16 +643,37 @@ fun ProductFicheDialog(
     var stockStr by remember { mutableStateOf((initialProduct?.stock ?: 0).toString()) }
 
     var autoCreatePlinthe by remember { mutableStateOf(false) }
-    var plinthePriceStr by remember { mutableStateOf(if (is60) "150" else "800") }
+    var selectedPlintheDim by remember {
+        mutableStateOf(
+            when {
+                is60 -> "8/60"
+                is45 -> "8/45"
+                normEffectiveDim == "33/33" -> "8/33"
+                else -> "8/60"
+            }
+        )
+    }
+    var plinthePriceStr by remember { mutableStateOf("150") }
     var memorizedRuleHint by remember { mutableStateOf<String?>(null) }
 
-    // Smart Per-(Usine, Dimension) Colisage Auto-Fill on new products (and 60/60 = ALWAYS 1.44!)
     LaunchedEffect(effectiveDim, usine, isEditing) {
         if (is60) {
             m2CartonStr = "1.44"
         }
+        if (isStrictPieceDim) {
+            pricingUnit = "piece"
+        }
+        if (normEffectiveDim == "30/65" && checkedMotifs.isNotEmpty()) {
+            checkedMotifs = emptySet()
+        }
         if (!isEditing) {
-            val defaultUnit = resolveDefaultPricingUnitForDimension(effectiveDim)
+            selectedPlintheDim = when {
+                is60 -> "8/60"
+                is45 -> "8/45"
+                normEffectiveDim == "33/33" -> "8/33"
+                else -> selectedPlintheDim
+            }
+            val defaultUnit = if (isStrictPieceDim) "piece" else resolveDefaultPricingUnitForDimension(effectiveDim)
             pricingUnit = defaultUnit
             val resolved = resolveRememberedPackaging(
                 dimension = effectiveDim,
@@ -635,7 +686,7 @@ fun ProductFicheDialog(
             if (is60) {
                 m2CartonStr = "1.44"
                 memorizedRuleHint = "60/60 : toujours 1.44 m²/crt"
-            } else {
+            } else if (!isStrictPieceDim) {
                 m2CartonStr = formatM2(resolved.m2Carton)
                 val key = factoryDimRuleKey(usine, effectiveDim)
                 val hasSaved = usine.isNotBlank() && (
@@ -648,10 +699,11 @@ fun ProductFicheDialog(
                 memorizedRuleHint = if (hasSaved) {
                     "Colisage mémorisé pour ${usine.trim()} $effectiveDim (${formatM2(resolved.m2Carton)} m²/crt)"
                 } else null
+            } else {
+                memorizedRuleHint = "$effectiveDim : vendu uniquement à la pièce"
             }
             if (resolved.pcsPerCarton > 0) pcsStr = resolved.pcsPerCarton.toString()
             unitsPerPalStr = if (resolved.unitsPerPalette > 0) resolved.unitsPerPalette.toString() else ""
-            if (is60) plinthePriceStr = "150" else if (is45) plinthePriceStr = "800"
         }
     }
 
@@ -671,16 +723,16 @@ fun ProductFicheDialog(
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinctBy { normalizeSearchText(it) }
-            .sorted()
     }
 
-    val isPieceSale = pricingUnit == "piece"
+    val isPieceSale = isStrictPieceDim || pricingUnit == "piece"
     val canSubmit = name.trim().isNotBlank() && effectiveDim.isNotBlank()
 
     fun handleSave() {
         if (!canSubmit) return
         val cleanName = name.trim()
-        val cleanUsine = usine.trim()
+        val cleanUsine = if (isPlintheDim) "" else usine.trim()
+        val cleanFinitions = if (isPlintheDim) "" else selectedFinitions.trim()
         val parsedM2 = if (is60) 1.44 else (m2CartonStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.01) ?: 1.44)
         val parsedPcs = pcsStr.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
         val parsedPal = unitsPerPalStr.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
@@ -690,17 +742,18 @@ fun ProductFicheDialog(
         val parsedPrixAchat = prixAchatStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
         val parsedStock = stockStr.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
         val resolvedCategory = when {
-            isPlinthe8x60(effectiveDim) || isPlinthe8x45(effectiveDim) -> "plinthe"
+            isPlintheDim || isPlinthe8x60(effectiveDim) || isPlinthe8x45(effectiveDim) -> "plinthe"
             effectiveDim in setOf("30/60", "30/65", "25/60", "25/70", "25/75", "45/90") -> "faience"
             else -> initialProduct?.categorie ?: "sol"
         }
+        val finalUnit = if (isPieceSale) "piece" else "carton"
 
         val finalProduct = TileProduct(
             id = initialProduct?.id ?: "p_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
             name = cleanName,
             usine = cleanUsine,
             dimension = effectiveDim,
-            m2Carton = if (isPieceSale && !isTile120x60(effectiveDim)) 1.0 else parsedM2,
+            m2Carton = if (isPieceSale) 1.0 else parsedM2,
             pcs = parsedPcs,
             prix = parsedPrix,
             prixAchat = if (canViewPrixAchat) parsedPrixAchat else (initialProduct?.prixAchat ?: 0.0),
@@ -708,16 +761,27 @@ fun ProductFicheDialog(
             color = colorHex,
             colorName = colorName.trim().ifBlank { "Standard" },
             image = imagePath,
-            finition = selectedFinitions.trim(),
+            finition = cleanFinitions,
             choix = initialProduct?.choix ?: "1er Choix",
             categorie = resolvedCategory,
             description = initialProduct?.description ?: "",
-            pricingUnit = pricingUnit,
+            pricingUnit = finalUnit,
             prixPiece = if (isPieceSale) parsedPrix else parsedPrixPiece,
-            unitsPerPalette = parsedPal
+            unitsPerPalette = parsedPal,
+            hasDuoTone = hasDuoTone,
+            tone1Name = if (hasDuoTone) tone1Name.trim() else "",
+            tone1Hex = if (hasDuoTone) tone1Hex else "",
+            tone2Name = if (hasDuoTone) tone2Name.trim() else "",
+            tone2Hex = if (hasDuoTone) tone2Hex else ""
         )
         val plinthePx = plinthePriceStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-        onSave(finalProduct, isPlintheEligible && autoCreatePlinthe, plinthePx)
+        onSave(
+            finalProduct,
+            isPlintheEligible && autoCreatePlinthe,
+            plinthePx,
+            if (isPlintheEligible && autoCreatePlinthe) selectedPlintheDim else "",
+            if (isMotifEligible) checkedMotifs.toList() else emptyList()
+        )
     }
 
     Dialog(
@@ -970,8 +1034,8 @@ fun ProductFicheDialog(
                             }
                         }
 
-                        // Color Swatch Picker
-                        FicheSectionLabel("COULEUR", Emerald400)
+                        // Color Swatch Picker (All 21 Colors + Custom Color)
+                        FicheSectionLabel("COULEUR (AJOUTÉE AUTO AUX FILTRES)", Emerald400)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -979,12 +1043,12 @@ fun ProductFicheDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FICHE_COLOR_SWATCHES.forEach { (lbl, hex) ->
-                                val isSel = colorName.equals(lbl, ignoreCase = true)
+                            allColorOptions.forEach { opt ->
+                                val isSel = colorName.equals(opt.label, ignoreCase = true)
                                 Surface(
                                     onClick = {
-                                        colorName = lbl
-                                        colorHex = hex
+                                        colorName = opt.label
+                                        colorHex = opt.hex
                                     },
                                     shape = RoundedCornerShape(9.dp),
                                     color = if (isSel) Slate850 else Slate900,
@@ -999,14 +1063,142 @@ fun ProductFicheDialog(
                                             modifier = Modifier
                                                 .size(14.dp)
                                                 .clip(CircleShape)
-                                                .background(parseCeramicColor(hex))
+                                                .background(parseCeramicColor(opt.hex))
                                         )
                                         Text(
-                                            text = lbl,
+                                            text = opt.label,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isSel) OnDark else Slate200,
                                             fontWeight = FontWeight.Bold
                                         )
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ClearableOutlinedTextField(
+                                value = customColorInput,
+                                onValueChange = { customColorInput = it },
+                                label = { Text("Autre couleur (optionnel)") },
+                                placeholder = { Text("Ex: Terracotta, Champagne...") },
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("fiche_custom_color_input")
+                            )
+                            Button(
+                                onClick = {
+                                    val clean = customColorInput.trim()
+                                    if (clean.isNotBlank()) {
+                                        colorName = clean
+                                        customColorInput = ""
+                                    }
+                                },
+                                enabled = customColorInput.isNotBlank(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .testTag("fiche_add_color_btn")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Appliquer couleur", modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        // 2-Tone (Duo-Tone) Option
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("fiche_duo_tone_card"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = Navy950,
+                            border = BorderStroke(1.2.dp, if (hasDuoTone) Purple500 else Slate700)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Article disponible en 2 tons",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = Purple300,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                        Text(
+                                            text = "Active le partage 2 tons au panier (ex: Clair + Foncé, Noir + Blanc)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Slate400
+                                        )
+                                    }
+                                    Switch(
+                                        checked = hasDuoTone,
+                                        onCheckedChange = { hasDuoTone = it },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = OnDark,
+                                            checkedTrackColor = Purple500
+                                        ),
+                                        modifier = Modifier.testTag("fiche_duo_tone_switch")
+                                    )
+                                }
+                                if (hasDuoTone) {
+                                    Text("Ton 1 : $tone1Name", style = MaterialTheme.typography.labelSmall, color = Amber300, fontWeight = FontWeight.Bold)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        allColorOptions.forEach { opt ->
+                                            val sel = tone1Name.equals(opt.label, ignoreCase = true)
+                                            Surface(
+                                                onClick = { tone1Name = opt.label; tone1Hex = opt.hex },
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (sel) Amber950 else Slate900,
+                                                border = BorderStroke(1.dp, if (sel) Amber400 else Slate700)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Box(modifier = Modifier.size(11.dp).clip(CircleShape).background(parseCeramicColor(opt.hex)))
+                                                    Text(opt.label, style = MaterialTheme.typography.labelSmall, color = if (sel) Amber300 else Slate200)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text("Ton 2 : $tone2Name", style = MaterialTheme.typography.labelSmall, color = Purple300, fontWeight = FontWeight.Bold)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        allColorOptions.forEach { opt ->
+                                            val sel = tone2Name.equals(opt.label, ignoreCase = true)
+                                            Surface(
+                                                onClick = { tone2Name = opt.label; tone2Hex = opt.hex },
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (sel) Purple950 else Slate900,
+                                                border = BorderStroke(1.dp, if (sel) Purple500 else Slate700)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Box(modifier = Modifier.size(11.dp).clip(CircleShape).background(parseCeramicColor(opt.hex)))
+                                                    Text(opt.label, style = MaterialTheme.typography.labelSmall, color = if (sel) Purple300 else Slate200)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1154,10 +1346,67 @@ fun ProductFicheDialog(
                             }
                         }
 
-                        // Dedicated Plinthe Creation Toggle ONLY for 45/45 and 60/60 Models
+                        // Motifs associés (Cuisine / Douche / Mosaïque) — Jamais 30/65
+                        if (isMotifEligible) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("fiche_motifs_auto_card"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = Navy950,
+                                border = BorderStroke(1.2.dp, if (checkedMotifs.isNotEmpty()) Amber500 else Slate700)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Motifs associés (vendus à la pièce)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Amber300,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                    Text(
+                                        text = "Cochez uniquement les motifs disponibles pour ce modèle (sans usine ni finition)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Slate400
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        MOTIF_KIND_OPTIONS.forEach { kind ->
+                                            val isChecked = kind in checkedMotifs
+                                            Surface(
+                                                onClick = {
+                                                    checkedMotifs = if (isChecked) checkedMotifs - kind else checkedMotifs + kind
+                                                },
+                                                shape = RoundedCornerShape(9.dp),
+                                                color = if (isChecked) Amber500 else Slate900,
+                                                border = BorderStroke(1.2.dp, if (isChecked) Amber300 else Slate700),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(40.dp)
+                                                    .testTag("fiche_motif_chk_${normalizeSearchText(kind)}")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = if (isChecked) "☑ $kind" else "☐ $kind",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = if (isChecked) OnGold else Slate200,
+                                                        fontWeight = FontWeight.Black,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Dedicated Plinthe Creation Toggle (8/60, 8/45, 9/45, 8/33 — Nom seul, pièce uniquement)
                         if (isPlintheEligible) {
-                            val plintheDim = if (is60) "8/60" else "8/45"
-                            val plintheUnitText = if (is60) "DA/pc" else "DA/crt"
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1177,13 +1426,13 @@ fun ProductFicheDialog(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Créer Plinthe dédiée ($plintheDim)",
+                                                text = "Créer Plinthe dédiée ($selectedPlintheDim)",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = Cyan300,
                                                 fontWeight = FontWeight.Black
                                             )
                                             Text(
-                                                text = "Crée automatiquement la plinthe assortie au même nom",
+                                                text = "Prend uniquement le nom du modèle (sans usine ni finition), vendue à la pièce",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = Slate400
                                             )
@@ -1199,10 +1448,36 @@ fun ProductFicheDialog(
                                         )
                                     }
                                     if (autoCreatePlinthe) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            PLINTHE_DIMS_STRICT.forEach { pDim ->
+                                                val sel = selectedPlintheDim == pDim
+                                                Surface(
+                                                    onClick = { selectedPlintheDim = pDim },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = if (sel) Cyan500 else Slate900,
+                                                    border = BorderStroke(1.dp, if (sel) Cyan300 else Slate700),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(34.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = pDim,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (sel) OnGold else Slate200,
+                                                            fontWeight = FontWeight.Black
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                         ClearableOutlinedTextField(
                                             value = plinthePriceStr,
                                             onValueChange = { plinthePriceStr = it },
-                                            label = { Text("Prix Plinthe $plintheDim ($plintheUnitText)") },
+                                            label = { Text("Prix Plinthe $selectedPlintheDim (DA/pièce)") },
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                             modifier = Modifier
                                                 .fillMaxWidth()

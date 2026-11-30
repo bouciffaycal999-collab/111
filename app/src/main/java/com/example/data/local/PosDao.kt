@@ -108,6 +108,9 @@ interface PosDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCustomer(item: CustomerEntity)
 
+    @Query("DELETE FROM customers WHERE id = :id")
+    suspend fun deleteCustomerById(id: String)
+
     @Query("DELETE FROM customers")
     suspend fun clearCustomers()
 
@@ -126,6 +129,9 @@ interface PosDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSupplier(item: SupplierEntity)
+
+    @Query("DELETE FROM suppliers WHERE id = :id")
+    suspend fun deleteSupplierById(id: String)
 
     @Query("DELETE FROM suppliers")
     suspend fun clearSuppliers()
