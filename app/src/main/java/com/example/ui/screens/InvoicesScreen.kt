@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -44,7 +45,9 @@ import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -140,6 +143,7 @@ fun InvoicesScreen(
     canDelete: Boolean,
     onPreviewInvoice: (Invoice) -> Unit,
     onEditInvoice: (Invoice) -> Unit,
+    onCancelInvoice: ((String) -> Unit)? = null,
     onDeleteInvoice: (String) -> Unit,
     onConvertDevis: (String, String) -> Unit = { _, _ -> },
     onRecordReturn: (String, Map<String, Int>, String) -> Unit = { _, _, _ -> },
@@ -162,6 +166,8 @@ fun InvoicesScreen(
     var convertDevisTarget by remember { mutableStateOf<Invoice?>(null) }
     var returnTarget by remember { mutableStateOf<Invoice?>(null) }
     var deliveryTarget by remember { mutableStateOf<Invoice?>(null) }
+    var confirmCancelTarget by remember { mutableStateOf<Invoice?>(null) }
+    var confirmDeleteTarget by remember { mutableStateOf<Invoice?>(null) }
 
     val todayPrefix = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
     val yesterdayPrefix = remember {
@@ -449,7 +455,10 @@ fun InvoicesScreen(
                                     canDelete = canDelete,
                                     onPreviewInvoice = { onPreviewInvoice(selectedInv) },
                                     onEditInvoice = { onEditInvoice(selectedInv) },
-                                    onDeleteInvoice = { onDeleteInvoice(selectedInv.id) },
+                                    onCancelInvoice = if (onCancelInvoice != null && !selectedInv.isCancelled && !selectedInv.isAvoir) {
+                                        { confirmCancelTarget = selectedInv }
+                                    } else null,
+                                    onDeleteInvoice = { confirmDeleteTarget = selectedInv },
                                     onConvertDevis = { convertDevisTarget = selectedInv }
                                 )
                             }
@@ -465,14 +474,16 @@ fun InvoicesScreen(
                         modifier = Modifier.fillMaxSize().testTag("invoices_grid")
                     ) {
                         gridItems(filtered, key = { it.id }) { inv ->
-                            val isCredit = inv.resteAPayer > 0.01 && !inv.isDevis && !inv.isAvoir
+                            val isCredit = inv.resteAPayer > 0.01 && !inv.isDevis && !inv.isAvoir && !inv.isCancelled
                             val tileBorderColor = when {
+                                inv.isCancelled -> Slate700
                                 inv.isDevis -> Cyan500.copy(alpha = 0.7f)
                                 inv.isAvoir -> Rose500.copy(alpha = 0.7f)
                                 isCredit -> Rose500.copy(alpha = 0.75f)
                                 else -> Emerald500.copy(alpha = 0.55f)
                             }
                             val statusBg = when {
+                                inv.isCancelled -> Slate850
                                 inv.isDevis -> Cyan950
                                 inv.isAvoir -> Rose950
                                 inv.resteAPayer <= 0.01 -> Emerald950
@@ -480,6 +491,7 @@ fun InvoicesScreen(
                                 else -> Rose950
                             }
                             val statusFg = when {
+                                inv.isCancelled -> Rose300
                                 inv.isDevis -> Cyan300
                                 inv.isAvoir -> Rose300
                                 inv.resteAPayer <= 0.01 -> Emerald300
@@ -487,6 +499,7 @@ fun InvoicesScreen(
                                 else -> Rose400
                             }
                             val statusText = when {
+                                inv.isCancelled -> "ANNULÉE"
                                 inv.isDevis -> "DEVIS"
                                 inv.isAvoir -> "AVOIR"
                                 inv.resteAPayer <= 0.01 -> inv.statut
@@ -799,20 +812,51 @@ fun InvoicesScreen(
                                         }
                                     }
 
-                                    if (canDelete) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                val id = tappedInv.id
-                                                expandedId = null
-                                                onDeleteInvoice(id)
-                                            },
-                                            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("invoice_delete_btn_${tappedInv.id}"),
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(1.2.dp, Rose500)
+                                    if (canDelete || (canEdit && onCancelInvoice != null)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(Icons.Default.Delete, contentDescription = null, tint = Rose400, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Supprimer cette facture", color = Rose400, fontWeight = FontWeight.Bold)
+                                            if (onCancelInvoice != null && !tappedInv.isCancelled && !tappedInv.isAvoir) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val target = tappedInv
+                                                        expandedId = null
+                                                        confirmCancelTarget = target
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(44.dp)
+                                                        .testTag("invoice_cancel_btn_${tappedInv.id}"),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    border = BorderStroke(1.3.dp, Amber500),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Block, contentDescription = null, tint = Amber300, modifier = Modifier.size(16.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Annuler", color = Amber300, fontWeight = FontWeight.Black, maxLines = 1)
+                                                }
+                                            }
+                                            if (canDelete) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val target = tappedInv
+                                                        expandedId = null
+                                                        confirmDeleteTarget = target
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(44.dp)
+                                                        .testTag("invoice_delete_btn_${tappedInv.id}"),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    border = BorderStroke(1.3.dp, Rose500),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = null, tint = Rose400, modifier = Modifier.size(16.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Supprimer", color = Rose400, fontWeight = FontWeight.Black, maxLines = 1)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1006,6 +1050,70 @@ fun InvoicesScreen(
             }
         }
     }
+
+    // 5. Confirm Cancel Invoice Dialog
+    confirmCancelTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmCancelTarget = null },
+            containerColor = Slate900,
+            titleContentColor = OnDark,
+            textContentColor = Slate200,
+            title = { Text("Annuler la facture #${target.reference} ?", fontWeight = FontWeight.Black, color = Amber300) },
+            text = {
+                Text("La facture sera marquée « ANNULÉE » (gardée dans l'historique). Le stock, la caisse et le solde client seront automatiquement restitués.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onCancelInvoice?.invoke(target.id)
+                        confirmCancelTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                    modifier = Modifier.testTag("confirm_cancel_invoice_btn")
+                ) { Text("Confirmer Annulation", fontWeight = FontWeight.Black) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCancelTarget = null }) {
+                    Text("Retour", color = Slate400)
+                }
+            }
+        )
+    }
+
+    // 6. Confirm Delete Invoice Dialog
+    confirmDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteTarget = null },
+            containerColor = Slate900,
+            titleContentColor = OnDark,
+            textContentColor = Slate200,
+            title = { Text("Supprimer la facture #${target.reference} ?", fontWeight = FontWeight.Black, color = Rose400) },
+            text = {
+                Text(
+                    if (target.isCancelled) {
+                        "Cette facture déjà annulée sera supprimée définitivement de l'historique."
+                    } else {
+                        "La facture sera supprimée définitivement. Le stock, la caisse et le solde client seront automatiquement restitués."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteInvoice(target.id)
+                        confirmDeleteTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark),
+                    modifier = Modifier.testTag("confirm_delete_invoice_btn")
+                ) { Text("Supprimer Définitivement", fontWeight = FontWeight.Black) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteTarget = null }) {
+                    Text("Annuler", color = Slate400)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1076,6 +1184,7 @@ private fun InvoiceDesktopListRow(
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = when {
+                        inv.isCancelled -> Slate850
                         inv.isDevis -> Cyan950
                         inv.isAvoir -> Rose950
                         inv.resteAPayer <= 0.01 -> Emerald950
@@ -1084,6 +1193,7 @@ private fun InvoiceDesktopListRow(
                     border = BorderStroke(
                         1.dp,
                         when {
+                            inv.isCancelled -> Rose400
                             inv.isDevis -> Cyan400
                             inv.isAvoir -> Rose400
                             inv.resteAPayer <= 0.01 -> Emerald300
@@ -1093,6 +1203,7 @@ private fun InvoiceDesktopListRow(
                 ) {
                     Text(
                         text = when {
+                            inv.isCancelled -> "ANNULÉE"
                             inv.isDevis -> "DEVIS"
                             inv.isAvoir -> "AVOIR"
                             inv.resteAPayer <= 0.01 -> inv.statut
@@ -1100,6 +1211,7 @@ private fun InvoiceDesktopListRow(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = when {
+                            inv.isCancelled -> Rose300
                             inv.isDevis -> Cyan300
                             inv.isAvoir -> Rose300
                             inv.resteAPayer <= 0.01 -> Emerald300
@@ -1121,6 +1233,7 @@ private fun InvoiceDesktopDetailPane(
     canDelete: Boolean,
     onPreviewInvoice: () -> Unit,
     onEditInvoice: () -> Unit,
+    onCancelInvoice: (() -> Unit)? = null,
     onDeleteInvoice: () -> Unit,
     onConvertDevis: () -> Unit
 ) {
@@ -1208,15 +1321,30 @@ private fun InvoiceDesktopDetailPane(
                             Text("Modifier", fontWeight = FontWeight.Black)
                         }
                     }
+                    if (onCancelInvoice != null) {
+                        OutlinedButton(
+                            onClick = onCancelInvoice,
+                            modifier = Modifier.height(46.dp).testTag("invoice_cancel_btn_${inv.id}"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.3.dp, Amber500),
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) {
+                            Icon(Icons.Default.Block, contentDescription = "Annuler facture", tint = Amber300, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Annuler", color = Amber300, fontWeight = FontWeight.Black)
+                        }
+                    }
                     if (canDelete) {
                         OutlinedButton(
                             onClick = onDeleteInvoice,
                             modifier = Modifier.height(46.dp).testTag("invoice_delete_btn_${inv.id}"),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.2.dp, Rose500),
-                            contentPadding = PaddingValues(horizontal = 12.dp)
+                            border = BorderStroke(1.3.dp, Rose500),
+                            contentPadding = PaddingValues(horizontal = 10.dp)
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Supprimer facture", tint = Rose400, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Delete, contentDescription = "Supprimer facture", tint = Rose400, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Supprimer", color = Rose400, fontWeight = FontWeight.Black)
                         }
                     }
                 }

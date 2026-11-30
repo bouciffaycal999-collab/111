@@ -66,57 +66,91 @@ export const FRISE_DIMENSIONS = ["10/60", "15/60", "10/30", "7/60"];
 export const COURDON_MODELS = ["Simple", "Dam3a", "Versaci", "Sansla", "Pinasa", "Dolars", "Acaro", "4 Point"];
 export const MOTIF_KINDS = ["Cuisine", "Douche", "Mosaïque", "Dessin 3D", "Relief"];
 
+export const FACTORY_DIMENSIONS_MATRIX = {
+  BATI: ["120/60", "60/60", "45/45", "30/65", "30/30", "20/75"],
+  BCRAM: ["120/60", "60/60", "45/90", "45/45", "33/33", "20/75"],
+  NOVA: ["60/60", "45/45", "30/65", "30/60", "25/75", "25/60"],
+  BORDJ: ["30/60", "25/60"],
+  FCM: ["30/60", "30/65", "25/70"],
+  NCM: ["60/60", "45/45", "30/60"],
+  ROYAL: ["120/60", "80/80", "60/60", "45/90", "30/60"],
+  FC: ["60/60", "45/45", "33/33"],
+  CMC: ["45/45", "30/60"],
+  CBM: ["45/45"],
+  CORSO: ["45/45"],
+  DJEMILA: ["120/60", "45/45"],
+  ALCERAM: ["45/45"],
+  INOVA: ["60/60"],
+  SITC: ["15/60"],
+  "CERAM DECOR": ["45/90"],
+  ZETCHI: ["34/34"],
+  VIVA: ["120/60", "90/90", "80/80"],
+};
+
+export const FACTORY_TOKENS_ORDER = Object.keys(FACTORY_DIMENSIONS_MATRIX);
+
+export function dimensionsForFactoryToken(usine) {
+  const key = canonicalDesktopUsine(usine);
+  if (!key) return [];
+  if (FACTORY_DIMENSIONS_MATRIX[key]) return FACTORY_DIMENSIONS_MATRIX[key];
+  const n = normalizeTextFr(key).replace(/\s+/g, "");
+  for (const [k, dims] of Object.entries(FACTORY_DIMENSIONS_MATRIX)) {
+    if (normalizeTextFr(k).replace(/\s+/g, "") === n) return dims;
+  }
+  return [];
+}
+
 export function isPlinthe8x45(dimension) {
   const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
   return d === "8/45" || d === "45/8";
+}
+
+export function isPlinthe9x45(dimension) {
+  const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
+  return d === "9/45" || d === "45/9";
+}
+
+export function isPlintheCartonDimension(dimension) {
+  return isPlinthe8x45(dimension) || isPlinthe9x45(dimension);
 }
 
 export function resolveFactoryDimM2(usine, dimension) {
   const u = normalizeTextFr(usine).replace(/\s+/g, "");
   const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
   if (d === "60/60") return 1.44;
-  if (d === "120/60" || d === "60/120" || d === "80/80") return 1.0;
-  if (d === "45/90") return 1.21;
-  if (d === "34/34" && u.includes("zetchi")) return 1.0;
-  if (u.includes("cmc")) return 1.0;
+  if (d === "120/60" || d === "60/120" || d === "80/80" || d === "90/90") return 1.0;
+  if (d === "45/90" || d === "90/45") return 1.21;
+  if (d === "20/75" || d === "75/20") return 1.2;
+  if (d === "25/70" || d === "70/25") return 1.4;
+  if (d === "25/75" || d === "75/25") return 1.5;
+  if (d === "34/34") return 1.0;
+  if (d === "15/60" || d === "60/15") return 1.0;
   if (d === "45/45") {
     if (u.includes("cbm")) return 1.45;
-    if (u.includes("corso")) return 1.01;
-    if (u.includes("djemila")) return 1.0;
-    if (u.includes("bati") || u.includes("ncm") || u.includes("bcram") || u.includes("bceram") || u.includes("nova") || u.includes("alceram") || u === "fc" || u.includes("fcm")) {
-      return 1.42;
-    }
+    if (u.includes("corso") || u.includes("djemila") || u.includes("cmc")) return 1.0;
     return 1.42;
   }
-  if (d === "25/60") {
-    if (u.includes("nova") || u.includes("bordj")) return 1.5;
-    return 1.5;
-  }
+  if (d === "25/60") return 1.5;
   if (d === "30/60") {
-    if (u.includes("bordj")) return 1.44;
-    if (u.includes("fcm")) return 1.08;
-    if (u.includes("royal")) return 1.08;
+    if (u.includes("fcm") || u.includes("royal")) return 1.08;
     if (u.includes("ncm")) return 1.26;
     return 1.44;
   }
   if (d === "30/65") {
-    if (u.includes("nova")) return 1.56;
     if (u.includes("fcm")) return 1.17;
-    return 1.17;
-  }
-  if (d === "15/60") {
-    if (u.includes("sitc")) return 1.0;
-    return 1.0;
+    if (u.includes("nova") || u.includes("bati")) return 1.56;
+    return 1.56;
   }
   if (d === "30/30") {
     if (u.includes("bati")) return 0.75;
     return 1.0;
   }
   if (d === "33/33") {
-    if (u.includes("corso")) return 1.0;
-    if (u === "fc" || u.includes("fcm")) return 0.77;
-    return 1.0;
+    if (u.includes("bcram") || u.includes("bceram") || u === "fc" || u.includes("fc ")) return 0.76;
+    if (u.includes("corso") || u.includes("cmc")) return 1.0;
+    return 0.76;
   }
+  if (isPlintheCartonDimension(d)) return 1.0;
   return 1.44;
 }
 
@@ -637,7 +671,7 @@ export function buildProductPayload(product, serverTs, existingCreatedAt = null)
 }
 
 export function buildInvoicePayload(invoice, serverTs, existingCreatedAt = null) {
-  const validStatut = ["Payé", "Partiel", "Crédit"].includes(invoice.statut) ? invoice.statut : "Payé";
+  const validStatut = ["Payé", "Partiel", "Crédit", "Annulée"].includes(invoice.statut) ? invoice.statut : "Payé";
   return {
     reference: clipNonEmpty(invoice.reference, 60, `CRM-${Date.now()}`),
     date: clipNonEmpty(invoice.date, 60, nowIso()),
@@ -718,7 +752,7 @@ export function buildSupplierPayload(supplier, serverTs, existingCreatedAt = nul
     tel: clip(supplier.tel || "", 40),
     adresse: clip(supplier.adresse || "", 200),
     usineRepresentee: clip(supplier.usineRepresentee || "", 80),
-    soldeDette: nonNegNum(supplier.soldeDette),
+    soldeDette: round2(numOrZero(supplier.soldeDette)),
     totalAchats: nonNegNum(supplier.totalAchats),
     createdAt: existingCreatedAt || serverTs,
     updatedAt: serverTs,
@@ -1108,15 +1142,20 @@ export function computeSaleCommitPlan({
 }
 
 export function computeDeleteInvoicePlan({ invoice, actorName = "Admin", customers = [] }) {
+  const alreadyCancelled =
+    String(invoice?.statut || "").toLowerCase().startsWith("annul") ||
+    Boolean(invoice?.isDevis);
   const restoredStockDeltas = {};
-  for (const item of invoice.articles || []) {
-    const c = itemStockCartons(item);
-    if (item.productId && c > 0) {
-      restoredStockDeltas[item.productId] = (restoredStockDeltas[item.productId] || 0) + c;
+  if (!alreadyCancelled) {
+    for (const item of invoice.articles || []) {
+      const c = itemStockCartons(item);
+      if (item.productId && c > 0) {
+        restoredStockDeltas[item.productId] = (restoredStockDeltas[item.productId] || 0) + c;
+      }
     }
   }
   let updatedCustomer = null;
-  if (invoice.client?.id) {
+  if (!alreadyCancelled && invoice.client?.id) {
     const existingCust = customers.find((c) => c.id === invoice.client.id);
     if (existingCust) {
       updatedCustomer = {
@@ -1143,10 +1182,10 @@ export function computeDeleteInvoicePlan({ invoice, actorName = "Admin", custome
     totalNet: nonNegNum(invoice.totalNet),
     m2Total,
     cartonsTotal,
-    articlesSummary: `Facture #${invoice.reference} supprimée par ${actorName} (Stock restitué)`.slice(0, 980),
+    articlesSummary: `Facture #${invoice.reference} supprimée par ${actorName}${alreadyCancelled ? "" : " (Stock restitué)"}`.slice(0, 980),
     read: false,
   };
-  return { restoredStockDeltas, updatedCustomer, notification };
+  return { restoredStockDeltas, updatedCustomer, notification, alreadyCancelled };
 }
 
 // --- Casaceram Shade-Aware Ceramic Color Palette & Intelligent Cascading Facets ---
@@ -1283,7 +1322,8 @@ export function isLargeFormatPieceDimension(dimension) {
     d === "120×60" ||
     d === "60×120" ||
     d === "80×80" ||
-    /120\s*[×x\/]\s*60|60\s*[×x\/]\s*120|80\s*[×x\/]\s*80/i.test(String(dimension || ""))
+    d === "90×90" ||
+    /120\s*[×x\/]\s*60|60\s*[×x\/]\s*120|80\s*[×x\/]\s*80|90\s*[×x\/]\s*90/i.test(String(dimension || ""))
   );
 }
 
@@ -1320,8 +1360,8 @@ export function isNoStockTrackedProduct(product) {
 
 export function isPieceOnlyProduct(product) {
   if (!product) return false;
-  // Plinthe 8/45 is sold by carton (20 pcs/crt), NEVER forced to piece
-  if (isPlinthe8x45(product.dimension)) return false;
+  // Plinthe 8/45 & 9/45 are sold by carton (20 pcs/crt, default 800 DA), NEVER forced to piece
+  if (isPlintheCartonDimension(product.dimension)) return false;
   if (String(product.pricingUnit || "").toLowerCase() === "piece") return true;
   if (isLargeFormatPieceDimension(product.dimension)) return true;
   if (isAccessoryProduct(product)) return true;
@@ -1481,16 +1521,52 @@ export function computeDesktopCascadingFacets(
       dimCounts.set(dk, (dimCounts.get(dk) || 0) + 1);
     }
   }
-  // Also include all catalog usines/dims so newly added items appear immediately
-  for (const p of products) {
-    if (!isAccessoryProduct(p)) {
-      const u = canonicalDesktopUsine(p.usine);
-      if (u && !usineCounts.has(u)) usineCounts.set(u, 0);
+  // Seed all 18 factory tokens + factory-scoped dimension tokens so jetons are always ready
+  for (const uTok of FACTORY_TOKENS_ORDER) {
+    if (!usineCounts.has(uTok)) usineCounts.set(uTok, 0);
+  }
+  const activeFactoryDims = usine !== "Toutes" && usine !== "ACCESSOIRES"
+    ? dimensionsForFactoryToken(usine)
+    : [];
+  if (activeFactoryDims.length > 0) {
+    dimByKey.clear();
+    dimCounts.clear();
+    for (const dRaw of activeFactoryDims) {
+      const dk = normalizeDimensionKey(dRaw);
+      if (dk && !dimByKey.has(dk)) {
+        dimByKey.set(dk, dk);
+        dimCounts.set(dk, 0);
+      }
     }
-    const dk = normalizeDimensionKey(p.dimension);
-    if (dk && !dimByKey.has(dk)) {
-      dimByKey.set(dk, dk);
-      dimCounts.set(dk, 0);
+    for (const p of baseForFacets) {
+      if (canonicalDesktopUsine(p.usine) === canonicalDesktopUsine(usine)) {
+        const dk = normalizeDimensionKey(p.dimension);
+        if (dk) {
+          dimByKey.set(dk, dk);
+          dimCounts.set(dk, (dimCounts.get(dk) || 0) + 1);
+        }
+      }
+    }
+  } else {
+    for (const dimsList of Object.values(FACTORY_DIMENSIONS_MATRIX)) {
+      for (const dRaw of dimsList) {
+        const dk = normalizeDimensionKey(dRaw);
+        if (dk && !dimByKey.has(dk)) {
+          dimByKey.set(dk, dk);
+          dimCounts.set(dk, 0);
+        }
+      }
+    }
+    for (const p of products) {
+      if (!isAccessoryProduct(p)) {
+        const u = canonicalDesktopUsine(p.usine);
+        if (u && !usineCounts.has(u)) usineCounts.set(u, 0);
+      }
+      const dk = normalizeDimensionKey(p.dimension);
+      if (dk && !dimByKey.has(dk)) {
+        dimByKey.set(dk, dk);
+        dimCounts.set(dk, 0);
+      }
     }
   }
 
@@ -1705,7 +1781,7 @@ export function buildAssociatedDdsPlinthe(product, explicitPlintheDim = "") {
 
   const baseName = String(product.name || "").trim();
   const plintheDim = resolvePlintheDimForProduct(product.dimension, explicitPlintheDim);
-  const isCarton845 = isPlinthe8x45(plintheDim);
+  const isCartonPlinthe = isPlintheCartonDimension(plintheDim);
 
   return {
     id: makeId("p_plinthe"),
@@ -1713,8 +1789,8 @@ export function buildAssociatedDdsPlinthe(product, explicitPlintheDim = "") {
     usine: "",
     dimension: plintheDim,
     m2Carton: 1,
-    pcs: isCarton845 ? 20 : 1,
-    prix: isCarton845 ? 800 : 0,
+    pcs: isCartonPlinthe ? 20 : 1,
+    prix: isCartonPlinthe ? 800 : 0,
     prixAchat: 0,
     stock: 0,
     color: product.color || "#94a3b8",
@@ -1725,8 +1801,8 @@ export function buildAssociatedDdsPlinthe(product, explicitPlintheDim = "") {
     choix: product.choix || "1er Choix",
     categorie: "plinthe",
     description: `Plinthe ${plintheDim} du modèle ${baseName}`,
-    pricingUnit: isCarton845 ? "carton" : "piece",
-    prixPiece: isCarton845 ? 0 : 120,
+    pricingUnit: isCartonPlinthe ? "carton" : "piece",
+    prixPiece: isCartonPlinthe ? 0 : 120,
     updatedAt: nowIso(),
   };
 }

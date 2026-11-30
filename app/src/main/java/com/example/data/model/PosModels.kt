@@ -148,8 +148,10 @@ data class Invoice(
         get() = statut.equals("Devis", ignoreCase = true) || reference.startsWith("DEV-", ignoreCase = true)
     val isAvoir: Boolean
         get() = statut.equals("Avoir", ignoreCase = true) || reference.startsWith("AVR-", ignoreCase = true)
+    val isCancelled: Boolean
+        get() = statut.equals("Annulée", ignoreCase = true) || statut.equals("Annulee", ignoreCase = true)
     val isRealSale: Boolean
-        get() = !isDevis && !isAvoir
+        get() = !isDevis && !isAvoir && !isCancelled
     val totalPendingDeliveryCartons: Int
         get() = if (!isRealSale) 0 else articles.sumOf { it.pendingDeliveryCartons }
     val hasPendingDelivery: Boolean
@@ -630,6 +632,17 @@ fun isPlinthe8x45(dimension: String): Boolean {
     return key == "8/45" || key == "45/8"
 }
 
+fun isPlinthe9x45(dimension: String): Boolean {
+    val key = normalizeDimensionKey(dimension)
+    return key == "9/45" || key == "45/9"
+}
+
+/**
+ * Plinthes sold by carton (default 800 DA / carton, 20 pcs/crt): 8/45 and 9/45.
+ */
+fun isPlintheCartonDimension(dimension: String): Boolean =
+    isPlinthe8x45(dimension) || isPlinthe9x45(dimension)
+
 fun isPlintheDimension(dimension: String): Boolean {
     val key = normalizeDimensionKey(dimension)
     return key in setOf("8/60", "60/8", "8/45", "45/8", "9/45", "45/9", "8/33", "33/8")
@@ -642,11 +655,11 @@ fun isTile120x60(dimension: String): Boolean {
 
 /**
  * Tile formats that can be sold EITHER by m²/carton OR directly by individual piece:
- * 120/60, 80/80, and 45/90.
+ * 120/60, 90/90, 80/80, and 45/90.
  */
 fun isPieceEligibleTileDimension(dimension: String): Boolean {
     val key = normalizeDimensionKey(dimension)
-    return key in setOf("120/60", "60/120", "80/80", "45/90", "90/45")
+    return key in setOf("120/60", "60/120", "90/90", "80/80", "45/90", "90/45")
 }
 
 fun pieceAreaM2ForDimension(dimension: String, m2Carton: Double = 0.0, pcsPerCarton: Int = 0): Double {
@@ -906,26 +919,64 @@ fun computeTopFavoriteProducts(
 }
 
 fun resolveDefaultPricingUnitForDimension(dimension: String): String = when {
+    isPlintheCartonDimension(dimension) -> "carton"
     isPlinthe8x60(dimension) -> "piece"
-    isPlinthe8x45(dimension) -> "carton"
+    isPlintheDimension(dimension) -> "piece"
     isFrise10x60(dimension) -> "piece"
+    normalizeDimensionKey(dimension) in setOf("15/60", "7/60") -> "carton"
     isCordonDimension(dimension) -> "piece"
     isTile120x60(dimension) -> "piece"
-    normalizeDimensionKey(dimension) == "80/80" -> "piece"
+    normalizeDimensionKey(dimension) in setOf("80/80", "90/90") -> "piece"
     else -> "carton"
 }
 
 /**
- * Colisage (m²/carton) rules by format and factory based on Algerian ceramic standard:
- * - Tous les 60/60: 1.44
- * - Tous les 45/45: BCRAM, BATI, NCM, NOVA: 1.42; CBM, SAFCER: 1.45; CMC: 1.00
- * - 30/65 FCM: 1.17
- * - 30/60: FCM: 1.08; BORDJ: 1.44; NCM: 1.26
- * - 25/60: BORDJ: 1.50; NOVA: 1.50
- * - 45/90: 1.21 (sauf ceux vendus en pièce)
- * - 80/80: vendu par pièce
- * - 15/60: 1.00 m²/carton
+ * Complete Factory -> Dimension reference tokens ("jetons") and exact Algerian showroom colisage (m²/crt):
+ * - Tous les 60/60: 1.44 m²/crt
+ * - Tous les 45/90: 1.21 m²/crt (3 pcs/crt) — vendable par pièce OU par carton
+ * - Tous les 120/60, 80/80, 90/90, Motifs, Frises, Plinthes 8/60 & 8/33: par pièce
+ * - Plinthes 8/45 & 9/45: par carton (800 DA / crt par défaut)
  */
+val FACTORY_DIMENSIONS_CATALOG: LinkedHashMap<String, List<String>> = linkedMapOf(
+    "BATI" to listOf("120/60", "60/60", "45/45", "30/65", "30/30", "20/75"),
+    "BCRAM" to listOf("120/60", "60/60", "45/90", "45/45", "33/33", "20/75"),
+    "NOVA" to listOf("60/60", "45/45", "30/65", "30/60", "25/75", "25/60"),
+    "BORDJ" to listOf("30/60", "25/60"),
+    "FCM" to listOf("30/60", "30/65", "25/70"),
+    "NCM" to listOf("60/60", "45/45", "30/60"),
+    "ROYAL" to listOf("120/60", "80/80", "60/60", "45/90", "30/60"),
+    "FC" to listOf("60/60", "45/45", "33/33"),
+    "CMC" to listOf("45/45", "30/60"),
+    "CBM" to listOf("45/45"),
+    "CORSO" to listOf("45/45"),
+    "DJEMILA" to listOf("120/60", "45/45"),
+    "ALCERAM" to listOf("45/45"),
+    "INOVA" to listOf("60/60"),
+    "SITC" to listOf("15/60"),
+    "CERAM DECOR" to listOf("45/90"),
+    "ZETCHI" to listOf("34/34"),
+    "VIVA" to listOf("120/60", "90/90", "80/80")
+)
+
+val FACTORY_TOKENS_ORDER: List<String> = FACTORY_DIMENSIONS_CATALOG.keys.toList()
+
+fun dimensionsForFactoryToken(usine: String): List<String> {
+    val targetAlias = canonicalFactoryAlias(usine)
+    if (targetAlias.isBlank()) return emptyList()
+    val direct = FACTORY_DIMENSIONS_CATALOG.entries.firstOrNull { (k, _) ->
+        canonicalFactoryAlias(k) == targetAlias
+    }?.value
+    return direct.orEmpty()
+}
+
+fun factoriesForDimensionToken(dimension: String): List<String> {
+    val normDim = normalizeDimensionKey(dimension)
+    if (normDim.isBlank()) return FACTORY_TOKENS_ORDER
+    return FACTORY_DIMENSIONS_CATALOG.entries
+        .filter { (_, dims) -> dims.any { normalizeDimensionKey(it) == normDim } }
+        .map { it.key }
+}
+
 fun resolveDefaultColisage(dimension: String, usine: String = "", name: String = ""): Double {
     val normDim = normalizeDimensionKey(dimension)
     val normUsine = normalizeSearchText(usine)
@@ -936,10 +987,11 @@ fun resolveDefaultColisage(dimension: String, usine: String = "", name: String =
     val isFcOnly = !isFcm && (normUsine == "fc" || normUsine.startsWith("fc ") || normName.startsWith("fc "))
     if (isLimouzine) return 1.44
     if (normDim == "60/60") return 1.44
+    if (normDim == "45/90") return 1.21
     return when (normDim) {
         "45/45" -> when {
             isCmc -> 1.00
-            normUsine.contains("corso") -> 1.01
+            normUsine.contains("corso") -> 1.00
             normUsine.contains("djemila") || normUsine.contains("djemilla") || normUsine.contains("djmila") -> 1.00
             normUsine.contains("cbm") || normUsine.contains("safcer") -> 1.45
             normUsine.contains("bati") || normUsine.contains("ncm") ||
@@ -948,44 +1000,33 @@ fun resolveDefaultColisage(dimension: String, usine: String = "", name: String =
             else -> 1.42
         }
         "30/65" -> when {
-            normUsine.contains("nova") -> 1.56
+            normUsine.contains("nova") || normUsine.contains("bati") -> 1.56
             isFcm -> 1.17
             else -> 1.17
         }
         "30/60" -> when {
-            isCmc -> 1.00
+            isCmc -> 1.44
             isFcm -> 1.08
             normUsine.contains("royal") -> 1.08
-            normUsine.contains("bordj") -> 1.44
+            normUsine.contains("bordj") || normUsine.contains("nova") -> 1.44
             normUsine.contains("ncm") -> 1.26
-            else -> 1.08
+            else -> 1.44
         }
-        "25/60" -> when {
-            normUsine.contains("nova") || normUsine.contains("bordj") -> 1.50
-            else -> 1.50
-        }
-        "45/90" -> 1.21
-        "15/60" -> when {
-            normUsine.contains("sitc") -> 1.00
-            else -> 1.00
-        }
-        "30/30" -> when {
-            normUsine.contains("bati") -> 0.75
-            isCmc -> 1.00
-            else -> 0.75
-        }
+        "25/60" -> 1.50
+        "25/70" -> 1.40
+        "25/75" -> 1.50
+        "20/75" -> 1.20
+        "15/60" -> 1.00
+        "30/30" -> 0.75
         "33/33" -> when {
-            isFcOnly -> 0.77
-            normUsine.contains("corso") -> 1.00
-            isCmc -> 1.00
-            else -> 1.00
+            normUsine.contains("bcram") || normUsine.contains("bceram") || normUsine.contains("b ceram") -> 0.76
+            isFcOnly -> 0.76
+            normUsine.contains("corso") || isCmc -> 1.00
+            else -> 0.76
         }
-        "34/34" -> when {
-            normUsine.contains("zetchi") -> 1.00
-            else -> 1.00
-        }
-        "120/60", "60/120" -> 1.44
-        "80/80" -> 1.28
+        "34/34" -> 1.00
+        "120/60", "60/120" -> 1.0
+        "80/80", "90/90" -> 1.0
         else -> if (isCmc) 1.00 else 1.44
     }
 }
@@ -1007,7 +1048,7 @@ fun resolveDefaultUnitsPerPalette(
     val normDim = normalizeDimensionKey(dimension)
     val normUsine = normalizeSearchText(usine)
     val normName = normalizeSearchText(name)
-    if (normName.contains("motif") || isPlinthe8x60(dimension) || isPlinthe8x45(dimension) ||
+    if (normName.contains("motif") || isPlintheDimension(dimension) ||
         isFrise10x60(dimension) || isCordonDimension(dimension)
     ) {
         return 0
@@ -1031,7 +1072,6 @@ fun resolveDefaultPcsPerCarton(dimension: String, usine: String = "", name: Stri
     val normUsine = normalizeSearchText(usine)
     val normName = normalizeSearchText(name)
     if (normName.contains("motif")) {
-        // Motifs come in cartons of 6, 8, or 10 depending on factory — keep existing valid value
         return if (currentPcs in 1..20) currentPcs else 8
     }
     if (normName.contains("limouzine") || normName.contains("limousine") || normUsine.contains("limouzine")) {
@@ -1039,13 +1079,14 @@ fun resolveDefaultPcsPerCarton(dimension: String, usine: String = "", name: Stri
     }
     if (currentPcs > 1) return currentPcs
     return when (normDim) {
-        "120/60", "60/120" -> 2
+        "120/60", "60/120" -> 1
         "60/60" -> 4
-        "80/80" -> 2
+        "80/80", "90/90" -> 2
         "45/45" -> if (normUsine.contains("cmc") || normName.contains("cmc")) 5 else 7
         "30/60" -> if (normUsine.contains("bordj")) 8 else 6
         "30/65" -> 6
         "45/90" -> 3
+        "8/45", "9/45" -> 20
         else -> currentPcs.coerceAtLeast(1)
     }
 }
@@ -1065,26 +1106,27 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
     val isMotif = normName.contains("motif") || product.id.startsWith("p_motif_")
     val is120x60 = isTile120x60(product.dimension)
     val is80x80 = normDim == "80/80"
+    val is90x90 = normDim == "90/90"
+    val is45x90 = normDim == "45/90"
     val isLimouzine = normName.contains("limouzine") || normName.contains("limousine") || normUsine.contains("limouzine")
-    val isCmc = normUsine.contains("cmc") || normName.contains("cmc")
-    val isFcm = normUsine.contains("fcm") || normUsine.contains("fc maleh") || normName.contains("fcm")
 
-    val isPlinthe845 = isPlinthe8x45(product.dimension)
-    val isPlintheDim = normDim in setOf("8/60", "8/45", "9/45", "8/33") ||
+    val isPlintheCarton = isPlintheCartonDimension(product.dimension) // 8/45 & 9/45 sold by carton
+    val isPlintheDim = isPlintheDimension(product.dimension) ||
         product.categorie.equals("plinthe", ignoreCase = true)
     val isFriseDim = normDim in setOf("10/60", "15/60", "10/30", "7/60") &&
         (product.categorie.equals("frise", ignoreCase = true) || normName.contains("frise") || normName.contains("friza"))
     val isCourdon = isCordonDimension(product.dimension) || normName.contains("courdon") || normName.contains("cordon")
 
     val nextUnit = when {
-        isPlinthe845 -> "carton"
-        is120x60 || is80x80 || isMotif || isPlintheDim || isFriseDim || isCourdon -> "piece"
+        isPlintheCarton -> "carton"
+        is120x60 || is80x80 || is90x90 || isMotif || isPlintheDim || isFriseDim || isCourdon -> "piece"
         else -> product.pricingUnit.ifBlank { "carton" }
     }
 
     val nextM2 = when {
         is120x60 -> 1.0
-        isPlinthe845 -> 1.0
+        isPlintheCarton -> 1.0
+        is45x90 -> if (product.m2Carton > 0.01 && product.m2Carton != 1.0) product.m2Carton else 1.21
         nextUnit == "piece" -> if (product.m2Carton > 0.01) product.m2Carton else 1.0
         normDim == "60/60" -> 1.44
         else -> product.m2Carton.coerceAtLeast(0.01)
@@ -1092,7 +1134,8 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
 
     val nextPcs = when {
         is120x60 -> 1
-        isPlinthe845 -> if (product.pcs > 1) product.pcs else 20
+        isPlintheCarton -> if (product.pcs > 1) product.pcs else 20
+        is45x90 -> if (product.pcs > 1) product.pcs else 3
         isLimouzine -> 8
         isMotif -> if (product.pcs in 1..20) product.pcs else 8
         else -> resolveDefaultPcsPerCarton(product.dimension, product.usine, product.name, product.pcs)
@@ -1105,7 +1148,7 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
     }
 
     val nextPrixPiece = when {
-        isPlinthe845 -> 0.0
+        isPlintheCarton -> 0.0
         nextUnit == "piece" && product.prixPiece <= 0.0 && product.prix > 0.0 -> product.prix
         else -> product.prixPiece
     }
@@ -1667,39 +1710,51 @@ data class CatalogIndex(
             if (okDim && okUsine && okFin && okAcc) forColor.add(entry)
         }
 
-        // 1. Dimensions: always keep standard dimensions + any custom dimension added by the user
-        val availDims = if (entries.isEmpty()) {
-            tileDimensions
-        } else {
-            buildList {
-                add("Toutes")
-                tileDimensions.drop(1).forEach { dimOpt ->
-                    val optNorm = normalizeDimensionKey(dimOpt)
-                    val optRegex = compileDimensionMatchRegex(optNorm)
-                    val isCurrent = checkDim && optNorm == normDim
-                    if (isCurrent || forDim.any { matchesDimensionFilter(it, optNorm, optRegex) }) {
-                        add(dimOpt)
-                    }
+        // 1. Dimensions: driven by Factory -> Dimensions tokens when a factory is selected,
+        // plus any existing product dimensions so tokens are always present and cascading
+        val factoryAllowedDims = if (checkUsine) dimensionsForFactoryToken(selectedUsine) else emptyList()
+        val availDims = buildList {
+            add("Toutes")
+            val candidateDims = if (factoryAllowedDims.isNotEmpty()) {
+                val extraFromProducts = forDim.map { formatDimensionSlash(it.product.dimension) }
+                    .filter { it.isNotBlank() }
+                (factoryAllowedDims + extraFromProducts).distinctBy { normalizeDimensionKey(it) }
+            } else {
+                tileDimensions.drop(1)
+            }
+            candidateDims.forEach { dimOpt ->
+                val optNorm = normalizeDimensionKey(dimOpt)
+                val optRegex = compileDimensionMatchRegex(optNorm)
+                val isCurrent = checkDim && optNorm == normDim
+                val isFactoryKnown = factoryAllowedDims.any { normalizeDimensionKey(it) == optNorm }
+                if (isCurrent || entries.isEmpty() || isFactoryKnown || forDim.any { matchesDimensionFilter(it, optNorm, optRegex) }) {
+                    add(dimOpt)
                 }
-                if (checkDim && none { normalizeDimensionKey(it) == normDim }) {
-                    add(selectedDimension)
-                }
+            }
+            if (checkDim && none { normalizeDimensionKey(it) == normDim }) {
+                add(selectedDimension)
             }
         }
 
-        // 2. Accessories: keep only options with >= 1 matching entry
+        // 2. Accessories: keep standard accessory tokens when empty, or matching ones
         val availAcc = buildList {
             add("Tous")
             POS_ACCESSORY_FILTER_OPTIONS.drop(1).forEach { accOpt ->
                 val isCurrent = checkAccessory && normalizeSearchText(accOpt) == normalizeSearchText(selectedAccessory)
-                if (isCurrent || forAcc.any { matchesAccessoryFilter(it.product, accOpt) }) {
+                if (isCurrent || entries.isEmpty() || forAcc.any { matchesAccessoryFilter(it.product, accOpt) }) {
                     add(accOpt)
                 }
             }
         }
 
-        // 3. Usines: keep ONLY factories present in the filtered subset (automatically adapts when new products are added)
+        // 3. Usines: ALL 18 factory tokens (filtered by selected dimension via FACTORY_DIMENSIONS_CATALOG)
+        // + any custom factory added by the user
         val usineLabels = LinkedHashMap<String, String>()
+        val catalogFactoriesForDim = if (checkDim) factoriesForDimensionToken(selectedDimension) else FACTORY_TOKENS_ORDER
+        catalogFactoriesForDim.forEach { facName ->
+            val alias = canonicalFactoryAlias(facName)
+            if (alias.isNotBlank()) usineLabels.putIfAbsent(alias, facName)
+        }
         for (entry in forUsine) {
             val alias = entry.normUsine
             val label = canonicalFactoryDisplayLabel(entry.product.usine)
@@ -1711,30 +1766,26 @@ data class CatalogIndex(
             val curLabel = canonicalFactoryDisplayLabel(selectedUsine).ifBlank { selectedUsine }
             usineLabels[normUsine] = curLabel
         }
-        val availUsines = listOf("Toutes") + usineLabels.entries.sortedBy { it.key }.map { it.value }
+        val availUsines = listOf("Toutes") + usineLabels.values.toList()
 
-        // 4. Finitions: keep already-selected finitions + any finition that co-occurs in matching subset
-        val activeFinNorms = splitFinitions(selectedFinition)
-            .filter { it.isNotBlank() && !it.equals("Toutes", ignoreCase = true) }
-            .map { normalizeSearchText(it) }
-            .toSet()
+        // 4. Finitions: ALWAYS expose standard POS_FINITION_OPTIONS + any custom user finitions in the Finition filter
         val availFins = buildList {
             add("Toutes")
-            finitions.drop(1).forEach { finOpt ->
+            val seen = LinkedHashSet<String>()
+            (POS_FINITION_OPTIONS + finitions.drop(1)).forEach { finOpt ->
                 val finNorm = normalizeSearchText(finOpt)
-                val isSelected = finNorm in activeFinNorms
-                if (isSelected || forFin.any { matchesSingleFinitionFilter(it.product, finOpt) }) {
+                if (finNorm.isNotBlank() && seen.add(finNorm)) {
                     add(finOpt)
                 }
             }
         }
 
-        // 5. Colors: keep only colors present in matching subset (+ active color if selected)
+        // 5. Colors: keep all standard colors when empty, or matching subset (+ active color)
         val availColors = buildList {
             add("Toutes")
             POS_COLOR_OPTIONS.forEach { opt ->
                 val isCurrent = checkColor && normalizeSearchText(opt.label) == normalizeSearchText(selectedColor)
-                if (isCurrent || forColor.any { matchesColorFilter(it.product, opt.label) }) {
+                if (isCurrent || entries.isEmpty() || forColor.any { matchesColorFilter(it.product, opt.label) }) {
                     add(opt.label)
                 }
             }
@@ -1865,6 +1916,12 @@ fun buildCatalogIndex(products: List<TileProduct>): CatalogIndex {
         .sortedBy { it.key }
         .map { it.value }
 
+    val allUsinesOrdered = LinkedHashMap<String, String>()
+    FACTORY_TOKENS_ORDER.forEach { fac ->
+        allUsinesOrdered.putIfAbsent(canonicalFactoryAlias(fac), fac)
+    }
+    usinesMap.forEach { (k, v) -> allUsinesOrdered.putIfAbsent(k, v) }
+
     return CatalogIndex(
         entries = entries,
         searchPairs = searchPairs,
@@ -1872,8 +1929,8 @@ fun buildCatalogIndex(products: List<TileProduct>): CatalogIndex {
         designationById = designationById,
         dimensions = listOf("Toutes") + POS_DIMENSIONS_ORDER + extraDimsMap.entries.sortedBy { it.key }.map { it.value },
         tileDimensions = listOf("Toutes") + POS_TILE_DIMENSIONS_ORDER + extraTileDims,
-        usines = listOf("Toutes") + usinesMap.entries.sortedBy { it.key }.map { it.value },
-        finitions = listOf("Toutes") + extraFinMap.entries.sortedBy { it.key }.map { it.value },
+        usines = listOf("Toutes") + allUsinesOrdered.values.toList(),
+        finitions = listOf("Toutes") + POS_FINITION_OPTIONS + extraFinMap.entries.sortedBy { it.key }.map { it.value },
         vocabulary = vocab
     )
 }

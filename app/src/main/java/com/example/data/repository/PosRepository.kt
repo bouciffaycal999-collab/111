@@ -1131,7 +1131,7 @@ class PosRepository(
         db.withTransaction {
             val inv = dao.getInvoiceById(invoiceId)?.toModel()
             if (inv != null) {
-                if (!inv.isDevis) {
+                if (!inv.isDevis && !inv.isCancelled) {
                     if (inv.isRealSale) {
                         val prodMap = dao.getProductsSnapshot().associateBy { it.id }.toMutableMap()
                         inv.articles.forEach { line ->
@@ -1221,6 +1221,101 @@ class PosRepository(
             updatedCustomer = updatedCustomer,
             notification = notif
         )
+    }
+
+    suspend fun cancelInvoiceWithReconcile(
+        invoiceId: String,
+        actorName: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        var didCancel = false
+        val restoredProductIds = mutableListOf<String>()
+        var updatedCustomerId: String? = null
+        db.withTransaction {
+            val inv = dao.getInvoiceById(invoiceId)?.toModel() ?: return@withTransaction
+            if (inv.isCancelled) return@withTransaction
+            if (!inv.isDevis) {
+                if (inv.isRealSale) {
+                    val prodMap = dao.getProductsSnapshot().associateBy { it.id }.toMutableMap()
+                    inv.articles.forEach { line ->
+                        if (line.productId.isBlank() || line.productId.startsWith("onetime_")) return@forEach
+                        val existing = prodMap[line.productId] ?: return@forEach
+                        val qtyRestore = if (existing.pricingUnit == "piece" || line.isSoldByPiece) {
+                            if (line.pieces > 0) line.pieces else line.cartons
+                        } else {
+                            itemStockCartons(line)
+                        }
+                        if (qtyRestore > 0) {
+                            val nextStock = (existing.stock + qtyRestore).coerceAtLeast(0)
+                            val updatedEnt = existing.copy(stock = nextStock)
+                            dao.upsertProduct(updatedEnt)
+                            prodMap[line.productId] = updatedEnt
+                            restoredProductIds += line.productId
+                        }
+                    }
+                }
+                if (inv.montantPaye > 0.01) {
+                    val reverseMov = CaisseMovement(
+                        id = "caisse_ann_${System.currentTimeMillis()}_${shortId()}",
+                        date = nowIso(),
+                        type = if (inv.isAvoir) "entree" else "sortie",
+                        motif = "Annulation facture #${inv.reference} (${inv.client.nom}) par $actorName",
+                        montant = inv.montantPaye,
+                        auteur = actorName,
+                        referenceFacture = inv.reference
+                    )
+                    dao.insertCaisseMovement(reverseMov.toEntity())
+                }
+                val custId = inv.client.id
+                if (!custId.isNullOrBlank()) {
+                    val cust = dao.getCustomersSnapshot().find { it.id == custId }
+                    if (cust != null) {
+                        val unpaid = (inv.totalNet - inv.montantPaye).coerceAtLeast(0.0)
+                        val nextCust = if (inv.isAvoir) {
+                            cust.copy(dette = (cust.dette + unpaid).coerceAtLeast(0.0))
+                        } else {
+                            cust.copy(
+                                dette = (cust.dette - unpaid).coerceAtLeast(0.0),
+                                totalAchats = (cust.totalAchats - inv.totalNet).coerceAtLeast(0.0)
+                            )
+                        }
+                        dao.upsertCustomer(nextCust)
+                        updatedCustomerId = nextCust.id
+                    }
+                }
+            }
+            val cancelTag = "[ANNULÉE par $actorName le ${nowIso().take(10)}]"
+            val cancelledInv = inv.copy(
+                statut = "Annulée",
+                montantPaye = 0.0,
+                resteAPayer = 0.0,
+                notes = if (inv.notes.isBlank()) cancelTag else "$cancelTag ${inv.notes}"
+            )
+            dao.upsertInvoice(cancelledInv.toEntity())
+            val notif = DepotNotification(
+                id = "notif_${System.currentTimeMillis()}_${shortId()}",
+                invoiceId = sanitizeRuleId(inv.id, "ann_${shortId()}"),
+                reference = "[ANNULÉE] ${inv.reference}".take(60),
+                date = nowIso(),
+                vendeur = actorName.take(80),
+                magasin = inv.magasin.take(80),
+                client = inv.client.nom.take(120),
+                clientTel = inv.client.tel.take(40),
+                totalNet = inv.totalNet.coerceAtLeast(0.0),
+                m2Total = inv.articles.sumOf { it.m2Total }.coerceAtLeast(0.0),
+                cartonsTotal = inv.articles.sumOf { it.cartons }.coerceAtLeast(0),
+                articlesSummary = "Facture #${inv.reference} annulée par $actorName (Stock & Caisse restitués)".take(980),
+                read = false
+            )
+            dao.insertNotification(notif.toEntity())
+            didCancel = true
+        }
+        if (didCancel) {
+            markInvoiceStockRevertedLocked(invoiceId)
+            if (restoredProductIds.isNotEmpty()) markProductsTouchedLocked(restoredProductIds.distinct())
+            updatedCustomerId?.let { markCustomersTouchedLocked(listOf(it)) }
+            bumpSyncRevision()
+        }
+        didCancel
     }
 
     suspend fun saveDevis(devis: Invoice): Invoice = withContext(Dispatchers.IO) {
@@ -1729,7 +1824,7 @@ class PosRepository(
         db.withTransaction {
             val sup = dao.getSuppliersSnapshot().find { it.id == supplierId } ?: return@withTransaction
             ancienSolde = sup.soldeDette
-            nouveauSolde = ((sup.soldeDette - amount) * 100.0).toLong() / 100.0
+            nouveauSolde = kotlin.math.round((sup.soldeDette - amount) * 100.0) / 100.0
             val nextSup = sup.copy(soldeDette = nouveauSolde)
             dao.upsertSupplier(nextSup)
             // Supplier funds are 100% independent of daily Caisse (no CaisseMovement sortie created).
@@ -1803,7 +1898,7 @@ class PosRepository(
         db.withTransaction {
             val sup = dao.getSuppliersSnapshot().find { it.id == supplierId } ?: return@withTransaction
             ancienSolde = sup.soldeDette
-            nouveauSolde = ((sup.soldeDette + amount - safePaid) * 100.0).toLong() / 100.0
+            nouveauSolde = kotlin.math.round((sup.soldeDette + amount - safePaid) * 100.0) / 100.0
             val nextSup = sup.copy(
                 soldeDette = nouveauSolde,
                 totalAchats = sup.totalAchats + amount

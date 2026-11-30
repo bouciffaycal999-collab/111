@@ -384,7 +384,6 @@ fun CustomersScreen(
         val clientInvoices = invoicesByCustomer[dossierCustomer.id].orEmpty()
         val realSales = clientInvoices.filter { it.isRealSale }
         val liveSolde = liveSoldeByCustomer[dossierCustomer.id] ?: dossierCustomer.dette
-        val totalAchatsLive = maxOf(dossierCustomer.totalAchats, realSales.sumOf { it.totalNet })
         val clientVersements = remember(caisseMovements, dossierCustomer.nom) {
             val lowerNom = dossierCustomer.nom.trim().lowercase()
             caisseMovements.filter { m ->
@@ -392,7 +391,7 @@ fun CustomersScreen(
                     m.motif.lowercase().contains(lowerNom)
             }.sortedByDescending { it.date }
         }
-        var activeTab by remember(dossierCustomer.id) { mutableIntStateOf(0) } // 0=Bons, 1=Articles, 2=Journal
+        var activeTab by remember(dossierCustomer.id) { mutableIntStateOf(0) } // 0=Factures/Bons, 1=Journal
 
         Dialog(
             onDismissRequest = { dossierCustomerId = null },
@@ -471,25 +470,21 @@ fun CustomersScreen(
                         }
                     }
 
-                    // Auto Solde & Stats Card
+                    // Auto Solde & Factures Count Card
                     Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column {
-                                Text("Achats cumulés", style = MaterialTheme.typography.labelSmall, color = Slate400)
-                                Text(formatDa(totalAchatsLive), style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Cyan400)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Bons / Factures", style = MaterialTheme.typography.labelSmall, color = Slate400)
-                                Text("${clientInvoices.size}", style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Slate100)
+                                Text("Factures / Bons", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                Text("${clientInvoices.size}", style = PosNumericTextStyle.copy(fontSize = 16.sp), color = Slate100)
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text("Solde Actuel", style = MaterialTheme.typography.labelSmall, color = Slate400)
                                 Text(
-                                    text = if (liveSolde > 0.01) formatDa(liveSolde) else "0 DA",
-                                    style = PosNumericTextStyle.copy(fontSize = 16.sp),
+                                    text = if (liveSolde > 0.01) formatDa(liveSolde) else "0 DA (À jour)",
+                                    style = PosNumericTextStyle.copy(fontSize = 17.sp),
                                     color = if (liveSolde > 0.01) Rose400 else Emerald400
                                 )
                             }
@@ -545,19 +540,19 @@ fun CustomersScreen(
                         }
                     }
 
-                    // 3 Tabs: Bons/Factures | Articles Achetés | Journal
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Bons (${clientInvoices.size})", "Articles", "Journal").forEachIndexed { idx, label ->
+                    // 2 Tabs: Factures / Bons | Journal
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Factures / Bons (${clientInvoices.size})", "Journal").forEachIndexed { idx, label ->
                             val selected = activeTab == idx
                             Button(
                                 onClick = { activeTab = idx },
-                                modifier = Modifier.weight(1f).height(38.dp),
+                                modifier = Modifier.weight(1f).height(40.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (selected) Cyan500 else Slate850,
                                     contentColor = if (selected) OnGold else Slate200
                                 ),
-                                contentPadding = PaddingValues(horizontal = 4.dp)
+                                contentPadding = PaddingValues(horizontal = 6.dp)
                             ) {
                                 Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, maxLines = 1)
                             }
@@ -604,39 +599,6 @@ fun CustomersScreen(
                                                         Text("Reste ${formatDa(inv.resteAPayer)}", style = MaterialTheme.typography.labelSmall, color = Rose400, fontWeight = FontWeight.Black)
                                                     }
                                                 }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            1 -> {
-                                val purchasedItems = remember(clientInvoices) {
-                                    clientInvoices.flatMap { inv ->
-                                        val regular = inv.articles.map { a ->
-                                            val qtyTxt = if (isTile120x60(a.dimension) || (a.isSoldByPiece && a.cartons == 0)) {
-                                                "${a.pieces.coerceAtLeast(a.cartons)} pc"
-                                            } else {
-                                                "${a.cartons} crt (${formatM2(a.m2Total)} m²)"
-                                            }
-                                            Triple("${a.name} (${a.dimension})", "${inv.date.take(10)} • #${inv.reference} • $qtyTxt", a.sousTotal)
-                                        }
-                                        val free = inv.lignesLibres.map { l ->
-                                            Triple(l.designation, "${inv.date.take(10)} • #${inv.reference} • ${formatM2(l.quantite)} ${l.unite}", l.sousTotal)
-                                        }
-                                        regular + free
-                                    }
-                                }
-                                if (purchasedItems.isEmpty()) {
-                                    Text("Aucun article acheté enregistré.", color = Slate400, style = MaterialTheme.typography.bodySmall)
-                                } else {
-                                    purchasedItems.forEach { (title, sub, amt) ->
-                                        Surface(shape = RoundedCornerShape(10.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
-                                            Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(title, style = MaterialTheme.typography.labelMedium, color = Slate100, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                    Text(sub, style = MaterialTheme.typography.labelSmall, color = Slate400)
-                                                }
-                                                Text(formatDa(amt), style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Cyan400)
                                             }
                                         }
                                     }
@@ -1052,12 +1014,12 @@ fun SuppliersScreen(
         val isVers = rec.type == "versement"
         val prevLabel = when {
             rec.ancienSolde < -0.01 -> "+${formatDa(-rec.ancienSolde)} (Avance)"
-            rec.ancienSolde > 0.01 -> "Dû ${formatDa(rec.ancienSolde)}"
+            rec.ancienSolde > 0.01 -> "-${formatDa(rec.ancienSolde)} (Dû)"
             else -> "0 DA (Soldé)"
         }
         val nextLabel = when {
             rec.nouveauSolde < -0.01 -> "+${formatDa(-rec.nouveauSolde)} (Avance)"
-            rec.nouveauSolde > 0.01 -> "Dû ${formatDa(rec.nouveauSolde)}"
+            rec.nouveauSolde > 0.01 -> "-${formatDa(rec.nouveauSolde)} (Dû)"
             else -> "0 DA (Soldé)"
         }
         Dialog(
@@ -1173,7 +1135,7 @@ fun SuppliersScreen(
         SupplierMoveDialog(
             title = "Versement à ${sup.nom}",
             defaultMotif = "Versement acompte / solde fournisseur",
-            initialAmount = sup.soldeDette.coerceAtLeast(0.0),
+            initialAmount = 0.0,
             currentBalance = sup.soldeDette,
             isChargement = false,
             accentColor = Emerald500,
@@ -1207,13 +1169,20 @@ fun SuppliersScreen(
 
     historyTarget?.let { sup ->
         BackHandler { historyTarget = null }
-        val supMoves = movements.filter { it.supplierId == sup.id }.sortedByDescending { it.date }
-        val totalChargements = supMoves.filter { it.type == "achat" }.sumOf { it.montant }.coerceAtLeast(sup.totalAchats)
-        val totalVersements = supMoves.filter { it.type == "versement" }.sumOf { it.montant }
+        val supMovesChrono = movements.filter { it.supplierId == sup.id }.sortedBy { it.date }
+        val netMoves = supMovesChrono.sumOf { if (it.type == "versement") -it.montant else it.montant }
+        val openingDebt = kotlin.math.round((sup.soldeDette - netMoves) * 100.0) / 100.0
+        var runningDebt = openingDebt
+        val supMovesWithRunning = supMovesChrono.map { m ->
+            runningDebt = kotlin.math.round((runningDebt + if (m.type == "versement") -m.montant else m.montant) * 100.0) / 100.0
+            m to runningDebt
+        }.reversed()
+        val totalChargements = supMovesChrono.filter { it.type == "achat" }.sumOf { it.montant }.coerceAtLeast(sup.totalAchats)
+        val totalVersements = supMovesChrono.filter { it.type == "versement" }.sumOf { it.montant }
         val histBalanceText = when {
-            sup.soldeDette < -0.01 -> "+${formatDa(-sup.soldeDette)} (Pour vous)"
-            sup.soldeDette > 0.01 -> "Reste dû : ${formatDa(sup.soldeDette)}"
-            else -> "Soldé (0 DA)"
+            sup.soldeDette < -0.01 -> "Solde : +${formatDa(-sup.soldeDette)} (Avance)"
+            sup.soldeDette > 0.01 -> "Solde : -${formatDa(sup.soldeDette)} (Dû)"
+            else -> "Solde : 0 DA (Soldé)"
         }
         val histBalanceColor = if (sup.soldeDette > 0.01) Rose400 else Emerald300
         Dialog(onDismissRequest = { historyTarget = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -1302,7 +1271,7 @@ fun SuppliersScreen(
                             }
                         }
                     }
-                    if (supMoves.isEmpty()) {
+                    if (supMovesWithRunning.isEmpty()) {
                         Text("Aucun mouvement enregistré.", color = Slate400, style = MaterialTheme.typography.bodyMedium)
                     } else {
                         Column(
@@ -1312,19 +1281,36 @@ fun SuppliersScreen(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            supMoves.forEach { m ->
+                            supMovesWithRunning.forEach { (m, afterDebt) ->
+                                val afterLabel = when {
+                                    afterDebt > 0.01 -> "-${formatDa(afterDebt)}"
+                                    afterDebt < -0.01 -> "+${formatDa(-afterDebt)}"
+                                    else -> "0 DA"
+                                }
                                 Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
-                                    Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(m.motif, style = MaterialTheme.typography.bodySmall, color = Slate100, fontWeight = FontWeight.SemiBold)
                                             val refPart = m.pieceJointeRef?.takeIf { it.isNotBlank() }?.let { " • BL: $it" } ?: ""
                                             Text("${m.date.take(10)} • ${m.auteur}$refPart", style = MaterialTheme.typography.labelSmall, color = Slate400)
                                         }
-                                        Text(
-                                            text = (if (m.type == "versement") "-" else "+") + formatDa(m.montant),
-                                            style = PosNumericTextStyle.copy(fontSize = 13.5.sp),
-                                            color = if (m.type == "versement") Emerald400 else Rose400
-                                        )
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = (if (m.type == "versement") "+" else "-") + formatDa(m.montant),
+                                                style = PosNumericTextStyle.copy(fontSize = 13.5.sp),
+                                                color = if (m.type == "versement") Emerald400 else Rose400
+                                            )
+                                            Text(
+                                                text = "Solde: $afterLabel",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (afterDebt > 0.01) Rose400 else Emerald300,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1613,9 +1599,9 @@ private fun SuppliersScreenBody(
                         else -> Emerald300
                     }
                     val badgeText = when {
-                        isPositiveCredit -> "+${formatDa(-s.soldeDette)}"
-                        hasDebt -> "Dû: ${formatDa(s.soldeDette)}"
-                        else -> "Soldé (0 DA)"
+                        isPositiveCredit -> "+${formatDa(-s.soldeDette)} (Avance)"
+                        hasDebt -> "-${formatDa(s.soldeDette)} (Dû)"
+                        else -> "0 DA (Soldé)"
                     }
 
                     Surface(
@@ -1811,23 +1797,38 @@ private fun SupplierMoveDialog(
                     projectedDebt > 0.01 -> Rose400
                     else -> Emerald300
                 }
+                val curLabel = when {
+                    currentBalance < -0.01 -> "+${formatDa(-currentBalance)} (Avance)"
+                    currentBalance > 0.01 -> "-${formatDa(currentBalance)} (Dû)"
+                    else -> "0 DA (Soldé)"
+                }
                 val projLabel = when {
-                    projectedDebt < -0.01 -> "Nouveau solde : +${formatDa(-projectedDebt)} (Positif pour vous)"
-                    projectedDebt > 0.01 -> "Nouveau solde : Restant à payer ${formatDa(projectedDebt)}"
-                    else -> "Nouveau solde : 0 DA (Soldé)"
+                    projectedDebt < -0.01 -> "+${formatDa(-projectedDebt)} (Avance)"
+                    projectedDebt > 0.01 -> "-${formatDa(projectedDebt)} (Dû)"
+                    else -> "0 DA (Soldé)"
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = projBg,
                     border = BorderStroke(1.dp, projFg.copy(alpha = 0.6f))
                 ) {
-                    Text(
-                        text = projLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = projFg,
-                        fontWeight = FontWeight.Black,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Ancien solde : $curLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate200,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Nouveau solde : $projLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = projFg,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
                 }
 
                 ClearableOutlinedTextField(

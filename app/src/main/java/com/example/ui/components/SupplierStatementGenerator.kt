@@ -53,9 +53,9 @@ object SupplierStatementGenerator {
     }
 
     private fun formatBalanceLabel(solde: Double): String = when {
-        solde > 0.01 -> "Dû : ${formatDa(solde)}"
-        solde < -0.01 -> "Avance : +${formatDa(abs(solde))}"
-        else -> "Soldé (0 DA)"
+        solde > 0.01 -> "-${formatDa(solde)} (Dû)"
+        solde < -0.01 -> "+${formatDa(abs(solde))} (Avance)"
+        else -> "0 DA (Soldé)"
     }
 
     /**
@@ -309,8 +309,15 @@ object SupplierStatementGenerator {
 
             drawLedgerHeader()
 
-            // Reconstruct running balance per supplier chronologically
+            // Reconstruct continuous running balance per supplier chronologically (never resets to 0)
             val runningBySup = mutableMapOf<String, Double>()
+            filteredSuppliers.forEach { sup ->
+                val netMoves = filteredMoves
+                    .filter { it.supplierId == sup.id }
+                    .sumOf { if (it.type == "versement") -it.montant else it.montant }
+                val opening = kotlin.math.round((sup.soldeDette - netMoves) * 100.0) / 100.0
+                runningBySup[sup.id] = if (abs(opening) < 0.01) 0.0 else opening
+            }
             if (filteredMoves.isEmpty()) {
                 canvas.drawText("Aucune transaction enregistrée.", margin + 8f, y + 14f, slatePaint)
                 y += 22f
@@ -318,7 +325,7 @@ object SupplierStatementGenerator {
                 filteredMoves.forEachIndexed { idx, mv ->
                     val isVers = mv.type == "versement"
                     val prev = runningBySup[mv.supplierId] ?: 0.0
-                    val next = if (isVers) prev - mv.montant else prev + mv.montant
+                    val next = kotlin.math.round((if (isVers) prev - mv.montant else prev + mv.montant) * 100.0) / 100.0
                     runningBySup[mv.supplierId] = next
 
                     val noteBase = buildString {
@@ -353,7 +360,7 @@ object SupplierStatementGenerator {
                     if (line2.isNotBlank()) {
                         canvas.drawText(line2, margin + 245f, y + 23f, bodyPaint)
                     }
-                    val amtTxt = (if (isVers) "-" else "+") + formatDa(mv.montant)
+                    val amtTxt = (if (isVers) "+" else "-") + formatDa(mv.montant)
                     canvas.drawText(amtTxt, margin + 398f, y + 12.5f, if (isVers) greenText else redText)
                     val balPaint = when {
                         next > 0.01 -> redText
@@ -361,7 +368,7 @@ object SupplierStatementGenerator {
                         else -> bodyPaint
                     }
                     val shortBal = when {
-                        next > 0.01 -> formatDa(next)
+                        next > 0.01 -> "-${formatDa(next)}"
                         next < -0.01 -> "+${formatDa(abs(next))}"
                         else -> "0 DA"
                     }
@@ -485,7 +492,7 @@ object SupplierStatementGenerator {
                 y + 38f,
                 labelPaint
             )
-            val sign = if (isVersement) "- " else "+ "
+            val sign = if (isVersement) "+ " else "- "
             c.drawText("$sign${formatDa(receipt.montant)}", 100f, y + 98f, bigAmtPaint)
             y += 148f
 

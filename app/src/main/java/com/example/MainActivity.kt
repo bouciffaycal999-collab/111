@@ -836,6 +836,7 @@ private fun ActiveTabContent(
             canDelete = perms.canDeleteInvoices,
             onPreviewInvoice = { viewModel.openInvoicePreview(it) },
             onEditInvoice = { viewModel.startEditingInvoice(it) },
+            onCancelInvoice = { viewModel.cancelInvoice(it) },
             onDeleteInvoice = { viewModel.deleteInvoice(it) },
             onConvertDevis = { id, mode -> viewModel.convertDevisToInvoice(id, mode) },
             onRecordReturn = { id, map, mode -> viewModel.recordInvoiceReturn(id, map, mode) },

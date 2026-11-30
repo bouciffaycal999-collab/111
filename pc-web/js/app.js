@@ -9,6 +9,9 @@ import {
   FRISE_DIMENSIONS,
   COURDON_MODELS,
   MOTIF_KINDS,
+  FACTORY_DIMENSIONS_MATRIX,
+  FACTORY_TOKENS_ORDER,
+  dimensionsForFactoryToken,
   resolveFactoryDimM2,
   buildMotifProducts,
   DEFAULT_ROLE_POLICIES,
@@ -42,6 +45,8 @@ import {
   isMotifProduct,
   isAccessoryProduct,
   isPlinthe8x45,
+  isPlinthe9x45,
+  isPlintheCartonDimension,
   isPieceOnlyProduct,
   isNoStockTrackedProduct,
   isLargeFormatPieceDimension,
@@ -177,6 +182,7 @@ const state = {
   invoiceMonthFilter: "",
   invoiceOrientation: "portrait", // "portrait" | "landscape"
   caisseSiteFilter: "Tous",
+  partnerReportDate: new Date().toISOString().slice(0, 10),
   statsSiteFilter: "Tous",
   statsTopSort: "ca", // "ca" | "qty"
   customerSearch: "",
@@ -482,7 +488,7 @@ function runOneTimeDataMigrations() {
     state.migrations.clearAllSuppliersV2 = true;
     state.migrations.clearDemoSuppliersV1 = true;
   }
-  if (!state.migrations.cleanSlateV12) {
+  if (!state.migrations.cleanSlateV13) {
     state.products = [];
     state.cart = [];
     state.freeLines = [];
@@ -491,6 +497,7 @@ function runOneTimeDataMigrations() {
       lanSyncClient.clearAllQueues();
     }
     state.migrations.cleanSlateV12 = true;
+    state.migrations.cleanSlateV13 = true;
   }
   if (!state.migrations.largeFormatPieceV1) {
     state.products = state.products.map(normalizeProductRecord);
@@ -1105,10 +1112,91 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
   render();
 }
 
+async function cancelInvoice(invoice) {
+  const perms = getEffectivePermissions();
+  if (!perms.canDeleteInvoices && !perms.canEditInvoices) return showToast("Permission requise pour annuler une facture.");
+  if (invoice.statut === "Annulée") return showToast("Cette facture est déjà annulée.");
+  if (!confirm(`Annuler la facture #${invoice.reference} ?\nLe stock sera restitué, le solde client et la caisse seront ajustés, et la facture restera archivée comme « Annulée ».`)) {
+    return;
+  }
+
+  const user = getCurrentUser();
+  const plan = computeDeleteInvoicePlan({
+    invoice,
+    actorName: user.name,
+    customers: state.customers,
+  });
+
+  const stamp = nowIso();
+  const cancelledInvoice = {
+    ...invoice,
+    statut: "Annulée",
+    montantPaye: 0,
+    resteAPayer: 0,
+    updatedAt: stamp,
+  };
+
+  if (state.mode === "local_preview") {
+    state.invoices = state.invoices.map((i) => (i.id === invoice.id ? cancelledInvoice : i));
+    if (!plan.alreadyCancelled) {
+      state.products = state.products.map((p) => {
+        const delta = plan.restoredStockDeltas[p.id];
+        if (!delta) return p;
+        lanSyncClient.recordStockAdjustment(p.id, "delta", delta);
+        return { ...p, stock: p.stock + delta, updatedAt: stamp, stockUpdatedAt: stamp };
+      });
+      if (plan.updatedCustomer) {
+        const cWithTs = { ...plan.updatedCustomer, updatedAt: stamp };
+        state.customers = state.customers.map((c) => (c.id === cWithTs.id ? cWithTs : c));
+        lanSyncClient.markCustomerDirty(cWithTs.id);
+      }
+      const paidAmt = round2(Number(invoice.montantPaye) || 0);
+      if (paidAmt > 0.01 && !invoice.isAutonomousFreeOnly && !invoice.isDevis) {
+        state.caisseMovements = [
+          {
+            id: makeId("caisse"),
+            date: stamp,
+            type: "sortie",
+            motif: `Annulation Facture #${invoice.reference} (${invoice.client?.nom || "Comptoir"})`,
+            montant: paidAmt,
+            auteur: user.name || "Kader",
+            magasin: invoice.magasin || "Depot",
+            referenceFacture: invoice.reference,
+          },
+          ...state.caisseMovements,
+        ];
+      }
+    }
+    state.notifications = [
+      {
+        ...plan.notification,
+        client: `[ANNULÉE] ${invoice.client?.nom || "Client Comptoir"}`,
+        articlesSummary: `Facture #${invoice.reference} annulée par ${user.name || "Kader"} — stock & caisse restitués`,
+      },
+      ...state.notifications,
+    ];
+    scheduleDesktopSave(true);
+    state.modal = null;
+    showToast(`Facture #${invoice.reference} annulée (stock & solde restitués)`);
+    render();
+    return;
+  }
+
+  const ok = await runCloudWrite(
+    () => syncClient.upsertInvoice ? syncClient.upsertInvoice(cancelledInvoice) : syncClient.commitDeleteInvoiceBatch(invoice.id, plan),
+    `Facture #${invoice.reference} annulée`
+  );
+  if (ok) state.modal = null;
+}
+
 async function deleteInvoice(invoice) {
   const perms = getEffectivePermissions();
   if (!perms.canDeleteInvoices) return showToast("Permission suppression requise.");
-  if (!confirm(`Supprimer la facture #${invoice.reference} et restituer le stock ?`)) return;
+  const isAlreadyCancelled = invoice.statut === "Annulée";
+  const promptMsg = isAlreadyCancelled
+    ? `Supprimer définitivement la facture annulée #${invoice.reference} de l'historique ?`
+    : `Supprimer définitivement la facture #${invoice.reference} et restituer le stock & la caisse ?`;
+  if (!confirm(promptMsg)) return;
 
   const user = getCurrentUser();
   const plan = computeDeleteInvoicePlan({
@@ -1120,21 +1208,39 @@ async function deleteInvoice(invoice) {
   if (state.mode === "local_preview") {
     const stamp = nowIso();
     state.invoices = state.invoices.filter((i) => i.id !== invoice.id);
-    state.products = state.products.map((p) => {
-      const delta = plan.restoredStockDeltas[p.id];
-      if (!delta) return p;
-      lanSyncClient.recordStockAdjustment(p.id, "delta", delta);
-      return { ...p, stock: p.stock + delta, updatedAt: stamp, stockUpdatedAt: stamp };
-    });
-    if (plan.updatedCustomer) {
-      const cWithTs = { ...plan.updatedCustomer, updatedAt: stamp };
-      state.customers = state.customers.map((c) => (c.id === cWithTs.id ? cWithTs : c));
-      lanSyncClient.markCustomerDirty(cWithTs.id);
+    if (!plan.alreadyCancelled) {
+      state.products = state.products.map((p) => {
+        const delta = plan.restoredStockDeltas[p.id];
+        if (!delta) return p;
+        lanSyncClient.recordStockAdjustment(p.id, "delta", delta);
+        return { ...p, stock: p.stock + delta, updatedAt: stamp, stockUpdatedAt: stamp };
+      });
+      if (plan.updatedCustomer) {
+        const cWithTs = { ...plan.updatedCustomer, updatedAt: stamp };
+        state.customers = state.customers.map((c) => (c.id === cWithTs.id ? cWithTs : c));
+        lanSyncClient.markCustomerDirty(cWithTs.id);
+      }
+      const paidAmt = round2(Number(invoice.montantPaye) || 0);
+      if (paidAmt > 0.01 && !invoice.isAutonomousFreeOnly && !invoice.isDevis) {
+        state.caisseMovements = [
+          {
+            id: makeId("caisse"),
+            date: stamp,
+            type: "sortie",
+            motif: `Suppression Facture #${invoice.reference} (${invoice.client?.nom || "Comptoir"})`,
+            montant: paidAmt,
+            auteur: user.name || "Kader",
+            magasin: invoice.magasin || "Depot",
+            referenceFacture: invoice.reference,
+          },
+          ...state.caisseMovements,
+        ];
+      }
     }
     state.notifications = [plan.notification, ...state.notifications];
     scheduleDesktopSave(true);
     state.modal = null;
-    showToast("Facture supprimée & stock restitué");
+    showToast(isAlreadyCancelled ? "Facture annulée supprimée" : "Facture supprimée & stock restitué");
     render();
     return;
   }
@@ -2596,17 +2702,26 @@ function renderInvoicesTab() {
       return state.invoiceSortDir === "asc" ? da - db : db - da;
     });
 
-  const totalFilteredDa = round2(filtered.reduce((s, x) => s + (Number(x.inv.totalNet) || 0), 0));
+  const totalFilteredDa = round2(
+    filtered
+      .filter((x) => state.invoiceStatusFilter === "Annulée" || x.inv.statut !== "Annulée")
+      .reduce((s, x) => s + (Number(x.inv.totalNet) || 0), 0)
+  );
 
   const renderInvTile = ({ inv, matchedProducts }) => {
-    const isCredit = Number(inv.resteAPayer) > 0.01;
-    const borderCol = isCredit ? "rgba(244,63,94,0.65)" : "rgba(16,185,129,0.5)";
+    const isCancelled = inv.statut === "Annulée";
+    const isCredit = !isCancelled && Number(inv.resteAPayer) > 0.01;
+    const borderCol = isCancelled
+      ? "rgba(148,163,184,0.5)"
+      : isCredit
+      ? "rgba(244,63,94,0.65)"
+      : "rgba(16,185,129,0.5)";
     const artCount = (inv.articles || []).length + (inv.lignesLibres || []).length;
     return `
-      <div style="background:#172542;border:1.5px solid ${borderCol};border-radius:14px;padding:11px;display:flex;flex-direction:column;gap:6px">
+      <div style="background:#172542;border:1.5px ${isCancelled ? "dashed" : "solid"} ${borderCol};border-radius:14px;padding:11px;display:flex;flex-direction:column;gap:6px;opacity:${isCancelled ? "0.78" : "1"}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <strong class="mono" style="color:#fde047;font-size:13px">#${esc(inv.reference)}</strong>
-          <span class="chip ${inv.statut === "Payé" ? "chip-ok" : inv.statut === "Partiel" ? "chip-warn" : "chip-bad"}" style="font-size:10.5px;padding:1.5px 7px">${esc(inv.statut)}</span>
+          <strong class="mono" style="color:${isCancelled ? "#94a3b8" : "#fde047"};font-size:13px;${isCancelled ? "text-decoration:line-through" : ""}">#${esc(inv.reference)}</strong>
+          <span class="chip ${isCancelled ? "chip-bad" : inv.statut === "Payé" ? "chip-ok" : inv.statut === "Partiel" ? "chip-warn" : "chip-bad"}" style="font-size:10.5px;padding:1.5px 7px">${isCancelled ? "🚫 ANNULÉE" : esc(inv.statut)}</span>
         </div>
         <div style="font-weight:900;color:#ffffff;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(inv.client?.nom || "Client Comptoir")}</div>
         <div style="font-size:11.5px;color:#94a3b8;display:flex;justify-content:space-between">
@@ -2619,13 +2734,14 @@ function renderInvoicesTab() {
             : ""
         }
         <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:2px">
-          <strong class="mono" style="color:#34d399;font-size:15px">${formatDa(inv.totalNet)}</strong>
+          <strong class="mono" style="color:${isCancelled ? "#94a3b8" : "#34d399"};font-size:15px;${isCancelled ? "text-decoration:line-through" : ""}">${formatDa(inv.totalNet)}</strong>
           ${isCredit ? `<span class="mono" style="color:#fb7185;font-size:11.5px;font-weight:900">Reste: ${formatDa(inv.resteAPayer)}</span>` : ""}
         </div>
         <div style="display:flex;gap:5px;margin-top:auto;padding-top:4px">
           <button class="btn btn-primary btn-sm" style="flex:1" data-view-inv="${esc(inv.id)}">Voir</button>
-          ${perms.canEditInvoices ? `<button class="btn btn-secondary btn-sm" data-edit-inv="${esc(inv.id)}">✏️</button>` : ""}
-          ${perms.canDeleteInvoices ? `<button class="btn btn-danger btn-sm" data-del-inv="${esc(inv.id)}">🗑️</button>` : ""}
+          ${perms.canEditInvoices && !isCancelled ? `<button class="btn btn-secondary btn-sm" data-edit-inv="${esc(inv.id)}" title="Modifier">✏️</button>` : ""}
+          ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelled ? `<button class="btn btn-secondary btn-sm" style="border-color:rgba(245,158,11,0.65);color:#fde68a" data-cancel-inv="${esc(inv.id)}" title="Annuler la facture (garde trace)">🚫</button>` : ""}
+          ${perms.canDeleteInvoices ? `<button class="btn btn-danger btn-sm" data-del-inv="${esc(inv.id)}" title="Supprimer définitivement">🗑️</button>` : ""}
         </div>
       </div>`;
   };
@@ -2645,7 +2761,11 @@ function renderInvoicesTab() {
     }
     const blocks = [];
     for (const [key, items] of groups.entries()) {
-      const groupTotal = round2(items.reduce((s, x) => s + (Number(x.inv.totalNet) || 0), 0));
+      const groupTotal = round2(
+        items
+          .filter((x) => state.invoiceStatusFilter === "Annulée" || x.inv.statut !== "Annulée")
+          .reduce((s, x) => s + (Number(x.inv.totalNet) || 0), 0)
+      );
       const label = state.invoiceGroupBy === "day" ? `📅 ${formatDayGroupLabel(key)}` : `📆 ${formatMonthGroupLabel(key)}`;
       blocks.push(`
         <div style="margin-bottom:14px">
@@ -2669,7 +2789,9 @@ function renderInvoicesTab() {
           <div style="font-size:12px;color:#67e8f9" class="mono">Total affiché : ${formatDa(totalFilteredDa)}</div>
         </div>
         <div class="filter-bar">
-          <button id="open-daily-archive-btn" class="btn btn-emerald btn-sm">📦 Sauvegarde PDF du Jour (Factures + Versements)</button>
+          <button id="inv-pdf-ihab-btn" class="btn btn-primary btn-sm" title="Compte Rendu PDF Minimaliste — Ihab">📄 PDF Ihab</button>
+          <button id="inv-pdf-zohir-btn" class="btn btn-primary btn-sm" title="Compte Rendu PDF Minimaliste — Zohir">📄 PDF Zohir</button>
+          <button id="open-daily-archive-btn" class="btn btn-emerald btn-sm">📦 Sauvegarde PDF du Jour</button>
           ${[
             ["day", "📅 Par Jour"],
             ["month", "📆 Par Mois"],
@@ -2700,7 +2822,7 @@ function renderInvoicesTab() {
             : ""
         }
         <div style="display:flex;gap:6px;flex-wrap:wrap">
-          ${["Tous", "Payé", "Partiel", "À Terme"]
+          ${["Tous", "Payé", "Partiel", "À Terme", "Annulée"]
             .map((st) => `<button class="pill-tab ${state.invoiceStatusFilter === st ? "active" : ""}" data-inv-status="${st}">${st}</button>`)
             .join("")}
         </div>
@@ -2930,7 +3052,9 @@ function renderCustomersTab() {
   const getCustInvoices = (c) =>
     state.invoices.filter((i) => i.client?.id === c.id || (c.nom && normalizeTextFr(i.client?.nom) === normalizeTextFr(c.nom)));
   const getLiveSolde = (c) => {
-    const invReste = getCustInvoices(c).reduce((s, i) => s + Math.max(0, Number(i.resteAPayer) || 0), 0);
+    const invReste = getCustInvoices(c)
+      .filter((i) => i.statut !== "Annulée")
+      .reduce((s, i) => s + Math.max(0, Number(i.resteAPayer) || 0), 0);
     return round2(Math.max(Number(c.dette) || 0, invReste));
   };
   const list = state.customers
@@ -2942,24 +3066,6 @@ function renderCustomersTab() {
   const selected = list.find((c) => c.id === state.selectedCustomerId) || list[0] || null;
   const custInvoices = selected ? getCustInvoices(selected).sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))) : [];
   const selectedSolde = selected ? getLiveSolde(selected) : 0;
-  const custArticles = selected
-    ? custInvoices.flatMap((inv) => [
-        ...(inv.articles || []).map((a) => ({
-          date: inv.date,
-          ref: inv.reference,
-          name: formatCleanInvoiceDesignation(a),
-          qty: isPieceOnlyProduct(a) ? `${a.pieces || a.cartons} pc` : `${a.cartons} crt (${formatM2(a.m2Total)} m²)`,
-          total: a.sousTotal,
-        })),
-        ...(inv.lignesLibres || []).map((l) => ({
-          date: inv.date,
-          ref: inv.reference,
-          name: l.designation,
-          qty: `${l.quantite} ${l.unite}`,
-          total: l.sousTotal,
-        })),
-      ])
-    : [];
   const custVersements = selected
     ? state.caisseMovements.filter(
         (m) =>
@@ -3044,14 +3150,10 @@ function renderCustomersTab() {
             }
           </div>
 
-          <div class="kpi-grid" style="margin-bottom:12px">
+          <div style="margin-bottom:12px">
             <div class="kpi-card">
               <div class="kpi-label">Solde Actuel (Auto)</div>
               <div class="kpi-value mono" style="color:${selectedSolde > 0.01 ? "#fb7185" : "#34d399"}">${formatDa(selectedSolde)}</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Total Achats</div>
-              <div class="kpi-value mono" style="color:#67e8f9">${formatDa(Math.max(Number(selected.totalAchats) || 0, custInvoices.reduce((s, i) => s + (Number(i.totalNet) || 0), 0)))}</div>
             </div>
           </div>
 
@@ -3065,7 +3167,7 @@ function renderCustomersTab() {
           </div>
 
           <h3 class="card-title" style="font-size:13.5px;margin-bottom:6px">🧾 Bons &amp; Factures (${custInvoices.length})</h3>
-          <div class="table-wrap" style="max-height:190px;overflow-y:auto;margin-bottom:12px">
+          <div class="table-wrap" style="max-height:240px;overflow-y:auto;margin-bottom:12px">
             <table>
               <thead><tr><th>Réf</th><th>Date</th><th>Net</th><th>Reste</th><th></th></tr></thead>
               <tbody>
@@ -3076,7 +3178,7 @@ function renderCustomersTab() {
                         .map(
                           (inv) => `
                       <tr>
-                        <td class="mono"><strong>${esc(inv.reference)}</strong></td>
+                        <td class="mono"><strong>${esc(inv.reference)}</strong>${inv.statut === "Annulée" ? ` <span class="chip chip-bad" style="font-size:9px">ANNULÉE</span>` : ""}</td>
                         <td style="font-size:11.5px">${esc(formatDateTimeFr(inv.date).slice(0, 10))}</td>
                         <td class="mono">${formatDa(inv.totalNet)}</td>
                         <td class="mono" style="color:${inv.resteAPayer > 0 ? "#fb7185" : "#34d399"}">${formatDa(inv.resteAPayer)}</td>
@@ -3089,33 +3191,8 @@ function renderCustomersTab() {
             </table>
           </div>
 
-          <h3 class="card-title" style="font-size:13.5px;margin-bottom:6px">🧱 Articles Achetés (${custArticles.length})</h3>
-          <div class="table-wrap" style="max-height:160px;overflow-y:auto;margin-bottom:12px">
-            <table>
-              <thead><tr><th>Article</th><th>Date / Bon</th><th>Qté</th><th>Total</th></tr></thead>
-              <tbody>
-                ${
-                  custArticles.length === 0
-                    ? `<tr><td colspan="4" style="text-align:center;color:var(--ink-muted)">Aucun article.</td></tr>`
-                    : custArticles
-                        .slice(0, 80)
-                        .map(
-                          (it) => `
-                      <tr>
-                        <td style="font-size:12px;font-weight:700">${esc(it.name)}</td>
-                        <td class="mono" style="font-size:11px">${esc(String(it.date || "").slice(0, 10))} • #${esc(it.ref)}</td>
-                        <td class="mono" style="font-size:11.5px">${esc(it.qty)}</td>
-                        <td class="mono" style="color:#67e8f9">${formatDa(it.total)}</td>
-                      </tr>`
-                        )
-                        .join("")
-                }
-              </tbody>
-            </table>
-          </div>
-
           <h3 class="card-title" style="font-size:13.5px;margin-bottom:6px">📒 Journal des Transactions (${custInvoices.length + custVersements.length})</h3>
-          <div class="table-wrap" style="max-height:150px;overflow-y:auto">
+          <div class="table-wrap" style="max-height:210px;overflow-y:auto">
             <table>
               <thead><tr><th>Date</th><th>Opération</th><th>Montant</th></tr></thead>
               <tbody>
@@ -3127,7 +3204,7 @@ function renderCustomersTab() {
                           date: inv.date || "",
                           label: `Facture #${inv.reference} (${inv.statut})`,
                           amt: formatDa(inv.totalNet),
-                          col: inv.resteAPayer > 0.01 ? "#fb7185" : "#34d399",
+                          col: inv.statut === "Annulée" ? "#94a3b8" : inv.resteAPayer > 0.01 ? "#fb7185" : "#34d399",
                         })),
                         ...custVersements.map((m) => ({
                           date: m.date || "",
@@ -3159,6 +3236,30 @@ function renderCustomersTab() {
 
 // --- Tab 6: Fournisseurs (Carreaux + Versement/Chargement Indépendant Caisse + PDF Cumulatif & Photo WA) ---
 
+function formatSupplierSignedBalance(solde) {
+  const v = round2(Number(solde) || 0);
+  if (v > 0.01) return `-${formatDa(v)} (Dû)`;
+  if (v < -0.01) return `+${formatDa(-v)} (Avance)`;
+  return "0 DA (Soldé)";
+}
+
+function computeSupplierRunningMap(supplierId) {
+  const sup = state.suppliers.find((s) => s.id === supplierId);
+  const currentSolde = round2(Number(sup?.soldeDette) || 0);
+  const asc = state.supplierMovements
+    .filter((m) => m.supplierId === supplierId)
+    .slice()
+    .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+  const netMoves = asc.reduce((sum, m) => sum + (m.type === "versement" ? -(Number(m.montant) || 0) : Number(m.montant) || 0), 0);
+  let running = round2(currentSolde - netMoves);
+  const afterById = new Map();
+  for (const m of asc) {
+    running = m.type === "versement" ? round2(running - (Number(m.montant) || 0)) : round2(running + (Number(m.montant) || 0));
+    afterById.set(m.id, running);
+  }
+  return { opening: round2(currentSolde - netMoves), asc, afterById };
+}
+
 function openCumulativeSuppliersPdfPrint(filterSupplierId = null) {
   const sups = filterSupplierId ? state.suppliers.filter((s) => s.id === filterSupplierId) : state.suppliers;
   const supMap = new Map(state.suppliers.map((s) => [s.id, s]));
@@ -3169,6 +3270,11 @@ function openCumulativeSuppliersPdfPrint(filterSupplierId = null) {
     .slice()
     .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
   const running = new Map();
+  for (const s of sups) {
+    const sm = movs.filter((m) => m.supplierId === s.id);
+    const net = sm.reduce((sum, m) => sum + (m.type === "versement" ? -(Number(m.montant) || 0) : Number(m.montant) || 0), 0);
+    running.set(s.id, round2((Number(s.soldeDette) || 0) - net));
+  }
   const rowsHtml = movs
     .map((m) => {
       const sName = supMap.get(m.supplierId)?.nom || m.supplierId;
@@ -3178,10 +3284,10 @@ function openCumulativeSuppliersPdfPrint(filterSupplierId = null) {
       return `<tr>
         <td>${esc(String(m.date || "").slice(0, 16).replace("T", " "))}</td>
         <td><strong>${esc(sName)}</strong></td>
-        <td style="color:${m.type === "versement" ? "#047857" : "#b91c1c"};font-weight:700">${m.type === "versement" ? "VERSEMENT (−)" : "CHARGEMENT (+)"}</td>
+        <td style="color:${m.type === "versement" ? "#047857" : "#b91c1c"};font-weight:700">${m.type === "versement" ? "VERSEMENT (+)" : "CHARGEMENT (−)"}</td>
         <td>${esc(m.motif || "")}${m.pieceJointeRef ? ` [BL: ${esc(m.pieceJointeRef)}]` : ""}</td>
-        <td style="text-align:right;font-weight:700">${m.type === "versement" ? "−" : "+"}${formatDa(m.montant)}</td>
-        <td style="text-align:right;font-weight:700">${formatDa(next)}</td>
+        <td style="text-align:right;font-weight:700">${m.type === "versement" ? "+" : "−"}${formatDa(m.montant)}</td>
+        <td style="text-align:right;font-weight:700;color:${next > 0.01 ? "#b91c1c" : "#047857"}">${esc(formatSupplierSignedBalance(next))}</td>
       </tr>`;
     })
     .join("");
@@ -3191,9 +3297,7 @@ function openCumulativeSuppliersPdfPrint(filterSupplierId = null) {
         <td><strong>${esc(s.nom)}</strong></td>
         <td>${esc(s.usineRepresentee || "—")}</td>
         <td style="text-align:right">${formatDa(s.totalAchats || 0)}</td>
-        <td style="text-align:right;font-weight:900;color:${Number(s.soldeDette) > 0.01 ? "#b91c1c" : "#047857"}">${
-        Number(s.soldeDette) < -0.01 ? `+${formatDa(-s.soldeDette)} (Avance)` : formatDa(s.soldeDette || 0)
-      }</td>
+        <td style="text-align:right;font-weight:900;color:${Number(s.soldeDette) > 0.01 ? "#b91c1c" : "#047857"}">${esc(formatSupplierSignedBalance(s.soldeDette))}</td>
       </tr>`
     )
     .join("");
@@ -3203,7 +3307,7 @@ function openCumulativeSuppliersPdfPrint(filterSupplierId = null) {
   <style>body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}h1{margin:0 0 4px}table{width:100%;border-collapse:collapse;margin:12px 0 22px}th,td{border:1px solid #cbd5e1;padding:7px 9px;font-size:12px}th{background:#0f172a;color:#fff;text-align:left}.note{font-size:12px;color:#475569;margin-bottom:14px}</style></head>
   <body>
     <h1>${esc(state.storeInfo.nom || "CASACERAM")} — SUIVI CUMULATIF FOURNISSEURS</h1>
-    <div class="note">Édité le ${esc(new Date().toLocaleString("fr-FR"))} • Compte indépendant de la caisse journalière • Historique complet sans perte</div>
+    <div class="note">Édité le ${esc(new Date().toLocaleString("fr-FR"))} • Compte indépendant de la caisse journalière • Suivi continu (solde négatif = somme due)</div>
     <h3>1. Soldes Actifs</h3>
     <table><thead><tr><th>Fournisseur</th><th>Usine</th><th style="text-align:right">Total Chargements</th><th style="text-align:right">Solde Actuel</th></tr></thead><tbody>${summaryHtml}</tbody></table>
     <h3>2. Journal Cumulatif Complet des Transactions (${movs.length})</h3>
@@ -3240,7 +3344,7 @@ function downloadSupplierReceiptPngAndWa({ supplierName, operationType, montant,
   ctx.font = "bold 28px Arial";
   ctx.fillText(isVers ? "VERSEMENT FOURNISSEUR" : "CHARGEMENT FOURNISSEUR", 52, 178);
   ctx.textAlign = "right";
-  ctx.fillText(`${isVers ? "-" : "+"}${formatDa(montant)}`, 846, 178);
+  ctx.fillText(`${isVers ? "+" : "-"}${formatDa(montant)}`, 846, 178);
   ctx.textAlign = "left";
 
   ctx.fillStyle = "#0f172a";
@@ -3251,7 +3355,7 @@ function downloadSupplierReceiptPngAndWa({ supplierName, operationType, montant,
   ctx.fillText(`Date : ${String(dateIso || "").slice(0, 16).replace("T", " ")}`, 36, 284);
   if (note) ctx.fillText(`Note : ${note}`, 36, 316);
 
-  const fmtSolde = (v) => (v < -0.01 ? `+${formatDa(-v)} (Avance)` : v > 0.01 ? `Dû ${formatDa(v)}` : "0 DA (Soldé)");
+  const fmtSolde = (v) => formatSupplierSignedBalance(v);
   ctx.fillStyle = "#f8fafc";
   ctx.fillRect(32, 345, 836, 145);
   ctx.strokeStyle = "#94a3b8";
@@ -3279,7 +3383,7 @@ function downloadSupplierReceiptPngAndWa({ supplierName, operationType, montant,
   const waDigits = String(state.storeInfo.gerantWaPhone || state.storeInfo.tel || "0676754124").replace(/\D/g, "");
   const dzPhone = waDigits.startsWith("0") ? `213${waDigits.slice(1)}` : waDigits;
   const waText = encodeURIComponent(
-    `*${state.storeInfo.nom || "CASACERAM"} — ${isVers ? "VERSEMENT" : "CHARGEMENT"} FOURNISSEUR*\nFournisseur : *${supplierName}*\nMontant : *${isVers ? "-" : "+"}${formatDa(montant)}*\nAncien Solde : *${fmtSolde(ancienSolde)}*\nNouveau Solde : *${fmtSolde(nouveauSolde)}*${note ? `\nNote : ${note}` : ""}\n_(Compte indépendant de la caisse)_`
+    `*${state.storeInfo.nom || "CASACERAM"} — ${isVers ? "VERSEMENT" : "CHARGEMENT"} FOURNISSEUR*\nFournisseur : *${supplierName}*\nMontant : *${isVers ? "+" : "-"}${formatDa(montant)}*\nAncien Solde : *${fmtSolde(ancienSolde)}*\nNouveau Solde : *${fmtSolde(nouveauSolde)}*${note ? `\nNote : ${note}` : ""}\n_(Compte indépendant de la caisse)_`
   );
   window.open(`https://wa.me/${dzPhone}?text=${waText}`, "_blank");
 }
@@ -3288,7 +3392,13 @@ function renderSuppliersTab() {
   const totalDette = round2(state.suppliers.filter((f) => Number(f.soldeDette) > 0.01).reduce((s, f) => s + (Number(f.soldeDette) || 0), 0));
   const owedCount = state.suppliers.filter((f) => Number(f.soldeDette) > 0.01).length;
   const selected = state.suppliers.find((s) => s.id === state.selectedSupplierId) || state.suppliers[0] || null;
-  const movs = selected ? state.supplierMovements.filter((m) => m.supplierId === selected.id) : [];
+  const movs = selected
+    ? state.supplierMovements
+        .filter((m) => m.supplierId === selected.id)
+        .slice()
+        .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
+    : [];
+  const runningInfo = selected ? computeSupplierRunningMap(selected.id) : { afterById: new Map() };
 
   return `
     <div class="kpi-grid">
@@ -3303,7 +3413,7 @@ function renderSuppliersTab() {
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Solde Total Dû aux Fournisseurs</div>
-        <div class="kpi-value mono" style="color:${totalDette > 0 ? "#fb7185" : "#34d399"}">${formatDa(totalDette)}</div>
+        <div class="kpi-value mono" style="color:${totalDette > 0 ? "#fb7185" : "#34d399"}">${totalDette > 0.01 ? `-${formatDa(totalDette)}` : "0 DA"}</div>
       </div>
     </div>
 
@@ -3343,10 +3453,10 @@ function renderSuppliersTab() {
                 <strong style="font-size:13.5px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.nom)}</strong>
                 ${
                   owes
-                    ? `<span class="voyant-red mono" style="font-size:12px;text-align:center">DÛ : ${formatDa(s.soldeDette)}</span>`
+                    ? `<span class="voyant-red mono" style="font-size:12px;text-align:center">${esc(formatSupplierSignedBalance(s.soldeDette))}</span>`
                     : adv
-                    ? `<span class="voyant-green mono" style="font-size:12px;text-align:center">+${formatDa(-s.soldeDette)}</span>`
-                    : `<span class="voyant-green" style="font-size:11.5px;text-align:center">SOLDÉ (0 DA)</span>`
+                    ? `<span class="voyant-green mono" style="font-size:12px;text-align:center">${esc(formatSupplierSignedBalance(s.soldeDette))}</span>`
+                    : `<span class="voyant-green" style="font-size:11.5px;text-align:center">0 DA (Soldé)</span>`
                 }
                 <div class="mono" style="font-size:11px;color:#94a3b8">Chg: ${formatDa(s.totalAchats || 0)}</div>
               </div>`;
@@ -3363,21 +3473,21 @@ function renderSuppliersTab() {
           <div class="card-header" style="flex-wrap:wrap">
             <div>
               <h2 class="card-title">${esc(selected.nom)}</h2>
-              <div style="font-size:12px;color:#94a3b8">${esc(selected.usineRepresentee || "")} • Indépendant de la caisse</div>
+              <div style="font-size:12px;color:#94a3b8">${esc(selected.usineRepresentee || "")} • Calcul continu (solde négatif = dû)</div>
             </div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
               <button id="supplier-single-pdf-btn" data-sup-id="${esc(selected.id)}" class="btn btn-secondary btn-sm">📄 PDF Relevé</button>
               ${
                 Number(selected.soldeDette) > 0.01
-                  ? `<span class="voyant-red mono" style="font-size:13.5px">DÛ : ${formatDa(selected.soldeDette)}</span>`
-                  : `<span class="voyant-green" style="font-size:13.5px">${Number(selected.soldeDette) < -0.01 ? `+${formatDa(-selected.soldeDette)} (Avance)` : "SOLDÉ : 0 DA"}</span>`
+                  ? `<span class="voyant-red mono" style="font-size:13.5px">${esc(formatSupplierSignedBalance(selected.soldeDette))}</span>`
+                  : `<span class="voyant-green mono" style="font-size:13.5px">${esc(formatSupplierSignedBalance(selected.soldeDette))}</span>`
               }
             </div>
           </div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
             <div style="background:rgba(244,63,94,0.12);border:1.5px solid rgba(244,63,94,0.45);border-radius:12px;padding:12px">
-              <div style="font-weight:900;color:#fda4af;margin-bottom:8px;font-size:13px">📦 CHARGEMENT (+ Solde Dû)</div>
+              <div style="font-weight:900;color:#fda4af;margin-bottom:8px;font-size:13px">📦 CHARGEMENT (− Solde / + Dette)</div>
               <label class="field-label">Montant Chargement (DA)</label>
               <input id="quick-sup-load-amt" type="text" inputmode="decimal" class="input mono" placeholder="Ex: 250000" />
               <label class="field-label" style="margin-top:8px">Note / N° BL (optionnel)</label>
@@ -3386,33 +3496,35 @@ function renderSuppliersTab() {
             </div>
 
             <div style="background:rgba(16,185,129,0.12);border:1.5px solid rgba(16,185,129,0.45);border-radius:12px;padding:12px">
-              <div style="font-weight:900;color:#6ee7b7;margin-bottom:8px;font-size:13px">💸 VERSEMENT (− Solde Dû)</div>
+              <div style="font-weight:900;color:#6ee7b7;margin-bottom:8px;font-size:13px">💸 VERSEMENT (+ Solde / − Dette)</div>
               <label class="field-label">Montant Versé (DA)</label>
               <input id="quick-sup-pay-amt" type="text" inputmode="decimal" class="input mono" placeholder="Ex: 100000" />
               <label class="field-label" style="margin-top:8px">Note / Reçu (optionnel)</label>
               <input id="quick-sup-pay-note" class="input" placeholder="Ex: Versement espèces" />
-              <button id="quick-sup-pay-btn" data-sup-id="${esc(selected.id)}" class="btn btn-emerald" style="width:100%;margin-top:10px;font-weight:900">− Enregistrer Versement</button>
+              <button id="quick-sup-pay-btn" data-sup-id="${esc(selected.id)}" class="btn btn-emerald" style="width:100%;margin-top:10px;font-weight:900">✓ Enregistrer Versement</button>
             </div>
           </div>
 
-          <h3 class="card-title" style="font-size:14px;margin-bottom:8px">Historique Chargements &amp; Versements (${movs.length})</h3>
+          <h3 class="card-title" style="font-size:14px;margin-bottom:8px">Suivi Continu Chargements &amp; Versements (${movs.length})</h3>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Date</th><th>Opération</th><th>Note / Réf</th><th>Montant</th></tr></thead>
+              <thead><tr><th>Date</th><th>Opération</th><th>Note / Réf</th><th>Montant</th><th>Solde Après</th></tr></thead>
               <tbody>
                 ${
                   movs.length === 0
-                    ? `<tr><td colspan="4" style="text-align:center;color:var(--ink-muted)">Aucun chargement ni versement enregistré.</td></tr>`
+                    ? `<tr><td colspan="5" style="text-align:center;color:var(--ink-muted)">Aucun chargement ni versement enregistré.</td></tr>`
                     : movs
-                        .map(
-                          (m) => `
+                        .map((m) => {
+                          const balAfter = runningInfo.afterById.get(m.id);
+                          return `
                     <tr>
                       <td style="font-size:12px" class="mono">${esc(formatDateTimeFr(m.date))}</td>
-                      <td><span class="chip ${m.type === "versement" ? "chip-ok" : "chip-bad"}">${m.type === "versement" ? "💸 Versement (−)" : "📦 Chargement (+)"}</span></td>
+                      <td><span class="chip ${m.type === "versement" ? "chip-ok" : "chip-bad"}">${m.type === "versement" ? "💸 Versement (+)" : "📦 Chargement (−)"}</span></td>
                       <td>${esc(m.motif)} ${m.pieceJointeRef ? `<br><span class="mono" style="font-size:11px">${esc(m.pieceJointeRef)}</span>` : ""}</td>
-                      <td class="mono" style="font-weight:900;color:${m.type === "versement" ? "#34d399" : "#fb7185"}">${m.type === "versement" ? "−" : "+"}${formatDa(m.montant)}</td>
-                    </tr>`
-                        )
+                      <td class="mono" style="font-weight:900;color:${m.type === "versement" ? "#34d399" : "#fb7185"}">${m.type === "versement" ? "+" : "−"}${formatDa(m.montant)}</td>
+                      <td class="mono" style="font-weight:900;color:${balAfter > 0.01 ? "#fb7185" : "#34d399"}">${balAfter !== undefined ? esc(formatSupplierSignedBalance(balAfter)) : "—"}</td>
+                    </tr>`;
+                        })
                         .join("")
                 }
               </tbody>
@@ -3423,6 +3535,167 @@ function renderSuppliersTab() {
       </div>
     </div>
   `;
+}
+
+// --- Minimalist Daily Compte Rendu PDF (Magasins Ihab & Zohir) ---
+
+function getPartnerStoreInvoicesForDate(partnerName, dateStr) {
+  const needle = normalizeTextFr(partnerName);
+  const targetDate = String(dateStr || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  return state.invoices
+    .filter((inv) => {
+      if (!inv || inv.statut === "Annulée" || inv.isDevis) return false;
+      if (!String(inv.date || "").startsWith(targetDate)) return false;
+      const clientHay = normalizeTextFr(inv.client?.nom || "");
+      const siteHay = normalizeTextFr(inv.magasin || "");
+      return clientHay.includes(needle) || siteHay.includes(needle);
+    })
+    .slice()
+    .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+}
+
+function openPartnerStoreDailyPdf(partnerName, dateStr) {
+  const targetDate = String(dateStr || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const matching = getPartnerStoreInvoicesForDate(partnerName, targetDate);
+  const totalCa = round2(matching.reduce((s, inv) => s + (Number(inv.totalNet) || 0), 0));
+  const totalRecu = round2(matching.reduce((s, inv) => s + (Number(inv.montantPaye) || 0), 0));
+  const totalReste = round2(Math.max(0, totalCa - totalRecu));
+  const storeName = state.storeInfo.nom || "CASACERAM";
+  const displayDate = (() => {
+    const [y, m, d] = targetDate.split("-");
+    return y && m && d ? `${d}/${m}/${y}` : targetDate;
+  })();
+
+  const bonsHtml =
+    matching.length === 0
+      ? `<div style="border:1px solid #cbd5e1;padding:24px;text-align:center;color:#475569;font-size:13px">Aucune facture enregistrée pour <strong>${esc(partnerName)}</strong> le ${esc(displayDate)}.</div>`
+      : matching
+          .map((inv, idx) => {
+            const timePart = String(inv.date || "").slice(11, 16) || "";
+            const rows = [
+              ...(inv.articles || []).map((a) => {
+                const f = resolveArticleFinancials(a);
+                const qtyLabel = f.pieceOnly
+                  ? `${a.pieces || a.cartons} pc`
+                  : `${a.cartons} crt (${formatM2(f.m2Main)} m²)`;
+                const unitPrice = f.pieceOnly ? f.prixPc : f.prixM2;
+                return `<tr>
+                  <td>${esc(formatCleanInvoiceDesignation(a))}</td>
+                  <td style="text-align:center;white-space:nowrap">${esc(qtyLabel)}</td>
+                  <td style="text-align:right;white-space:nowrap">${formatDa(unitPrice)}</td>
+                  <td style="text-align:right;font-weight:700;white-space:nowrap">${formatDa(a.sousTotal)}</td>
+                </tr>`;
+              }),
+              ...(inv.lignesLibres || []).map(
+                (l) => `<tr>
+                  <td>${esc(l.designation)}</td>
+                  <td style="text-align:center;white-space:nowrap">${esc(l.quantite)} ${esc(l.unite || "u")}</td>
+                  <td style="text-align:right;white-space:nowrap">${formatDa(l.prixUnitaire)}</td>
+                  <td style="text-align:right;font-weight:700;white-space:nowrap">${formatDa(l.sousTotal)}</td>
+                </tr>`
+              ),
+            ].join("");
+            const paye = round2(Number(inv.montantPaye) || 0);
+            const reste = round2(Number(inv.resteAPayer) || 0);
+            return `
+              <div class="bon-block">
+                <div class="bon-header">
+                  <span><strong>BON N° ${idx + 1}</strong> &nbsp;•&nbsp; Réf #${esc(inv.reference)}${inv.client?.nom ? ` &nbsp;•&nbsp; ${esc(inv.client.nom)}` : ""}</span>
+                  <span>${esc(displayDate)}${timePart ? ` à ${esc(timePart)}` : ""}</span>
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Article Vendu</th>
+                      <th style="width:110px;text-align:center">Quantité</th>
+                      <th style="width:95px;text-align:right">P.U</th>
+                      <th style="width:105px;text-align:right">Montant</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rows || '<tr><td colspan="4" style="text-align:center;color:#64748b">Aucun article détaillé</td></tr>'}</tbody>
+                </table>
+                <div class="bon-footer">
+                  <span>Total Facture : <strong>${formatDa(inv.totalNet)}</strong>${Number(inv.remise) > 0.01 ? ` (Remise ${formatDa(inv.remise)})` : ""}</span>
+                  <span>Montant Reçu : <strong>${formatDa(paye)}</strong>${reste > 0.01 ? ` &nbsp;|&nbsp; Reste : <strong>${formatDa(reste)}</strong>` : ""}</span>
+                </div>
+              </div>`;
+          })
+          .join("");
+
+  const fileSlug = `Compte_Rendu_${partnerName.replace(/[^a-zA-Z0-9]/g, "")}_${targetDate}`;
+  const docHtml = `<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<title>${esc(fileSlug)}</title>
+<style>
+  @page { size: A4 portrait; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #111; background: #fff; margin: 0; padding: 18px 22px; font-size: 12px; line-height: 1.35; }
+  .toolbar { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:10px 14px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:8px; margin-bottom:16px; }
+  .toolbar button { padding:8px 14px; border:1px solid #0f172a; background:#0f172a; color:#fff; border-radius:6px; font-weight:700; cursor:pointer; font-size:12px; }
+  .toolbar button.sec { background:#fff; color:#0f172a; }
+  .header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:2px solid #111; padding-bottom:8px; margin-bottom:12px; }
+  .header h1 { margin:0; font-size:18px; letter-spacing:0.4px; text-transform:uppercase; }
+  .header .sub { font-size:11px; color:#444; margin-top:2px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:14px; }
+  .kpi { border:1px solid #111; padding:8px 10px; }
+  .kpi .lbl { font-size:10px; text-transform:uppercase; color:#444; font-weight:700; }
+  .kpi .val { font-size:16px; font-weight:900; margin-top:2px; }
+  .bon-block { border:1px solid #222; margin-bottom:11px; page-break-inside:avoid; }
+  .bon-header { display:flex; justify-content:space-between; background:#f4f4f5; border-bottom:1px solid #222; padding:5px 9px; font-size:11.5px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { border-bottom:1px solid #e2e8f0; padding:4px 8px; font-size:11px; text-align:left; }
+  th { font-size:10px; text-transform:uppercase; color:#333; background:#fafafa; border-bottom:1px solid #999; }
+  .bon-footer { display:flex; justify-content:space-between; padding:5px 9px; background:#fafafa; border-top:1px solid #999; font-size:11.5px; }
+  .grand-total { border:2px solid #111; padding:10px 12px; margin-top:14px; display:flex; justify-content:space-between; align-items:center; page-break-inside:avoid; }
+  .grand-total .big { font-size:16px; font-weight:900; }
+  @media print { .no-print { display:none !important; } body { padding:0; } }
+</style>
+</head>
+<body>
+  <div class="toolbar no-print">
+    <span><strong>${esc(fileSlug)}.pdf</strong> — Format Minimaliste A4 (Écono Encre)</span>
+    <div style="display:flex;gap:8px">
+      <button onclick="window.print()">🖨️ Imprimer / Enregistrer en PDF</button>
+      <button class="sec" onclick="(function(){var b=new Blob([document.documentElement.outerHTML],{type:'text/html;charset=utf-8'});var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='${esc(fileSlug)}.html';a.click();})()">💾 Sauvegarder Fichier</button>
+    </div>
+  </div>
+  <div class="header">
+    <div>
+      <h1>COMPTE RENDU JOURNALIER — ${esc(partnerName.toUpperCase())}</h1>
+      <div class="sub">${esc(storeName)}${state.storeInfo.tel ? ` • Tél : ${esc(state.storeInfo.tel)}` : ""} • Récapitulatif fin de journée</div>
+    </div>
+    <div style="text-align:right">
+      <div style="font-weight:900;font-size:13px">Date : ${esc(displayDate)}</div>
+      <div class="sub">${matching.length} bon(s)</div>
+    </div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="lbl">Chiffre d'Affaires du Jour</div><div class="val">${formatDa(totalCa)}</div></div>
+    <div class="kpi"><div class="lbl">Total Montant Reçu</div><div class="val">${formatDa(totalRecu)}</div></div>
+    <div class="kpi"><div class="lbl">${totalReste > 0.01 ? "Reste à Payer" : "Bons du Jour"}</div><div class="val">${totalReste > 0.01 ? formatDa(totalReste) : `${matching.length} Bon(s)`}</div></div>
+  </div>
+
+  ${bonsHtml}
+
+  <div class="grand-total">
+    <div>
+      <div style="font-size:10px;text-transform:uppercase;color:#444;font-weight:700">Total Fin de Journée — ${esc(partnerName)} (${esc(displayDate)})</div>
+      <div style="font-size:12px;margin-top:2px">${matching.length} facture(s) • Reçu : <strong>${formatDa(totalRecu)}</strong>${totalReste > 0.01 ? ` • Reste : <strong>${formatDa(totalReste)}</strong>` : ""}</div>
+    </div>
+    <div class="big">CA : ${formatDa(totalCa)}</div>
+  </div>
+  <script>window.onload=function(){setTimeout(function(){window.print();},180);};</script>
+</body>
+</html>`;
+
+  const win = window.open("", "_blank");
+  if (!win) return showToast("Autorisez les pop-ups pour imprimer/enregistrer le PDF.");
+  win.document.open();
+  win.document.write(docHtml);
+  win.document.close();
 }
 
 // --- Tab 7: Caisse & Clôture ---
@@ -3443,7 +3716,44 @@ function renderCaisseTab() {
     return { site, entrees: e, sorties: so, solde: round2(e - so) };
   });
 
+  const reportDate = state.partnerReportDate || new Date().toISOString().slice(0, 10);
+  const ihabInvs = getPartnerStoreInvoicesForDate("Ihab", reportDate);
+  const zohirInvs = getPartnerStoreInvoicesForDate("Zohir", reportDate);
+  const ihabCa = round2(ihabInvs.reduce((s, i) => s + (Number(i.totalNet) || 0), 0));
+  const ihabRecu = round2(ihabInvs.reduce((s, i) => s + (Number(i.montantPaye) || 0), 0));
+  const zohirCa = round2(zohirInvs.reduce((s, i) => s + (Number(i.totalNet) || 0), 0));
+  const zohirRecu = round2(zohirInvs.reduce((s, i) => s + (Number(i.montantPaye) || 0), 0));
+
   return `
+    <div class="card" style="padding:14px 16px;border:1.5px solid rgba(34,211,238,0.5);background:linear-gradient(135deg,rgba(15,23,42,0.95),rgba(14,46,72,0.75))">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+        <div>
+          <h2 class="card-title" style="margin:0;color:#67e8f9">📄 Compte Rendu Fin de Journée — Magasins Ihab &amp; Zohir (PDF Minimaliste)</h2>
+          <div style="font-size:12px;color:#cbd5e1;margin-top:2px">Un PDF épuré par magasin avant clôture : Bon N°1, articles vendus, montant reçu et Chiffre d'Affaires du jour</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <label style="font-size:12px;font-weight:800;color:#94a3b8">Date :</label>
+          <input id="partner-report-date" type="date" class="input mono" style="width:155px" value="${esc(reportDate)}" />
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div style="background:#101d36;border:1px solid rgba(56,189,248,0.45);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <div style="font-weight:900;font-size:14.5px;color:#ffffff">🏪 IHAB — ${ihabInvs.length} bon(s)</div>
+            <div class="mono" style="font-size:12.5px;color:#34d399;margin-top:3px">CA : <strong>${formatDa(ihabCa)}</strong> • Reçu : <strong>${formatDa(ihabRecu)}</strong></div>
+          </div>
+          <button id="caisse-pdf-ihab-btn" class="btn btn-primary btn-sm" style="font-weight:900">🖨️ PDF Ihab</button>
+        </div>
+        <div style="background:#101d36;border:1px solid rgba(250,204,21,0.45);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <div style="font-weight:900;font-size:14.5px;color:#ffffff">🏪 ZOHIR — ${zohirInvs.length} bon(s)</div>
+            <div class="mono" style="font-size:12.5px;color:#fde047;margin-top:3px">CA : <strong>${formatDa(zohirCa)}</strong> • Reçu : <strong>${formatDa(zohirRecu)}</strong></div>
+          </div>
+          <button id="caisse-pdf-zohir-btn" class="btn btn-emerald btn-sm" style="font-weight:900">🖨️ PDF Zohir</button>
+        </div>
+      </div>
+    </div>
+
     <div class="card" style="padding:12px 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
         <div class="filter-bar">
@@ -4359,17 +4669,31 @@ function renderModal() {
               </select>
             </div>
             <div style="grid-column:1/-1">
-              <label class="field-label">Client Enregistré (Favoris en haut — suivi Solde / À Terme)</label>
-              <select id="co-client-select" class="select">
-                <option value="">-- Client Comptoir / Nouveau Client --</option>
+              <label class="field-label">Accès Rapide (Comptoir &amp; Favoris)</label>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+                <button type="button" class="filter-chip ${!preClientId ? "active" : ""}" data-co-quick-client="">🏪 Client Comptoir</button>
                 ${orderedCustomers
+                  .filter((c) => c.isFavorite)
+                  .slice(0, 12)
                   .map(
-                    (c) => `<option value="${esc(c.id)}" ${preClientId === c.id ? "selected" : ""}>${c.isFavorite ? "⭐ " : ""}${esc(c.nom)} (${esc(c.tel || "—")}) — Solde: ${formatDa(c.dette)}</option>`
+                    (c) => `<button type="button" class="filter-chip ${preClientId === c.id ? "active" : ""}" data-co-quick-client="${esc(c.id)}">⭐ ${esc(c.nom)}</button>`
                   )
                   .join("")}
-              </select>
+              </div>
+              <input type="hidden" id="co-client-id" value="${esc(preClientId || "")}" />
+              <div id="co-client-link-badge" style="font-size:11.5px;color:#67e8f9;font-weight:700">
+                ${
+                  preClient
+                    ? `✓ Client lié : ${esc(preClient.nom)} (Solde: ${formatDa(preClient.dette)})`
+                    : "💡 Tapez un nom ci-dessous : les clients existants apparaissent automatiquement"
+                }
+              </div>
             </div>
-            <div><label class="field-label">Nom Client</label><input id="co-client-nom" class="input" value="${esc(ed?.client?.nom || preClient?.nom || "Client Comptoir")}" /></div>
+            <div style="position:relative">
+              <label class="field-label">Nom Client (taper pour chercher ou créer)</label>
+              <input id="co-client-nom" class="input" autocomplete="off" value="${esc(ed?.client?.nom || preClient?.nom || "Client Comptoir")}" placeholder="Tapez le nom du client..." />
+              <div id="co-client-suggestions" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:40;background:#0f1d36;border:1.5px solid #22d3ee;border-radius:10px;max-height:210px;overflow-y:auto;box-shadow:0 12px 26px rgba(0,0,0,0.6);margin-top:4px"></div>
+            </div>
             <div><label class="field-label">Téléphone</label><input id="co-client-tel" class="input" value="${esc(ed?.client?.tel || preClient?.tel || "")}" /></div>
             <div>
               <label class="field-label">Mode de Paiement</label>
@@ -4415,6 +4739,8 @@ function renderModal() {
       return;
     }
     const store = state.storeInfo;
+    const perms = getEffectivePermissions();
+    const isCancelledInv = inv.statut === "Annulée";
     const printMode = m.printMode || (inv.hidePrices ? "bon_depot" : "complet");
     const orientation = m.orientation || state.invoiceOrientation || "portrait";
     document.body.classList.toggle("print-landscape", orientation === "landscape");
@@ -4426,12 +4752,17 @@ function renderModal() {
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-box wide">
           <div class="card-header no-print" style="flex-wrap:wrap">
-            <h2 class="card-title">Facture #${esc(inv.reference)}</h2>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <h2 class="card-title">Facture #${esc(inv.reference)}</h2>
+              ${isCancelledInv ? `<span class="chip chip-bad">🚫 ANNULÉE</span>` : ""}
+            </div>
             <div style="display:flex;gap:7px;flex-wrap:wrap">
               <button id="inv-png-btn" class="btn btn-secondary btn-sm">🖼️ Photo PNG</button>
               ${isDesktopApp ? `<button id="inv-pdf-btn" class="btn btn-secondary btn-sm">📄 PDF A4</button>` : ""}
               <button id="inv-wa-btn" class="btn btn-accent btn-sm">📸 WhatsApp</button>
               <button id="inv-print-btn" class="btn btn-emerald btn-sm">🖨️ Imprimer (${orientation === "landscape" ? "Paysage" : "Portrait"})</button>
+              ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelledInv ? `<button id="inv-cancel-btn" class="btn btn-secondary btn-sm" style="border-color:rgba(245,158,11,0.7);color:#fde68a">🚫 Annuler</button>` : ""}
+              ${perms.canDeleteInvoices ? `<button id="inv-delete-btn" class="btn btn-danger btn-sm">🗑️ Supprimer</button>` : ""}
               <button id="modal-close-btn" class="btn btn-secondary btn-sm">Fermer</button>
             </div>
           </div>
@@ -4624,8 +4955,14 @@ function renderModal() {
     }
     for (const fl of selectedFins) allFinChoices.add(fl);
 
-    const existingUsines = Array.from(new Set(state.products.filter((x) => !isAccessoryProduct(x)).map((x) => canonicalDesktopUsine(x.usine)).filter(Boolean))).sort();
+    const existingUsines = Array.from(
+      new Set([
+        ...FACTORY_TOKENS_ORDER,
+        ...state.products.filter((x) => !isAccessoryProduct(x)).map((x) => canonicalDesktopUsine(x.usine)).filter(Boolean),
+      ])
+    );
     const existingDims = Array.from(new Set(state.products.map((x) => String(x.dimension || "").trim()).filter(Boolean))).sort();
+    const initialFacDims = dimensionsForFactoryToken(isAccCat ? "" : p.usine);
 
     html = `
       <div class="modal-backdrop" id="modal-backdrop">
@@ -4637,7 +4974,7 @@ function renderModal() {
           <div id="pe-dds-banner" class="alert-banner info" style="margin-bottom:12px;display:${isNew && p.categorie === "sol" ? "flex" : "none"};flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;margin:0">
               <input type="checkbox" id="pe-auto-plinthe" checked />
-              <span>✨ Créer la <strong>PLINTHE dédiée</strong> (nom seul, sans usine/finition • 8/45 en carton, autres en pièce)</span>
+              <span>✨ Créer la <strong>PLINTHE dédiée</strong> (nom seul, sans usine/finition • 8/45 &amp; 9/45 en carton 800 DA, autres en pièce)</span>
             </label>
             <select id="pe-auto-plinthe-dim" class="select" style="width:110px;min-height:32px;padding:4px 8px">
               ${PLINTHE_DIMENSIONS.map((d) => `<option value="${d}" ${d === "8/60" ? "selected" : ""}>${d}</option>`).join("")}
@@ -4648,10 +4985,10 @@ function renderModal() {
             ${MOTIF_KINDS.map((mk) => `<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:800;margin:0"><input type="checkbox" class="pe-auto-motif-cb" value="${mk}" /> ${mk}</label>`).join("")}
           </div>
           <div id="pe-acc-banner" class="alert-banner info" style="margin-bottom:12px;display:${isAccCat ? "flex" : "none"}">
-            <span>🧰 Accessoire (Plinthe / Frise / Courdon) : <strong>pas d'usine ni finition</strong> — Plinthe 8/45 vendue par <strong>carton (20 pc/crt)</strong>, autres à la pièce (pc).</span>
+            <span>🧰 Accessoire (Plinthe / Frise / Courdon) : <strong>pas d'usine ni finition</strong> — Plinthes 8/45 &amp; 9/45 vendues par <strong>carton (20 pc/crt • 800 DA)</strong>, autres à la pièce (pc).</span>
           </div>
           <div id="pe-piece-dim-banner" class="alert-banner info" style="margin-bottom:12px;display:${isPieceBannerShown ? "flex" : "none"}">
-            <span>📐 Article vendu automatiquement à la <strong>Pièce (pc)</strong> (120×60, 80×80, Plinthe 8/60·9/45·8/33, Motif, Frise, Courdon). 45/90 : 3 pc = 1.21 m²/crt (carton ou pièce).</span>
+            <span>📐 Article vendu automatiquement à la <strong>Pièce (pc)</strong> (120/60, 80/80, 90/90, Plinthe 8/60·8/33, Motif, Frise, Courdon). 45/90 : 3 pc = 1.21 m²/crt (carton ou pièce).</span>
           </div>
 
           <div class="photo-upload-box" style="margin-bottom:14px">
@@ -4693,15 +5030,34 @@ function renderModal() {
               </select>
             </div>
             <div style="grid-column:1/-1"><label class="field-label">Nom / Désignation</label><input id="pe-name" class="input" value="${esc(p.name)}" placeholder="Ex: LISHBONA, STORM, LUNA, Dam3a..." autofocus /></div>
-            <div id="pe-usine-wrap" style="display:${isAccCat ? "none" : "block"}">
-              <label class="field-label">Usine / Marque (ex: BATI, NCM, FCM, NOVA, CMC...)</label>
+            <div id="pe-usine-wrap" style="grid-column:1/-1;display:${isAccCat ? "none" : "block"}">
+              <label class="field-label">🏭 Usine / Marque (Jetons rapides — choisissez ou saisissez)</label>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:7px" id="pe-usine-chips">
+                ${FACTORY_TOKENS_ORDER.map((u) => {
+                  const isOn = normalizeTextFr(u) === normalizeTextFr(isAccCat ? "" : p.usine);
+                  return `<button type="button" class="filter-chip ${isOn ? "active" : ""}" style="font-size:11px;padding:3px 8px" data-pe-usine="${esc(u)}">${esc(u)}</button>`;
+                }).join("")}
+              </div>
               <input id="pe-usine" list="pe-usines-list" class="input" value="${esc(isAccCat ? "" : p.usine)}" placeholder="Saisir ou choisir une usine..." />
               <datalist id="pe-usines-list">${existingUsines.map((u) => `<option value="${esc(u)}"></option>`).join("")}</datalist>
             </div>
-            <div>
-              <label class="field-label">Dimension (ex: 30/60, 60/60, 45/45, 120/60)</label>
-              <input id="pe-dim" list="pe-dims-list" class="input" value="${esc(p.dimension)}" placeholder="Ex: 30/60, 60/60, 8/60..." />
-              <datalist id="pe-dims-list">${Array.from(new Set(["60/60", "45/45", "30/60", "25/60", "30/65", "45/90", "120/60", "80/80", "33/33", "30/30", "34/34", "15/60", ...PLINTHE_DIMENSIONS, ...FRISE_DIMENSIONS, ...existingDims])).map((d) => `<option value="${esc(d)}"></option>`).join("")}</datalist>
+            <div style="grid-column:1/-1">
+              <label class="field-label">📐 Dimension (Jetons dédiés de l'usine sélectionnée)</label>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:7px" id="pe-dim-chips-wrap">
+                ${(initialFacDims.length > 0 ? initialFacDims : ["60/60", "45/45", "30/60", "25/60", "30/65", "45/90", "120/60", "80/80", "90/90", "33/33", "30/30", "34/34"])
+                  .map((d) => {
+                    const isOn = normalizeDimensionKey(d) === normalizeDimensionKey(p.dimension);
+                    return `<button type="button" class="filter-chip ${isOn ? "active" : ""}" style="font-size:11.5px;padding:3px 9px" data-pe-dim="${esc(d)}">${esc(d)}</button>`;
+                  })
+                  .join("")}
+              </div>
+              <div id="pe-ncm45-quick" style="display:none;gap:6px;align-items:center;margin-bottom:7px">
+                <span style="font-size:11.5px;font-weight:800;color:#fde68a">NCM 45/45 colisage :</span>
+                <button type="button" class="btn btn-secondary btn-sm" data-pe-ncm-m2="1.42">1.42 m²/crt</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-pe-ncm-m2="1.21">1.21 m²/crt</button>
+              </div>
+              <input id="pe-dim" list="pe-dims-list" class="input" value="${esc(p.dimension)}" placeholder="Ex: 30/60, 60/60, 45/90, 9/45..." />
+              <datalist id="pe-dims-list">${Array.from(new Set(["60/60", "45/45", "30/60", "25/60", "30/65", "25/70", "25/75", "20/75", "45/90", "120/60", "80/80", "90/90", "33/33", "30/30", "34/34", "15/60", ...PLINTHE_DIMENSIONS, ...FRISE_DIMENSIONS, ...existingDims])).map((d) => `<option value="${esc(d)}"></option>`).join("")}</datalist>
             </div>
             <div id="pe-fin-wrap" style="grid-column:1/-1;display:${isAccCat ? "none" : "block"}">
               <label class="field-label">Finitions (Multi-choix — Mat, Lisse, Brillant, Semi-Mat, Rectifié, Polie, Extra Polie, Relief, 3D, Façade)</label>
@@ -4728,20 +5084,26 @@ function renderModal() {
               <label class="field-label">Ou Autre Couleur (apparaît dans filtres)</label>
               <input id="pe-custom-color" class="input" placeholder="Laisser vide si choisie à gauche" value="${COLOR_FORM_OPTIONS.some((c) => normalizeTextFr(c) === normalizeTextFr(p.colorName)) ? "" : esc(p.colorName || "")}" />
             </div>
-            <div style="grid-column:1/-1;background:rgba(6,182,212,0.1);border:1px solid rgba(6,182,212,0.4);border-radius:10px;padding:10px">
-              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;color:#67e8f9;margin:0">
-                <input type="checkbox" id="pe-duotone" ${p.hasDuoTone ? "checked" : ""} />
-                <span>🎨 Modèle disponible en 2 Tons de couleur (ex: Beige Clair + Beige Foncé, Rose + Blanc)</span>
-              </label>
-              <div id="pe-duotone-fields" class="form-grid" style="margin-top:8px;display:${p.hasDuoTone ? "grid" : "none"}">
+            <div style="grid-column:1/-1;background:rgba(6,182,212,0.12);border:2px solid rgba(34,211,238,0.55);border-radius:12px;padding:12px">
+              <div style="font-size:12.5px;font-weight:900;color:#67e8f9;margin-bottom:8px;letter-spacing:0.3px">🎨 CONFIGURATION COULEUR DU MODÈLE (1 COULEUR OU 2 TONS)</div>
+              <input type="hidden" id="pe-duotone" value="${p.hasDuoTone ? "1" : "0"}" />
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                <button type="button" id="pe-tone-single-btn" style="min-height:46px;border-radius:10px;font-weight:900;font-size:13px;cursor:pointer;border:2px solid ${!p.hasDuoTone ? "#34d399" : "rgba(148,163,184,0.35)"};background:${!p.hasDuoTone ? "rgba(16,185,129,0.28)" : "#101d36"};color:${!p.hasDuoTone ? "#ffffff" : "#94a3b8"}">
+                  ● 1 SEULE COULEUR
+                </button>
+                <button type="button" id="pe-tone-duo-btn" style="min-height:46px;border-radius:10px;font-weight:900;font-size:13px;cursor:pointer;border:2px solid ${p.hasDuoTone ? "#22d3ee" : "rgba(148,163,184,0.35)"};background:${p.hasDuoTone ? "rgba(6,182,212,0.32)" : "#101d36"};color:${p.hasDuoTone ? "#ffffff" : "#94a3b8"}">
+                  ◐ 2 TONS (CLAIR + FONCÉ)
+                </button>
+              </div>
+              <div id="pe-duotone-fields" class="form-grid" style="margin-top:10px;display:${p.hasDuoTone ? "grid" : "none"}">
                 <div>
-                  <label class="field-label">Ton 1</label>
+                  <label class="field-label">Ton 1 (Clair / Principal)</label>
                   <select id="pe-tone1" class="select">
                     ${COLOR_FORM_OPTIONS.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(p.tone1Name || "Blanc") ? "selected" : ""}>${esc(cName)}</option>`).join("")}
                   </select>
                 </div>
                 <div>
-                  <label class="field-label">Ton 2</label>
+                  <label class="field-label">Ton 2 (Foncé / Associé)</label>
                   <select id="pe-tone2" class="select">
                     ${COLOR_FORM_OPTIONS.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(p.tone2Name || "Beige Foncé") ? "selected" : ""}>${esc(cName)}</option>`).join("")}
                   </select>
@@ -5188,7 +5550,9 @@ function renderModal() {
   } else if (m.type === "daily_count") {
     const todayPrefix = new Date().toISOString().slice(0, 10);
     const todaySales = round2(
-      state.invoices.filter((i) => String(i.date).startsWith(todayPrefix)).reduce((s, i) => s + (Number(i.montantPaye) || 0), 0)
+      state.invoices
+        .filter((i) => i.statut !== "Annulée" && !i.isDevis && String(i.date).startsWith(todayPrefix))
+        .reduce((s, i) => s + (Number(i.montantPaye) || 0), 0)
     );
     const todayOut = round2(
       state.caisseMovements.filter((x) => x.type === "sortie" && String(x.date).startsWith(todayPrefix)).reduce((s, x) => s + x.montant, 0)
@@ -6169,6 +6533,18 @@ function bindActiveTabHandlers() {
         }
       });
     });
+    document.getElementById("inv-pdf-ihab-btn")?.addEventListener("click", () => {
+      openPartnerStoreDailyPdf("Ihab", state.invoiceDateFilter || state.partnerReportDate || new Date().toISOString().slice(0, 10));
+    });
+    document.getElementById("inv-pdf-zohir-btn")?.addEventListener("click", () => {
+      openPartnerStoreDailyPdf("Zohir", state.invoiceDateFilter || state.partnerReportDate || new Date().toISOString().slice(0, 10));
+    });
+    document.querySelectorAll("[data-cancel-inv]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const inv = state.invoices.find((i) => i.id === btn.dataset.cancelInv);
+        if (inv) cancelInvoice(inv);
+      });
+    });
     document.querySelectorAll("[data-del-inv]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const inv = state.invoices.find((i) => i.id === btn.dataset.delInv);
@@ -6370,8 +6746,8 @@ function bindActiveTabHandlers() {
         });
         showToast(
           isVers
-            ? `Versement −${formatDa(amt)} enregistré (indépendant caisse) • Nouveau solde : ${formatDa(nouveauSolde)}`
-            : `Chargement +${formatDa(amt)} ajouté (indépendant caisse) • Nouveau solde : ${formatDa(nouveauSolde)}`
+            ? `Versement +${formatDa(amt)} enregistré • Nouveau solde : ${formatSupplierSignedBalance(nouveauSolde)}`
+            : `Chargement −${formatDa(amt)} ajouté • Nouveau solde : ${formatSupplierSignedBalance(nouveauSolde)}`
         );
         render();
         return;
@@ -6399,6 +6775,16 @@ function bindActiveTabHandlers() {
       }
     });
   } else if (state.activeTab === "caisse") {
+    document.getElementById("partner-report-date")?.addEventListener("change", (e) => {
+      state.partnerReportDate = e.target.value || new Date().toISOString().slice(0, 10);
+      render();
+    });
+    document.getElementById("caisse-pdf-ihab-btn")?.addEventListener("click", () => {
+      openPartnerStoreDailyPdf("Ihab", state.partnerReportDate || new Date().toISOString().slice(0, 10));
+    });
+    document.getElementById("caisse-pdf-zohir-btn")?.addEventListener("click", () => {
+      openPartnerStoreDailyPdf("Zohir", state.partnerReportDate || new Date().toISOString().slice(0, 10));
+    });
     document.querySelectorAll("[data-caisse-site]").forEach((el) => {
       el.addEventListener("click", () => {
         state.caisseSiteFilter = el.dataset.caisseSite;
@@ -7154,8 +7540,10 @@ function bindModalHandlers() {
       state.cart.reduce((s, a) => s + (Number(a.sousTotal) || 0), 0) +
         state.freeLines.reduce((s, l) => s + (Number(l.sousTotal) || 0), 0)
     );
-    const selEl = document.getElementById("co-client-select");
+    const clientIdEl = document.getElementById("co-client-id");
+    const linkBadgeEl = document.getElementById("co-client-link-badge");
     const nomEl = document.getElementById("co-client-nom");
+    const suggEl = document.getElementById("co-client-suggestions");
     const telEl = document.getElementById("co-client-tel");
     const remiseEl = document.getElementById("co-remise");
     const modeEl = document.getElementById("co-mode");
@@ -7163,12 +7551,32 @@ function bindModalHandlers() {
     const netEl = document.getElementById("co-net-display");
     const soldePreviewEl = document.getElementById("co-solde-preview");
 
+    const setLinkedClient = (c, customLabel = null) => {
+      if (clientIdEl) clientIdEl.value = c ? c.id : "";
+      document.querySelectorAll("[data-co-quick-client]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.coQuickClient === (c ? c.id : ""));
+      });
+      if (linkBadgeEl) {
+        if (c) {
+          linkBadgeEl.innerHTML = `✓ Client lié : <strong>${esc(c.nom)}</strong> (Solde: ${formatDa(c.dette)})`;
+          linkBadgeEl.style.color = "#34d399";
+        } else if (customLabel) {
+          linkBadgeEl.textContent = customLabel;
+          linkBadgeEl.style.color = "#fde68a";
+        } else {
+          linkBadgeEl.textContent = "💡 Tapez un nom ci-dessous : les clients existants apparaissent automatiquement";
+          linkBadgeEl.style.color = "#67e8f9";
+        }
+      }
+      updateSoldePreview();
+    };
+
     const updateSoldePreview = () => {
       const rem = Math.min(brut, Math.max(0, parseFrNumber(remiseEl?.value, 0)));
       const net = round2(brut - rem);
       const paye = Math.min(net, Math.max(0, parseFrNumber(payeEl?.value, 0)));
       const reste = round2(Math.max(0, net - paye));
-      const c = state.customers.find((x) => x.id === selEl?.value) || null;
+      const c = state.customers.find((x) => x.id === clientIdEl?.value) || null;
       const oldSolde = c ? Number(c.dette) || 0 : 0;
       const nextSolde = round2(oldSolde + reste);
       if (!soldePreviewEl) return;
@@ -7186,17 +7594,94 @@ function bindModalHandlers() {
       }
     };
 
-    selEl?.addEventListener("change", () => {
-      const c = state.customers.find((x) => x.id === selEl.value);
-      if (c) {
-        nomEl.value = c.nom;
-        telEl.value = c.tel;
-      } else {
-        nomEl.value = "Client Comptoir";
-        telEl.value = "";
+    const renderClientSuggestions = () => {
+      if (!suggEl || !nomEl) return;
+      const raw = nomEl.value.trim();
+      const q = normalizeTextFr(raw);
+      if (!q || q === "client comptoir") {
+        suggEl.style.display = "none";
+        suggEl.innerHTML = "";
+        return;
       }
-      updateSoldePreview();
+      const matches = state.customers
+        .filter((c) => normalizeTextFr(`${c.nom} ${c.tel}`).includes(q))
+        .sort((a, b) => (b.isFavorite ? 1 : 0) - (a.isFavorite ? 1 : 0) || String(a.nom || "").localeCompare(String(b.nom || ""), "fr"))
+        .slice(0, 8);
+
+      const itemsHtml = [
+        ...matches.map(
+          (c) => `
+          <button type="button" data-co-pick-existing="${esc(c.id)}" style="width:100%;text-align:left;padding:9px 12px;background:transparent;border:none;border-bottom:1px solid rgba(148,163,184,0.18);color:#fff;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <span><strong>${c.isFavorite ? "⭐ " : ""}${esc(c.nom)}</strong> <span style="font-size:11px;color:#94a3b8">${esc(c.tel || "")}</span></span>
+            <span class="mono" style="font-size:11px;color:${Number(c.dette) > 0.01 ? "#fb7185" : "#34d399"}">${Number(c.dette) > 0.01 ? formatDa(c.dette) : "0 DA"}</span>
+          </button>`
+        ),
+        `<button type="button" id="co-pick-new-same-name" style="width:100%;text-align:left;padding:9px 12px;background:rgba(250,204,21,0.12);border:none;color:#fde68a;font-weight:800;cursor:pointer;font-size:12px">
+          ➕ Autre client « ${esc(raw)} » (nouveau, même nom)
+        </button>`,
+      ].join("");
+
+      suggEl.innerHTML = itemsHtml;
+      suggEl.style.display = "block";
+
+      suggEl.querySelectorAll("[data-co-pick-existing]").forEach((btn) => {
+        btn.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          const c = state.customers.find((x) => x.id === btn.dataset.coPickExisting);
+          if (c) {
+            nomEl.value = c.nom;
+            if (telEl) telEl.value = c.tel || "";
+            setLinkedClient(c);
+          }
+          suggEl.style.display = "none";
+        });
+      });
+      document.getElementById("co-pick-new-same-name")?.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        setLinkedClient(null, `🆕 Nouveau client indépendant : « ${raw} » (ne fusionne pas avec un existant)`);
+        suggEl.style.display = "none";
+      });
+    };
+
+    document.querySelectorAll("[data-co-quick-client]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cid = btn.dataset.coQuickClient;
+        if (!cid) {
+          if (nomEl) nomEl.value = "Client Comptoir";
+          if (telEl) telEl.value = "";
+          setLinkedClient(null);
+        } else {
+          const c = state.customers.find((x) => x.id === cid);
+          if (c) {
+            if (nomEl) nomEl.value = c.nom;
+            if (telEl) telEl.value = c.tel || "";
+            setLinkedClient(c);
+          }
+        }
+        if (suggEl) suggEl.style.display = "none";
+      });
     });
+
+    nomEl?.addEventListener("input", () => {
+      const linked = state.customers.find((x) => x.id === clientIdEl?.value);
+      if (linked && normalizeTextFr(linked.nom) !== normalizeTextFr(nomEl.value)) {
+        setLinkedClient(null);
+      }
+      renderClientSuggestions();
+    });
+    nomEl?.addEventListener("focus", () => {
+      if (nomEl.value.trim().toLowerCase() === "client comptoir") {
+        nomEl.select();
+      } else {
+        renderClientSuggestions();
+      }
+    });
+    nomEl?.addEventListener("blur", () => {
+      setTimeout(() => {
+        if (suggEl) suggEl.style.display = "none";
+      }, 160);
+    });
+
     const refreshNet = () => {
       const rem = Math.min(brut, Math.max(0, parseFrNumber(remiseEl.value, 0)));
       const net = round2(brut - rem);
@@ -7211,7 +7696,7 @@ function bindModalHandlers() {
     updateSoldePreview();
 
     document.getElementById("co-submit-btn")?.addEventListener("click", async () => {
-      const c = state.customers.find((x) => x.id === selEl.value);
+      const c = state.customers.find((x) => x.id === clientIdEl?.value) || null;
       const nom = (nomEl.value || "").trim();
       const modeVal = modeEl.value;
       const isCreditSelected = modeVal === "À Terme" || modeVal === "Crédit";
@@ -7224,7 +7709,7 @@ function bindModalHandlers() {
       const chosenSite = document.getElementById("co-site-select")?.value || state.activeSaleSite || "Depot";
       state.activeSaleSite = chosenSite;
       await submitSaleCheckout({
-        clientId: selEl.value || null,
+        clientId: clientIdEl?.value || null,
         clientNom: nom || "Client Comptoir",
         clientTel: telEl.value,
         clientAdresse: c?.adresse || "",
@@ -7286,30 +7771,54 @@ function bindModalHandlers() {
     document.getElementById("inv-wa-btn")?.addEventListener("click", () => {
       sendInvoicePhotoToBureauWhatsApp(inv, "213676754124", { printMode: activePrintMode });
     });
+    document.getElementById("inv-cancel-btn")?.addEventListener("click", () => {
+      cancelInvoice(inv);
+    });
+    document.getElementById("inv-delete-btn")?.addEventListener("click", () => {
+      deleteInvoice(inv);
+    });
   } else if (m.type === "product_edit") {
     const isNew = !m.product;
     const usineEl = document.getElementById("pe-usine");
     const usineWrap = document.getElementById("pe-usine-wrap");
     const dimEl = document.getElementById("pe-dim");
+    const dimChipsWrap = document.getElementById("pe-dim-chips-wrap");
+    const ncm45Quick = document.getElementById("pe-ncm45-quick");
     const catEl = document.getElementById("pe-cat");
     const unitEl = document.getElementById("pe-unit");
     const m2El = document.getElementById("pe-m2");
     const pcsEl = document.getElementById("pe-pcs");
+    const prixEl = document.getElementById("pe-prix");
     const ddsBanner = document.getElementById("pe-dds-banner");
     const motifBox = document.getElementById("pe-motif-auto-box");
     const accBanner = document.getElementById("pe-acc-banner");
     const finWrap = document.getElementById("pe-fin-wrap");
     const pieceDimBanner = document.getElementById("pe-piece-dim-banner");
-    const duoCheck = document.getElementById("pe-duotone");
+    const duoValEl = document.getElementById("pe-duotone");
     const duoFields = document.getElementById("pe-duotone-fields");
+    const toneSingleBtn = document.getElementById("pe-tone-single-btn");
+    const toneDuoBtn = document.getElementById("pe-tone-duo-btn");
 
-    duoCheck?.addEventListener("change", () => {
-      if (duoFields) duoFields.style.display = duoCheck.checked ? "grid" : "none";
-    });
+    const setDuoToneMode = (isDuo) => {
+      if (duoValEl) duoValEl.value = isDuo ? "1" : "0";
+      if (duoFields) duoFields.style.display = isDuo ? "grid" : "none";
+      if (toneSingleBtn) {
+        toneSingleBtn.style.borderColor = !isDuo ? "#34d399" : "rgba(148,163,184,0.35)";
+        toneSingleBtn.style.background = !isDuo ? "rgba(16,185,129,0.28)" : "#101d36";
+        toneSingleBtn.style.color = !isDuo ? "#ffffff" : "#94a3b8";
+      }
+      if (toneDuoBtn) {
+        toneDuoBtn.style.borderColor = isDuo ? "#22d3ee" : "rgba(148,163,184,0.35)";
+        toneDuoBtn.style.background = isDuo ? "rgba(6,182,212,0.32)" : "#101d36";
+        toneDuoBtn.style.color = isDuo ? "#ffffff" : "#94a3b8";
+      }
+    };
+    toneSingleBtn?.addEventListener("click", () => setDuoToneMode(false));
+    toneDuoBtn?.addEventListener("click", () => setDuoToneMode(true));
 
     const isAccessoryCat = (catVal) => ["plinthe", "frise", "courdon"].includes(String(catVal || "").toLowerCase());
     const isPieceCat = (catVal, dimVal) => {
-      if (isPlinthe8x45(dimVal)) return false;
+      if (isPlintheCartonDimension(dimVal)) return false;
       return (
         isAccessoryCat(catVal) ||
         String(catVal || "").toLowerCase() === "motif" ||
@@ -7317,11 +7826,57 @@ function bindModalHandlers() {
       );
     };
 
+    const renderDimChipsForCurrentFactory = () => {
+      if (!dimChipsWrap) return;
+      const c = catEl?.value || "faience";
+      const u = usineEl?.value || "";
+      let list;
+      if (c === "plinthe") list = PLINTHE_DIMENSIONS;
+      else if (c === "frise") list = FRISE_DIMENSIONS;
+      else {
+        const facDims = dimensionsForFactoryToken(u);
+        list = facDims.length > 0 ? facDims : ["60/60", "45/45", "30/60", "25/60", "30/65", "45/90", "120/60", "80/80", "90/90", "33/33", "30/30", "34/34"];
+      }
+      const curNorm = normalizeDimensionKey(dimEl?.value || "");
+      dimChipsWrap.innerHTML = list
+        .map((d) => {
+          const isOn = normalizeDimensionKey(d) === curNorm;
+          return `<button type="button" class="filter-chip ${isOn ? "active" : ""}" style="font-size:11.5px;padding:3px 9px" data-pe-dim="${esc(d)}">${esc(d)}</button>`;
+        })
+        .join("");
+      dimChipsWrap.querySelectorAll("[data-pe-dim]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (dimEl) dimEl.value = btn.dataset.peDim;
+          refreshDimHint();
+        });
+      });
+    };
+
+    document.querySelectorAll("[data-pe-usine]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (usineEl) usineEl.value = btn.dataset.peUsine;
+        document.querySelectorAll("[data-pe-usine]").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        const facDims = dimensionsForFactoryToken(btn.dataset.peUsine);
+        if (isNew && facDims.length > 0 && dimEl && !facDims.some((d) => normalizeDimensionKey(d) === normalizeDimensionKey(dimEl.value))) {
+          dimEl.value = facDims[0];
+        }
+        refreshDimHint();
+      });
+    });
+
+    document.querySelectorAll("[data-pe-ncm-m2]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (m2El) m2El.value = btn.dataset.peNcmM2;
+      });
+    });
+
     const refreshCategoryUi = () => {
       const c = catEl?.value || "faience";
       const acc = isAccessoryCat(c);
       const normD = normalizeDimensionKey(dimEl?.value || "").replace(/×/g, "/");
-      const isPl845 = isPlinthe8x45(dimEl?.value || "");
+      const isPlCrt = isPlintheCartonDimension(dimEl?.value || "");
       if (ddsBanner && isNew) ddsBanner.style.display = c === "sol" ? "flex" : "none";
       if (motifBox && isNew) {
         motifBox.style.display = (c === "faience" || c === "sol") && normD !== "30/65" ? "flex" : "none";
@@ -7332,11 +7887,16 @@ function bindModalHandlers() {
       if (acc && usineEl) usineEl.value = "";
       const pieceForced = isPieceCat(c, dimEl?.value || "");
       if (pieceDimBanner) pieceDimBanner.style.display = pieceForced ? "flex" : "none";
-      if (isPl845 && unitEl) {
+      if (isPlCrt && unitEl) {
         unitEl.value = "carton";
       } else if (pieceForced && unitEl) {
         unitEl.value = "piece";
       }
+      if (ncm45Quick) {
+        const isNcm45 = normalizeTextFr(usineEl?.value || "").includes("ncm") && normD === "45/45";
+        ncm45Quick.style.display = isNcm45 ? "flex" : "none";
+      }
+      renderDimChipsForCurrentFactory();
     };
 
     const refreshDimHint = () => {
@@ -7344,12 +7904,15 @@ function bindModalHandlers() {
       const usineVal = usineEl?.value || "";
       const normD = normalizeDimensionKey(dimVal).replace(/×/g, "/");
       const isLarge = isLargeFormatPieceDimension(dimVal);
-      const isPl845 = isPlinthe8x45(dimVal);
+      const isPlCrt = isPlintheCartonDimension(dimVal);
       refreshCategoryUi();
       if (isNew && m2El) {
-        if (isPl845) {
+        if (isPlCrt) {
           m2El.value = "1";
           if (pcsEl) pcsEl.value = "20";
+          if (prixEl && (!parseFrNumber(prixEl.value, 0) || parseFrNumber(prixEl.value, 0) === 1200)) {
+            prixEl.value = "800";
+          }
         } else {
           const autoM2 = resolveFactoryDimM2(usineVal, dimVal);
           if (autoM2 > 0) m2El.value = String(autoM2);
@@ -7388,7 +7951,13 @@ function bindModalHandlers() {
       }
     });
     dimEl?.addEventListener("input", refreshDimHint);
-    usineEl?.addEventListener("input", refreshDimHint);
+    usineEl?.addEventListener("input", () => {
+      const curU = normalizeTextFr(usineEl.value);
+      document.querySelectorAll("[data-pe-usine]").forEach((b) => {
+        b.classList.toggle("active", normalizeTextFr(b.dataset.peUsine) === curU);
+      });
+      refreshDimHint();
+    });
     refreshCategoryUi();
 
     // Photo file upload & automatic canvas compression (max 420px JPEG)
@@ -7510,7 +8079,7 @@ function bindModalHandlers() {
       const m2Val = Math.max(0.01, round2(parseFrNumber(document.getElementById("pe-m2").value, 1)));
       const pcsVal = Math.max(1, Math.trunc(parseFrNumber(document.getElementById("pe-pcs").value, 1)));
       const palVal = Math.max(0, Math.trunc(parseFrNumber(document.getElementById("pe-palette")?.value, 0)));
-      const hasDuoTone = Boolean(document.getElementById("pe-duotone")?.checked);
+      const hasDuoTone = document.getElementById("pe-duotone")?.value === "1";
       const tone1Name = hasDuoTone ? document.getElementById("pe-tone1")?.value || "" : "";
       const tone2Name = hasDuoTone ? document.getElementById("pe-tone2")?.value || "" : "";
       const tone1Hex = POS_COLOR_OPTIONS.find((c) => c.label === tone1Name)?.hex || "";
@@ -7729,7 +8298,8 @@ function bindModalHandlers() {
       if (amt <= 0) return showToast("Montant invalide");
       const motif = document.getElementById("sm-motif").value.trim();
       const ref = document.getElementById("sm-ref").value.trim() || null;
-      const sup = m.supplier;
+      const sup = state.suppliers.find((x) => x.id === m.supplier?.id) || m.supplier;
+      if (!sup) return;
       const author = getCurrentUser().name;
       const isVers = m.movType === "versement";
       const ancienSolde = round2(Number(sup.soldeDette) || 0);
@@ -7737,7 +8307,7 @@ function bindModalHandlers() {
       const updatedSup = {
         ...sup,
         soldeDette: nouveauSolde,
-        totalAchats: isVers ? sup.totalAchats : round2(sup.totalAchats + amt),
+        totalAchats: isVers ? Number(sup.totalAchats) || 0 : round2((Number(sup.totalAchats) || 0) + amt),
       };
       const stamp = nowIso();
       const supMov = {
@@ -7764,6 +8334,11 @@ function bindModalHandlers() {
           note: supMov.motif,
           dateIso: stamp,
         });
+        showToast(
+          isVers
+            ? `Versement +${formatDa(amt)} • Nouveau solde : ${formatSupplierSignedBalance(nouveauSolde)}`
+            : `Chargement −${formatDa(amt)} • Nouveau solde : ${formatSupplierSignedBalance(nouveauSolde)}`
+        );
         close();
         render();
         return;
@@ -7802,7 +8377,11 @@ function bindModalHandlers() {
       const todayPrefix = new Date().toISOString().slice(0, 10);
       const fond = parseFrNumber(document.getElementById("dc-fond").value, 0);
       const reel = parseFrNumber(document.getElementById("dc-reel").value, 0);
-      const ventes = round2(state.invoices.filter((i) => String(i.date).startsWith(todayPrefix)).reduce((s, i) => s + (Number(i.montantPaye) || 0), 0));
+      const ventes = round2(
+        state.invoices
+          .filter((i) => i.statut !== "Annulée" && !i.isDevis && String(i.date).startsWith(todayPrefix))
+          .reduce((s, i) => s + (Number(i.montantPaye) || 0), 0)
+      );
       const sorties = round2(state.caisseMovements.filter((x) => x.type === "sortie" && String(x.date).startsWith(todayPrefix)).reduce((s, x) => s + x.montant, 0));
       const theo = round2(fond + ventes - sorties);
       const cnt = {

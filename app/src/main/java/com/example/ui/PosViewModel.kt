@@ -1681,6 +1681,18 @@ class PosViewModel(
         }
     }
 
+    fun cancelInvoice(invoiceId: String) {
+        if (!uiState.value.effectivePermissions.canDeleteInvoices && !uiState.value.effectivePermissions.canEditInvoices) {
+            showMessage("Annulation facture refusée : permission requise")
+            return
+        }
+        val actor = uiState.value.currentUser?.name ?: "Admin"
+        viewModelScope.launch {
+            val ok = repository.cancelInvoiceWithReconcile(invoiceId, actor)
+            showMessage(if (ok) "Facture annulée (stock, caisse et solde restitués)" else "Facture déjà annulée")
+        }
+    }
+
     // Stock & Dispo Dépôt
     fun requestDepotAvailability(product: TileProduct) {
         val state = uiState.value
@@ -1775,8 +1787,8 @@ class PosViewModel(
                 }
                 if (resolvedPlintheDim.isNotBlank() && !isAlreadyPlinthe) {
                     // Plinthe strictly takes ONLY the model name — NEVER factory (usine) or finish (finition)
-                    // Plinthe 8/45 is sold by carton (20 pcs/crt); 8/60, 9/45, 8/33 are sold by piece
-                    val isPlinthe845 = com.example.data.model.isPlinthe8x45(resolvedPlintheDim)
+                    // Plinthe 8/45 & 9/45 are sold by carton (default 800 DA, 20 pcs/crt); 8/60 & 8/33 by piece
+                    val isPlintheCarton = com.example.data.model.isPlintheCartonDimension(resolvedPlintheDim)
                     val cleanModelName = com.example.data.model.extractMatchingPlintheName(
                         cleanProduct.name,
                         cleanProduct.dimension,
@@ -1788,14 +1800,16 @@ class PosViewModel(
                                 .equals(cleanModelName, ignoreCase = true)
                     }
                     if (existingPlinthe == null) {
-                        val finalPlinthePrice = matchingPlinthePrice.coerceAtLeast(0.0)
+                        val finalPlinthePrice = matchingPlinthePrice.coerceAtLeast(0.0).let {
+                            if (it <= 0.0 && isPlintheCarton) 800.0 else it
+                        }
                         val plintheProduct = TileProduct(
                             id = "plinthe_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
                             name = cleanModelName,
                             usine = "",
                             dimension = resolvedPlintheDim,
                             m2Carton = 1.0,
-                            pcs = if (isPlinthe845) 20 else 1,
+                            pcs = if (isPlintheCarton) 20 else 1,
                             prix = finalPlinthePrice,
                             prixAchat = 0.0,
                             stock = 0,
@@ -1806,8 +1820,8 @@ class PosViewModel(
                             choix = cleanProduct.choix,
                             categorie = "plinthe",
                             description = "Plinthe $resolvedPlintheDim $cleanModelName",
-                            pricingUnit = if (isPlinthe845) "carton" else "piece",
-                            prixPiece = if (isPlinthe845) 0.0 else finalPlinthePrice
+                            pricingUnit = if (isPlintheCarton) "carton" else "piece",
+                            prixPiece = if (isPlintheCarton) 0.0 else finalPlinthePrice
                         )
                         repository.upsertProduct(plintheProduct)
                         createdPlintheProduct = plintheProduct

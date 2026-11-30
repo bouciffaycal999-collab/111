@@ -74,11 +74,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.ColorFilterOption
+import com.example.data.model.FACTORY_TOKENS_ORDER
 import com.example.data.model.FactoryDimPackaging
 import com.example.data.model.POS_COLOR_OPTIONS
 import com.example.data.model.POS_DIMENSIONS_ORDER
 import com.example.data.model.POS_FINITION_OPTIONS
 import com.example.data.model.TileProduct
+import com.example.data.model.dimensionsForFactoryToken
 import com.example.data.model.factoryDimRuleKey
 import com.example.data.model.formatDa
 import com.example.data.model.formatDimensionSlash
@@ -87,11 +89,13 @@ import com.example.data.model.formatM2
 import com.example.data.model.formatProductDesignation
 import com.example.data.model.isPlinthe8x45
 import com.example.data.model.isPlinthe8x60
+import com.example.data.model.isPlintheCartonDimension
 import com.example.data.model.isTile120x60
 import com.example.data.model.isTile45x45
 import com.example.data.model.isTile60x60
 import com.example.data.model.normalizeDimensionKey
 import com.example.data.model.normalizeSearchText
+import com.example.data.model.resolveDefaultColisage
 import com.example.data.model.resolveDefaultPricingUnitForDimension
 import com.example.data.model.resolveEffectiveUnitsPerPalette
 import com.example.data.model.resolveRememberedPackaging
@@ -150,7 +154,7 @@ private enum class StockAdjustOp { ADD, SUBTRACT, SET }
 
 private val PLINTHE_DIMS_STRICT = listOf("8/60", "8/45", "9/45", "8/33")
 private val MOTIF_KIND_OPTIONS = listOf("Cuisine", "Douche", "Mosaïque", "Dessin 3D", "Relief")
-private val STRICT_PIECE_DIMS = setOf("120/60", "80/80", "8/60", "9/45", "8/33", "10/60", "15/60", "10/30", "7/60")
+private val STRICT_PIECE_DIMS = setOf("120/60", "80/80", "90/90", "8/60", "8/33", "10/60", "15/60", "10/30", "7/60")
 
 /**
  * Phone-first POS Stock & Palette Reception / Recalcul Dialog.
@@ -267,7 +271,7 @@ fun DepotStockAdjustDialog(
                                     color = Emerald400,
                                     modifier = Modifier.testTag("depot_stock_preview_val")
                                 )
-                                if (!isPiece && !isPlinthe8x45(product.dimension) && product.m2Carton > 0.0) {
+                                if (!isPiece && !isPlintheCartonDimension(product.dimension) && product.m2Carton > 0.0) {
                                     Text(
                                         text = "${formatM2(previewNewStock * product.m2Carton)} m²",
                                         style = MaterialTheme.typography.labelSmall,
@@ -508,10 +512,9 @@ fun ProductFicheDialog(
     val isEditing = initialProduct != null
 
     val existingUsines = remember(existingProducts) {
-        existingProducts.map { it.usine.trim() }
+        (FACTORY_TOKENS_ORDER + existingProducts.map { it.usine.trim() })
             .filter { it.isNotBlank() }
             .distinctBy { normalizeSearchText(it) }
-            .sorted()
     }
     val existingFinitions = remember(existingProducts) {
         (POS_FINITION_OPTIONS + existingProducts.flatMap { splitFinitions(it.finition) })
@@ -653,15 +656,15 @@ fun ProductFicheDialog(
             }
         )
     }
-    var plinthePriceStr by remember { mutableStateOf(if (selectedPlintheDim == "8/45") "800" else "150") }
+    var plinthePriceStr by remember { mutableStateOf(if (isPlintheCartonDimension(selectedPlintheDim)) "800" else "150") }
     var memorizedRuleHint by remember { mutableStateOf<String?>(null) }
-    val isPlinthe845Dim = isPlinthe8x45(effectiveDim)
+    val isPlintheCartonDim = isPlintheCartonDimension(effectiveDim)
 
     LaunchedEffect(effectiveDim, usine, isEditing) {
         if (is60) {
             m2CartonStr = "1.44"
         }
-        if (isPlinthe845Dim) {
+        if (isPlintheCartonDim) {
             pricingUnit = "carton"
             m2CartonStr = "1.0"
         } else if (isStrictPieceDim) {
@@ -679,10 +682,10 @@ fun ProductFicheDialog(
             }
             if (nextPlintheDim != selectedPlintheDim) {
                 selectedPlintheDim = nextPlintheDim
-                plinthePriceStr = if (nextPlintheDim == "8/45") "800" else "150"
+                plinthePriceStr = if (isPlintheCartonDimension(nextPlintheDim)) "800" else "150"
             }
             val defaultUnit = when {
-                isPlinthe845Dim -> "carton"
+                isPlintheCartonDim -> "carton"
                 isStrictPieceDim -> "piece"
                 else -> resolveDefaultPricingUnitForDimension(effectiveDim)
             }
@@ -695,10 +698,11 @@ fun ProductFicheDialog(
                 existingProducts = existingProducts,
                 savedRules = factoryDimPackaging
             )
-            if (isPlinthe845Dim) {
+            if (isPlintheCartonDim) {
                 m2CartonStr = "1.0"
                 pcsStr = "20"
-                memorizedRuleHint = "Plinthe 8/45 : vendue par carton (20 pcs/crt)"
+                if (prixStr.isBlank()) prixStr = "800"
+                memorizedRuleHint = "Plinthe $effectiveDim : vendue par carton (20 pcs/crt • défaut 800 DA)"
             } else if (is60) {
                 m2CartonStr = "1.44"
                 memorizedRuleHint = "60/60 : toujours 1.44 m²/crt"
@@ -714,13 +718,14 @@ fun ProductFicheDialog(
                     )
                 memorizedRuleHint = when {
                     hasSaved -> "Colisage mémorisé pour ${usine.trim()} $effectiveDim (${formatM2(resolved.m2Carton)} m²/crt)"
-                    normEffectiveDim == "45/90" -> "45/90 : 3 pcs = 1.21 m²/crt (vendable au m² ou à la pièce)"
+                    normEffectiveDim == "45/90" -> "45/90 : 3 pcs = 1.21 m²/crt (vendable par carton/m² OU à la pièce)"
+                    usine.isNotBlank() -> "Colisage ${usine.trim()} $effectiveDim : ${formatM2(resolved.m2Carton)} m²/crt"
                     else -> null
                 }
             } else {
                 memorizedRuleHint = "$effectiveDim : vendu uniquement à la pièce"
             }
-            if (!isPlinthe845Dim && resolved.pcsPerCarton > 0) pcsStr = resolved.pcsPerCarton.toString()
+            if (!isPlintheCartonDim && resolved.pcsPerCarton > 0) pcsStr = resolved.pcsPerCarton.toString()
             unitsPerPalStr = if (resolved.unitsPerPalette > 0) resolved.unitsPerPalette.toString() else ""
         }
     }
@@ -743,7 +748,7 @@ fun ProductFicheDialog(
             .distinctBy { normalizeSearchText(it) }
     }
 
-    val isPieceSale = !isPlinthe845Dim && (isStrictPieceDim || pricingUnit == "piece")
+    val isPieceSale = !isPlintheCartonDim && (isStrictPieceDim || pricingUnit == "piece")
     val canSubmit = name.trim().isNotBlank() && effectiveDim.isNotBlank()
 
     fun handleSave() {
@@ -752,11 +757,11 @@ fun ProductFicheDialog(
         val cleanUsine = if (isPlintheDim) "" else usine.trim()
         val cleanFinitions = if (isPlintheDim) "" else selectedFinitions.trim()
         val parsedM2 = when {
-            isPlinthe845Dim -> 1.0
+            isPlintheCartonDim -> 1.0
             is60 -> 1.44
             else -> m2CartonStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.01) ?: 1.44
         }
-        val parsedPcs = pcsStr.trim().toIntOrNull()?.coerceAtLeast(1) ?: if (isPlinthe845Dim) 20 else 1
+        val parsedPcs = pcsStr.trim().toIntOrNull()?.coerceAtLeast(1) ?: if (isPlintheCartonDim) 20 else 1
         val parsedPal = unitsPerPalStr.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
         val parsedPrix = prixStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
         val parsedPrixPiece = prixPieceStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0)
@@ -764,12 +769,12 @@ fun ProductFicheDialog(
         val parsedPrixAchat = prixAchatStr.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
         val parsedStock = stockStr.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
         val resolvedCategory = when {
-            isPlintheDim || isPlinthe8x60(effectiveDim) || isPlinthe8x45(effectiveDim) -> "plinthe"
+            isPlintheDim || isPlinthe8x60(effectiveDim) || isPlintheCartonDimension(effectiveDim) -> "plinthe"
             effectiveDim in setOf("30/60", "30/65", "25/60", "25/70", "25/75", "45/90") -> "faience"
             else -> initialProduct?.categorie ?: "sol"
         }
         val finalUnit = when {
-            isPlinthe845Dim -> "carton"
+            isPlintheCartonDim -> "carton"
             isPieceSale -> "piece"
             else -> "carton"
         }
@@ -779,7 +784,7 @@ fun ProductFicheDialog(
             name = cleanName,
             usine = cleanUsine,
             dimension = effectiveDim,
-            m2Carton = if (isPieceSale || isPlinthe845Dim) 1.0 else parsedM2,
+            m2Carton = if (isPieceSale || isPlintheCartonDim) 1.0 else parsedM2,
             pcs = parsedPcs,
             prix = parsedPrix,
             prixAchat = if (canViewPrixAchat) parsedPrixAchat else (initialProduct?.prixAchat ?: 0.0),
@@ -792,7 +797,7 @@ fun ProductFicheDialog(
             categorie = resolvedCategory,
             description = initialProduct?.description ?: "",
             pricingUnit = finalUnit,
-            prixPiece = if (isPlinthe845Dim) 0.0 else if (isPieceSale) parsedPrix else parsedPrixPiece,
+            prixPiece = if (isPlintheCartonDim) 0.0 else if (isPieceSale) parsedPrix else parsedPrixPiece,
             unitsPerPalette = parsedPal,
             hasDuoTone = hasDuoTone,
             tone1Name = if (hasDuoTone) tone1Name.trim() else "",
@@ -909,34 +914,111 @@ fun ProductFicheDialog(
                             )
                         }
 
-                        // Dimension Selector + Custom Dimension Input
-                        FicheSectionLabel("DIMENSION / FORMAT", Cyan400)
+                        // Usine (All 18 factory tokens + user custom factories)
+                        FicheSectionLabel("USINE (JETONS PRÉDÉFINIS)", Amber400)
+                        ClearableOutlinedTextField(
+                            value = usine,
+                            onValueChange = { usine = it },
+                            label = { Text("Nom de l'usine") },
+                            placeholder = { Text("Choisissez un jeton ci-dessous ou tapez...") },
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("fiche_usine_input")
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            allDimOptions.forEach { dim ->
+                            existingUsines.forEach { u ->
+                                val isSel = normalizeSearchText(usine) == normalizeSearchText(u)
+                                Surface(
+                                    onClick = {
+                                        usine = u
+                                        val factoryDims = dimensionsForFactoryToken(u)
+                                        if (factoryDims.isNotEmpty() && factoryDims.none { normalizeDimensionKey(it) == normalizeDimensionKey(selectedDim) } && !isEditing) {
+                                            customDimInput = ""
+                                            selectedDim = factoryDims.first()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (isSel) Amber500 else Slate900,
+                                    border = BorderStroke(if (isSel) 1.6.dp else 1.dp, if (isSel) Amber300 else Slate700),
+                                    modifier = Modifier.height(36.dp).testTag("fiche_usine_chip_${normalizeSearchText(u)}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                        Text(
+                                            text = u,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isSel) OnGold else Slate200,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Dimension Selector (Factory-scoped tokens first + all formats + custom input)
+                        val factorySpecificDims = remember(usine) { dimensionsForFactoryToken(usine) }
+                        val orderedDimChips = remember(factorySpecificDims, allDimOptions) {
+                            if (factorySpecificDims.isEmpty()) allDimOptions
+                            else (factorySpecificDims + allDimOptions).distinctBy { normalizeDimensionKey(it) }
+                        }
+                        FicheSectionLabel(
+                            if (factorySpecificDims.isNotEmpty()) "DIMENSIONS ${usine.uppercase()} (JETONS)" else "DIMENSION / FORMAT",
+                            Cyan400
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            orderedDimChips.forEach { dim ->
+                                val isFactoryNative = factorySpecificDims.any { normalizeDimensionKey(it) == normalizeDimensionKey(dim) }
                                 val isSel = customDimInput.isBlank() && normalizeDimensionKey(selectedDim) == normalizeDimensionKey(dim)
+                                val subHint = when {
+                                    isPlintheCartonDimension(dim) -> "crt"
+                                    normalizeDimensionKey(dim) in STRICT_PIECE_DIMS -> "pc"
+                                    else -> formatM2(resolveDefaultColisage(dim, usine))
+                                }
                                 Surface(
                                     onClick = {
                                         customDimInput = ""
                                         selectedDim = dim
                                     },
                                     shape = RoundedCornerShape(9.dp),
-                                    color = if (isSel) Cyan500 else Slate900,
-                                    border = BorderStroke(1.dp, if (isSel) Cyan300 else Slate700),
+                                    color = when {
+                                        isSel -> Cyan500
+                                        isFactoryNative -> Cyan950
+                                        else -> Slate900
+                                    },
+                                    border = BorderStroke(
+                                        if (isSel || isFactoryNative) 1.3.dp else 1.dp,
+                                        if (isSel) Cyan300 else if (isFactoryNative) Cyan500.copy(alpha = 0.7f) else Slate700
+                                    ),
                                     modifier = Modifier
-                                        .height(36.dp)
+                                        .height(40.dp)
                                         .testTag("fiche_dim_${normalizeDimensionKey(dim).replace("/", "_")}")
                                 ) {
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    ) {
                                         Text(
                                             text = dim,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = if (isSel) OnGold else Slate200,
+                                            color = if (isSel) OnGold else if (isFactoryNative) Cyan300 else Slate200,
                                             fontWeight = FontWeight.Black
+                                        )
+                                        Text(
+                                            text = subHint,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                            color = if (isSel) OnGold.copy(alpha = 0.85f) else Slate400,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
@@ -951,47 +1033,6 @@ fun ProductFicheDialog(
                                 .fillMaxWidth()
                                 .testTag("fiche_custom_dim_input")
                         )
-
-                        // Usine (ZERO hardcoded factories — suggests ONLY user's own factories!)
-                        FicheSectionLabel("USINE (AJOUTÉE AUTO AUX FILTRES)", Amber400)
-                        ClearableOutlinedTextField(
-                            value = usine,
-                            onValueChange = { usine = it },
-                            label = { Text("Nom de l'usine") },
-                            placeholder = { Text("Tapez votre usine (ex: BATI, FCM, NOVA...)") },
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("fiche_usine_input")
-                        )
-                        if (existingUsines.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                existingUsines.forEach { u ->
-                                    val isSel = normalizeSearchText(usine) == normalizeSearchText(u)
-                                    Surface(
-                                        onClick = { usine = u },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (isSel) Amber500 else Slate900,
-                                        border = BorderStroke(1.dp, if (isSel) Amber400 else Slate700),
-                                        modifier = Modifier.height(32.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
-                                            Text(
-                                                text = u,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isSel) OnGold else Slate200,
-                                                fontWeight = FontWeight.Black
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
 
                         // Finitions (ZERO hardcoded finitions — user adds their own!)
                         FicheSectionLabel("FINITION(S) (AJOUTÉES AUTO AUX FILTRES)", Purple300)
@@ -1136,46 +1177,89 @@ fun ProductFicheDialog(
                             }
                         }
 
-                        // 2-Tone (Duo-Tone) Option
+                        // Large, Unmistakable 1-Color vs 2-Tone Selector
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("fiche_duo_tone_card"),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = Navy950,
-                            border = BorderStroke(1.2.dp, if (hasDuoTone) Purple500 else Slate700)
+                            border = BorderStroke(1.8.dp, if (hasDuoTone) Purple500 else Emerald500.copy(alpha = 0.7f))
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                Text(
+                                    text = "MODE COULEUR DU MODÈLE (1 COULEUR OU 2 TONS)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (hasDuoTone) Purple300 else Emerald300,
+                                    fontWeight = FontWeight.Black
+                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Article disponible en 2 tons",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = Purple300,
-                                            fontWeight = FontWeight.Black
-                                        )
-                                        Text(
-                                            text = "Active le partage 2 tons au panier (ex: Clair + Foncé, Noir + Blanc)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Slate400
-                                        )
+                                    Surface(
+                                        onClick = { hasDuoTone = false },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (!hasDuoTone) Emerald950 else Slate900,
+                                        border = BorderStroke(if (!hasDuoTone) 2.2.dp else 1.2.dp, if (!hasDuoTone) Emerald400 else Slate700),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(64.dp)
+                                            .testTag("fiche_single_tone_btn")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = if (!hasDuoTone) "✓ 1 SEULE COULEUR" else "● 1 SEULE COULEUR",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (!hasDuoTone) Emerald300 else Slate200,
+                                                fontWeight = FontWeight.Black,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = "Quantité directe",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                color = if (!hasDuoTone) Slate100 else Slate400,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
-                                    Switch(
-                                        checked = hasDuoTone,
-                                        onCheckedChange = { hasDuoTone = it },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = OnDark,
-                                            checkedTrackColor = Purple500
-                                        ),
-                                        modifier = Modifier.testTag("fiche_duo_tone_switch")
-                                    )
+                                    Surface(
+                                        onClick = { hasDuoTone = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (hasDuoTone) Purple950 else Slate900,
+                                        border = BorderStroke(if (hasDuoTone) 2.2.dp else 1.2.dp, if (hasDuoTone) Purple500 else Slate700),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(64.dp)
+                                            .testTag("fiche_duo_tone_switch")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = if (hasDuoTone) "✓ 2 TONS (DUO)" else "◐ 2 TONS (DUO)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (hasDuoTone) Purple300 else Slate200,
+                                                fontWeight = FontWeight.Black,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = "Partage Clair + Foncé",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                color = if (hasDuoTone) Slate100 else Slate400,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
                                 }
                                 if (hasDuoTone) {
                                     Text("Ton 1 : $tone1Name", style = MaterialTheme.typography.labelSmall, color = Amber300, fontWeight = FontWeight.Bold)
@@ -1284,7 +1368,7 @@ fun ProductFicheDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (!isPieceSale && !isPlinthe845Dim) {
+                            if (!isPieceSale && !isPlintheCartonDim) {
                                 ClearableOutlinedTextField(
                                     value = if (is60) "1.44" else m2CartonStr,
                                     onValueChange = { if (!is60) m2CartonStr = it },
@@ -1317,6 +1401,34 @@ fun ProductFicheDialog(
                             )
                         }
 
+                        // Quick NCM 45/45 toggle (1.42 vs 1.21 m²/crt)
+                        if (!isPieceSale && normalizeSearchText(usine).contains("ncm") && normEffectiveDim == "45/45") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("1.42", "1.21").forEach { preset ->
+                                    val active = m2CartonStr.trim().replace(',', '.') == preset
+                                    Surface(
+                                        onClick = { m2CartonStr = preset },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (active) Amber500 else Slate900,
+                                        border = BorderStroke(1.dp, if (active) Amber300 else Slate700),
+                                        modifier = Modifier.weight(1f).height(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "NCM 45/45 : $preset m²/crt",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (active) OnGold else Slate200,
+                                                fontWeight = FontWeight.Black
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Prices + Initial Stock
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1328,7 +1440,7 @@ fun ProductFicheDialog(
                                 label = {
                                     Text(
                                         when {
-                                            isPlinthe845Dim -> "Prix / Carton (DA)"
+                                            isPlintheCartonDim -> "Prix / Carton (DA)"
                                             isPieceSale -> "Prix / Pièce (DA)"
                                             else -> "Prix / m² (DA)"
                                         }

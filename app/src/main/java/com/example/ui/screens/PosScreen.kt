@@ -4224,15 +4224,41 @@ private fun CheckoutModalDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
 
-                Text("Client :", style = MaterialTheme.typography.labelMedium, color = Slate400, fontWeight = FontWeight.Bold)
+                val favoriteCustomers = remember(customers) {
+                    customers.filter { it.isFavorite }.sortedBy { it.nom.lowercase() }
+                }
+                val linkedCustomer = remember(selectedCustomerId, customers) {
+                    selectedCustomerId?.let { id -> customers.firstOrNull { it.id == id } }
+                }
+                val clientQuery = clientName.trim()
+                val isGenericComptoir = clientQuery.isBlank() || clientQuery.equals("Client Comptoir", ignoreCase = true)
+                val matchingCustomers = remember(clientQuery, customers, selectedCustomerId) {
+                    if (isGenericComptoir) emptyList()
+                    else {
+                        val q = clientQuery.lowercase()
+                        customers
+                            .filter { c ->
+                                c.nom.lowercase().contains(q) || (c.tel.isNotBlank() && c.tel.contains(q))
+                            }
+                            .sortedWith(
+                                compareByDescending<Customer> { it.nom.equals(clientQuery, ignoreCase = true) }
+                                    .thenByDescending { it.isFavorite }
+                                    .thenBy { it.nom.lowercase() }
+                            )
+                            .take(5)
+                    }
+                }
+
+                // Quick Picks: Client Comptoir + Favoris uniquement (pas besoin de défiler tous les clients)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilterChip(
-                        selected = selectedCustomerId == null,
+                        selected = selectedCustomerId == null && isGenericComptoir,
                         onClick = {
                             selectedCustomerId = null
                             clientName = "Client Comptoir"
@@ -4240,7 +4266,7 @@ private fun CheckoutModalDialog(
                             showKeypad = false
                             showAlphaKeypad = false
                         },
-                        label = { Text("Client Comptoir", fontWeight = FontWeight.Bold) },
+                        label = { Text("Comptoir", fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = Cyan500,
                             selectedLabelColor = OnGold,
@@ -4248,10 +4274,7 @@ private fun CheckoutModalDialog(
                             labelColor = Slate400
                         )
                     )
-                    val orderedCustomers = remember(customers) {
-                        customers.sortedWith(compareByDescending<Customer> { it.isFavorite }.thenBy { it.nom.lowercase() })
-                    }
-                    orderedCustomers.forEach { c ->
+                    favoriteCustomers.forEach { c ->
                         FilterChip(
                             selected = selectedCustomerId == c.id,
                             onClick = {
@@ -4261,17 +4284,12 @@ private fun CheckoutModalDialog(
                                 showKeypad = false
                                 showAlphaKeypad = false
                             },
-                            label = {
-                                Text(
-                                    text = if (c.isFavorite) "★ ${c.nom}" else c.nom,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
+                            label = { Text("★ ${c.nom}", fontWeight = FontWeight.Black) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Amber500,
                                 selectedLabelColor = OnGold,
-                                containerColor = if (c.isFavorite) Amber950 else Slate950,
-                                labelColor = if (c.isFavorite) Amber300 else Slate200
+                                containerColor = Amber950,
+                                labelColor = Amber300
                             )
                         )
                     }
@@ -4280,12 +4298,20 @@ private fun CheckoutModalDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     ClearableOutlinedTextField(
                         value = clientName,
-                        onValueChange = { clientName = it },
-                        label = { Text("Nom Client") },
+                        onValueChange = { next ->
+                            clientName = next
+                            if (selectedCustomerId != null) {
+                                val linked = customers.firstOrNull { it.id == selectedCustomerId }
+                                if (linked == null || !linked.nom.equals(next.trim(), ignoreCase = true)) {
+                                    selectedCustomerId = null
+                                }
+                            }
+                        },
+                        label = { Text("Nom Client (tapez pour chercher)") },
                         autoClearValues = setOf("Client Comptoir"),
                         onDismissKeypad = { showKeypad = false },
                         modifier = Modifier
-                            .weight(1.2f)
+                            .weight(1.25f)
                             .onFocusChanged {
                                 if (it.isFocused) {
                                     activeAlphaTarget = CheckoutAlphaTarget.CLIENT_NAME
@@ -4302,7 +4328,7 @@ private fun CheckoutModalDialog(
                         label = { Text("Tél") },
                         onDismissKeypad = { showKeypad = false },
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.95f)
                             .onFocusChanged {
                                 if (it.isFocused) {
                                     activeAlphaTarget = CheckoutAlphaTarget.CLIENT_PHONE
@@ -4313,6 +4339,126 @@ private fun CheckoutModalDialog(
                             }
                             .testTag("checkout_client_phone_input")
                     )
+                }
+
+                // Linked Existing Client Indicator OR Live Autocomplete Suggestions
+                if (linkedCustomer != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Emerald950,
+                        border = BorderStroke(1.dp, Emerald500),
+                        modifier = Modifier.fillMaxWidth().testTag("checkout_linked_client_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "✓ Client lié : ${linkedCustomer.nom}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Emerald300,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (linkedCustomer.dette > 0.01) "Solde actuel : ${formatDa(linkedCustomer.dette)}" else "Solde actuel : 0 DA",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (linkedCustomer.dette > 0.01) Amber300 else Slate200
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { selectedCustomerId = null },
+                                modifier = Modifier.height(32.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, Slate400),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Text("Autre personne", style = MaterialTheme.typography.labelSmall, color = Slate100, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else if (matchingCustomers.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Slate950,
+                        border = BorderStroke(1.2.dp, Cyan500.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth().testTag("checkout_client_suggestions_box")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Clients existants trouvés (sélectionnez ou gardez un autre client) :",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Cyan300,
+                                fontWeight = FontWeight.Bold
+                            )
+                            matchingCustomers.forEach { cand ->
+                                Surface(
+                                    onClick = {
+                                        selectedCustomerId = cand.id
+                                        clientName = cand.nom
+                                        clientPhone = cand.tel
+                                        showAlphaKeypad = false
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Slate900,
+                                    border = BorderStroke(1.dp, Slate700),
+                                    modifier = Modifier.fillMaxWidth().testTag("checkout_suggest_${cand.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = (if (cand.isFavorite) "★ " else "") + cand.nom,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = OnDark,
+                                                fontWeight = FontWeight.Black,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = cand.tel.ifBlank { "Sans tél" },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Slate400
+                                            )
+                                        }
+                                        Text(
+                                            text = if (cand.dette > 0.01) "Solde ${formatDa(cand.dette)}" else "À jour",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (cand.dette > 0.01) Rose400 else Emerald400,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    selectedCustomerId = null
+                                    showAlphaKeypad = false
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = Amber950,
+                                border = BorderStroke(1.dp, Amber500),
+                                modifier = Modifier.fillMaxWidth().testTag("checkout_new_same_name_btn")
+                            ) {
+                                Text(
+                                    text = "+ Autre client « $clientQuery » (nouveau, même nom)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Amber300,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 ClearableOutlinedTextField(

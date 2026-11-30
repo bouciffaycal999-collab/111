@@ -334,6 +334,142 @@ fun ClosingReportScreen(
                 }
             }
 
+            // Minimalist End-of-Day Partner Store Compte Rendu PDFs (Ihab & Zohir)
+            val targetDateFilter = if (periodMode == "Aujourd'hui") today else ""
+            val partnerSummaries = remember(invoices, targetDateFilter) {
+                listOf("Ihab", "Zohir").map { pName ->
+                    val key = pName.lowercase()
+                    val matched = invoices.filter { inv ->
+                        inv.isRealSale &&
+                            (targetDateFilter.isBlank() || inv.date.startsWith(targetDateFilter)) &&
+                            (inv.client.nom.lowercase().contains(key) || inv.destination.lowercase().contains(key))
+                    }
+                    Triple(
+                        pName,
+                        matched.size,
+                        matched.sumOf { it.totalNet } to matched.sumOf { it.montantPaye }
+                    )
+                }
+            }
+            ElevatedCard(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.elevatedCardColors(containerColor = Slate900),
+                modifier = Modifier.fillMaxWidth().testTag("cloture_partner_pdf_card")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Compte Rendu Journalier PDF — Ihab & Zohir",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Cyan300,
+                        fontWeight = FontWeight.Black
+                    )
+                    Text(
+                        text = "PDF minimaliste imprimable & sauvegardé par magasin : chaque bon (N° 1, 2...), articles vendus, montant reçu et chiffre d'affaires du jour.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Slate400
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        partnerSummaries.forEach { (pName, count, totals) ->
+                            val (ca, recu) = totals
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                color = Slate950,
+                                border = BorderStroke(1.2.dp, Cyan500.copy(alpha = 0.55f))
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Magasin $pName ($count bon${if (count > 1) "s" else ""})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Amber300,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                    Text(
+                                        text = "CA : ${formatDa(ca)}",
+                                        style = PosNumericTextStyle.copy(fontSize = 14.sp),
+                                        color = Slate100
+                                    )
+                                    Text(
+                                        text = "Reçu : ${formatDa(recu)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Emerald400,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Button(
+                                            onClick = {
+                                                coroutineScope.launch {
+                                                    val pdf = withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            DailyReportPdfGenerator.generatePartnerStoreDailyPdf(
+                                                                context = context,
+                                                                partnerName = pName,
+                                                                dateStr = targetDateFilter,
+                                                                storeInfo = storeInfo,
+                                                                allInvoices = invoices
+                                                            )
+                                                        }.getOrNull()
+                                                    }
+                                                    if (pdf != null) {
+                                                        DailyReportPdfGenerator.printClosingPdf(context, pdf, "Compte Rendu $pName $activeDateLabel")
+                                                        onShowMessage("PDF $pName enregistré dans Téléchargements/CASACERAM & prêt à imprimer")
+                                                    } else {
+                                                        onShowMessage("Erreur génération PDF $pName")
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f).height(38.dp).testTag("cloture_pdf_print_${pName.lowercase()}"),
+                                            shape = RoundedCornerShape(9.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold),
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)
+                                        ) {
+                                            Icon(Icons.Default.Print, contentDescription = "Imprimer PDF $pName", modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text("PDF", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                coroutineScope.launch {
+                                                    val pdf = withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            DailyReportPdfGenerator.generatePartnerStoreDailyPdf(
+                                                                context = context,
+                                                                partnerName = pName,
+                                                                dateStr = targetDateFilter,
+                                                                storeInfo = storeInfo,
+                                                                allInvoices = invoices
+                                                            )
+                                                        }.getOrNull()
+                                                    }
+                                                    if (pdf != null) {
+                                                        DailyReportPdfGenerator.shareClosingFilesViaWhatsApp(
+                                                            context = context,
+                                                            files = listOf(pdf),
+                                                            mimeTypes = arrayOf("application/pdf"),
+                                                            phone213 = targetWaPhone,
+                                                            message = "📄 Compte Rendu $pName ($activeDateLabel) — $count bon(s) — CA : ${formatDa(ca)} — Reçu : ${formatDa(recu)}"
+                                                        )
+                                                        onShowMessage("PDF $pName sauvegardé & prêt au partage")
+                                                    } else {
+                                                        onShowMessage("Erreur génération PDF $pName")
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.height(38.dp).testTag("cloture_pdf_share_${pName.lowercase()}"),
+                                            shape = RoundedCornerShape(9.dp),
+                                            border = BorderStroke(1.1.dp, Emerald500),
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Icon(Icons.Default.Share, contentDescription = "Partager PDF $pName", tint = Emerald400, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Anti-Fraud Audit Card (Return Deductions & Sequential Invoice Gaps)
             val hasAntiFraudAlerts = summary.returnDeductionAudits.isNotEmpty() || summary.sequenceGaps.isNotEmpty()
             Surface(

@@ -19,9 +19,14 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import androidx.core.content.FileProvider
+import com.example.data.model.Invoice
 import com.example.data.model.StoreInfo
 import com.example.data.model.formatDa
 import com.example.data.model.formatM2
+import com.example.data.model.isPlintheCartonDimension
+import com.example.data.model.isSoldByBag
+import com.example.data.model.isTile120x60
+import com.example.util.DailyClosingReportEngine
 import com.example.util.SalesBreakdownSummary
 import java.io.File
 import java.io.FileOutputStream
@@ -461,5 +466,276 @@ object DailyReportPdfGenerator {
                 }
             }
         }.getOrDefault(false)
+    }
+
+    /**
+     * Minimalist, ink-saving, multi-page A4 PDF Compte Rendu for a partner store client (e.g. Ihab or Zohir):
+     * Lists every invoice of the day sequentially (Bon N° 1, Bon N° 2, ...) with its sold articles,
+     * date, total, and amount received, plus the day's Chiffre d'Affaires summary.
+     */
+    fun generatePartnerStoreDailyPdf(
+        context: Context,
+        partnerName: String,
+        dateStr: String,
+        storeInfo: StoreInfo,
+        allInvoices: List<Invoice>
+    ): File {
+        val dir = File(context.filesDir, CLOTURE_DOCS_DIR).apply { mkdirs() }
+        val cleanPartner = partnerName.trim().ifBlank { "Client" }
+        val partnerKey = cleanPartner.lowercase()
+        val safePartner = cleanPartner.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val safeDate = dateStr.ifBlank { DailyClosingReportEngine.todayDateStr() }
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val targetFile = File(dir, "Compte_Rendu_${safePartner}_$safeDate.pdf")
+
+        val matchedInvoices = allInvoices
+            .filter { inv ->
+                inv.isRealSale &&
+                    (dateStr.isBlank() || inv.date.startsWith(dateStr)) &&
+                    (inv.client.nom.lowercase().contains(partnerKey) ||
+                        inv.destination.lowercase().contains(partnerKey))
+            }
+            .sortedBy { it.date }
+
+        val totalCa = matchedInvoices.sumOf { it.totalNet }
+        val totalRecu = matchedInvoices.sumOf { it.montantPaye }
+        val totalReste = matchedInvoices.sumOf { it.resteAPayer.coerceAtLeast(0.0) }
+
+        val doc = PdfDocument()
+        try {
+            val pageW = 595
+            val pageH = 842
+            val margin = 32f
+            val contentW = pageW - margin * 2
+            var pageNum = 1
+            var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+            var canvas = page.canvas
+            canvas.drawColor(Color.WHITE)
+            var y = margin + 12f
+
+            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_BLACK
+                textSize = 15f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_GRAY
+                textSize = 9.5f
+            }
+            val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_BLACK
+                textSize = 10.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_DARK
+                textSize = 9f
+            }
+            val bodyBoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_BLACK
+                textSize = 9f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_GRAY
+                textSize = 8.2f
+            }
+            val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#D4D4D8")
+                strokeWidth = 0.8f
+            }
+            val darkLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_BLACK
+                strokeWidth = 1.2f
+            }
+            val lightBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#F4F4F5")
+                style = Paint.Style.FILL
+            }
+            val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#27272A")
+                style = Paint.Style.STROKE
+                strokeWidth = 0.9f
+            }
+
+            fun drawRight(text: String, rightX: Float, baselineY: Float, paint: Paint) {
+                val w = paint.measureText(text)
+                canvas.drawText(text, rightX - w, baselineY, paint)
+            }
+
+            fun ensureSpace(needed: Float) {
+                if (y + needed > pageH - margin - 20f) {
+                    // Page footer
+                    drawRight("Page $pageNum", pageW - margin, pageH - 18f, smallPaint)
+                    doc.finishPage(page)
+                    pageNum++
+                    page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                    canvas = page.canvas
+                    canvas.drawColor(Color.WHITE)
+                    y = margin + 12f
+                    canvas.drawText("COMPTE RENDU — ${cleanPartner.uppercase()} (${dateStr.ifBlank { "Complet" }}) — suite", margin, y, smallPaint)
+                    y += 14f
+                    canvas.drawLine(margin, y, pageW - margin, y, linePaint)
+                    y += 12f
+                }
+            }
+
+            // Minimalist Header
+            canvas.drawText("COMPTE RENDU JOURNALIER — ${cleanPartner.uppercase()}", margin, y, titlePaint)
+            val displayDate = if (dateStr.length == 10 && dateStr[4] == '-') {
+                "${dateStr.substring(8, 10)}/${dateStr.substring(5, 7)}/${dateStr.substring(0, 4)}"
+            } else {
+                dateStr.ifBlank { "Toutes dates" }
+            }
+            drawRight("Date : $displayDate", pageW - margin, y, sectionPaint)
+            y += 14f
+            canvas.drawText(
+                "${storeInfo.nom.ifBlank { "CASACERAM" }}${if (storeInfo.tel.isNotBlank()) "  •  Tél : ${storeInfo.tel}" else ""}",
+                margin,
+                y,
+                subPaint
+            )
+            drawRight("${matchedInvoices.size} bon(s) / facture(s)", pageW - margin, y, subPaint)
+            y += 8f
+            canvas.drawLine(margin, y, pageW - margin, y, darkLinePaint)
+            y += 14f
+
+            // Minimalist Top KPI Summary Box
+            val kpiRect = RectF(margin, y, pageW - margin, y + 40f)
+            canvas.drawRect(kpiRect, lightBgPaint)
+            canvas.drawRect(kpiRect, boxStrokePaint)
+            val colW = contentW / 3f
+            canvas.drawText("CHIFFRE D'AFFAIRES", margin + 10f, y + 14f, smallPaint)
+            canvas.drawText(formatDa(totalCa), margin + 10f, y + 30f, titlePaint.apply { textSize = 12.5f })
+            canvas.drawText("MONTANT REÇU", margin + colW + 10f, y + 14f, smallPaint)
+            canvas.drawText(formatDa(totalRecu), margin + colW + 10f, y + 30f, titlePaint)
+            canvas.drawText("RESTE À PAYER", margin + colW * 2f + 10f, y + 14f, smallPaint)
+            canvas.drawText(formatDa(totalReste), margin + colW * 2f + 10f, y + 30f, titlePaint)
+            titlePaint.textSize = 15f
+            y += 54f
+
+            if (matchedInvoices.isEmpty()) {
+                canvas.drawText("Aucune facture enregistrée pour « $cleanPartner » à cette date.", margin, y + 10f, bodyPaint)
+                y += 28f
+            } else {
+                matchedInvoices.forEachIndexed { idx, inv ->
+                    val bonNum = idx + 1
+                    ensureSpace(72f)
+
+                    // Bon Header Strip
+                    val hdrRect = RectF(margin, y, pageW - margin, y + 20f)
+                    canvas.drawRect(hdrRect, lightBgPaint)
+                    canvas.drawLine(margin, y, pageW - margin, y, darkLinePaint)
+                    val timePart = if (inv.date.length >= 16) inv.date.substring(11, 16) else ""
+                    val datePart = if (inv.date.length >= 10) {
+                        "${inv.date.substring(8, 10)}/${inv.date.substring(5, 7)}/${inv.date.substring(0, 4)}"
+                    } else inv.date
+                    canvas.drawText(
+                        "BON N° $bonNum  —  Réf #${inv.reference}  •  $datePart${if (timePart.isNotBlank()) " $timePart" else ""}",
+                        margin + 6f,
+                        y + 13.5f,
+                        sectionPaint
+                    )
+                    drawRight(
+                        "Reçu : ${formatDa(inv.montantPaye)} / ${formatDa(inv.totalNet)}",
+                        pageW - margin - 6f,
+                        y + 13.5f,
+                        bodyBoldPaint
+                    )
+                    y += 25f
+
+                    // Column headings
+                    val colQtyX = margin + contentW * 0.58f
+                    val colPuX = margin + contentW * 0.78f
+                    val colTotX = pageW - margin - 4f
+                    canvas.drawText("Article vendu", margin + 4f, y, smallPaint)
+                    drawRight("Qté", colQtyX, y, smallPaint)
+                    drawRight("P.U.", colPuX, y, smallPaint)
+                    drawRight("Total", colTotX, y, smallPaint)
+                    y += 4f
+                    canvas.drawLine(margin, y, pageW - margin, y, linePaint)
+                    y += 11f
+
+                    // Articles
+                    inv.articles.forEach { a ->
+                        ensureSpace(16f)
+                        val is120 = isTile120x60(a.dimension)
+                        val isPlintheCrt = isPlintheCartonDimension(a.dimension)
+                        val unitShort = if (isSoldByBag(a.name)) "sac" else "pc"
+                        val qtyStr = when {
+                            isPlintheCrt -> "${a.cartons} crt"
+                            is120 || (a.isSoldByPiece && a.cartons == 0) -> "${a.pieces.coerceAtLeast(a.cartons)} $unitShort"
+                            a.isSoldByPiece -> "${a.cartons} crt +${a.pieces}p"
+                            else -> "${a.cartons} crt (${formatM2(a.m2Total)} m²)"
+                        }
+                        val label = buildString {
+                            append(a.name)
+                            if (a.dimension.isNotBlank()) append(" (${a.dimension})")
+                            if (a.usine.isNotBlank()) append(" • ${a.usine}")
+                        }.take(52)
+                        canvas.drawText(label, margin + 4f, y, bodyPaint)
+                        drawRight(qtyStr, colQtyX, y, bodyPaint)
+                        drawRight(formatDa(if (a.isSoldByPiece && a.prixPiece > 0) a.prixPiece else a.prixUnitaire), colPuX, y, bodyPaint)
+                        drawRight(formatDa(a.sousTotal), colTotX, y, bodyBoldPaint)
+                        y += 13f
+                    }
+                    inv.lignesLibres.forEach { l ->
+                        ensureSpace(16f)
+                        canvas.drawText(l.designation.take(52), margin + 4f, y, bodyPaint)
+                        drawRight("${formatM2(l.quantite)} ${l.unite}", colQtyX, y, bodyPaint)
+                        drawRight(formatDa(l.prixUnitaire), colPuX, y, bodyPaint)
+                        drawRight(formatDa(l.sousTotal), colTotX, y, bodyBoldPaint)
+                        y += 13f
+                    }
+
+                    // Per-Bon Footer Summary
+                    ensureSpace(22f)
+                    canvas.drawLine(margin, y - 3f, pageW - margin, y - 3f, linePaint)
+                    val resteStr = if (inv.resteAPayer > 0.01) "   •   Reste : ${formatDa(inv.resteAPayer)}" else ""
+                    val remiseStr = if (inv.remise > 0.01) "   •   Remise : -${formatDa(inv.remise)}" else ""
+                    canvas.drawText(
+                        "Mode : ${inv.modePaiement} (${inv.statut})$remiseStr$resteStr",
+                        margin + 4f,
+                        y + 8f,
+                        smallPaint
+                    )
+                    drawRight(
+                        "Total Bon : ${formatDa(inv.totalNet)}  |  Reçu : ${formatDa(inv.montantPaye)}",
+                        pageW - margin - 4f,
+                        y + 8f,
+                        bodyBoldPaint
+                    )
+                    y += 22f
+                }
+
+                // Grand Total Box at end
+                ensureSpace(64f)
+                canvas.drawLine(margin, y, pageW - margin, y, darkLinePaint)
+                y += 16f
+                canvas.drawText("RÉCAPITULATIF FIN DE JOURNÉE — ${cleanPartner.uppercase()}", margin, y, sectionPaint)
+                y += 14f
+                canvas.drawText("Nombre de bons : ${matchedInvoices.size}", margin, y, bodyPaint)
+                drawRight("Chiffre d'Affaires du jour : ${formatDa(totalCa)}", pageW - margin, y, sectionPaint)
+                y += 14f
+                canvas.drawText("Date : $displayDate", margin, y, bodyPaint)
+                drawRight("Total Montant Reçu : ${formatDa(totalRecu)}", pageW - margin, y, sectionPaint)
+                if (totalReste > 0.01) {
+                    y += 14f
+                    drawRight("Total Reste à Payer : ${formatDa(totalReste)}", pageW - margin, y, bodyBoldPaint)
+                }
+            }
+
+            drawRight("Page $pageNum", pageW - margin, pageH - 18f, smallPaint)
+            doc.finishPage(page)
+            FileOutputStream(targetFile).use { out -> doc.writeTo(out) }
+        } finally {
+            runCatching { doc.close() }
+        }
+
+        // Also save directly into public Downloads/CASACERAM so it is permanently saved
+        runCatching {
+            DailyClosingReportEngine.saveFileToPublicDownloads(context, targetFile, "application/pdf")
+        }
+        return targetFile
     }
 }
