@@ -224,14 +224,14 @@ fun SmartTileCalculatorSheet(
     val rawDim = editingCartItem?.dimension ?: product?.dimension ?: ""
     val is120x60Tile = isTile120x60(rawDim)
     val isPieceEligibleTile = isPieceEligibleTileDimension(rawDim)
-    val is8x60Plinthe = com.example.data.model.isPlintheDimension(rawDim)
-    val is8x45Plinthe = false
+    val is8x45Plinthe = com.example.data.model.isPlinthe8x45(rawDim)
+    val is8x60Plinthe = com.example.data.model.isPlintheDimension(rawDim) && !is8x45Plinthe
 
     var activeUnit by remember(product?.id, editingCartItem?.id) {
         val initial = when {
-            is8x60Plinthe -> "piece"
+            is8x45Plinthe -> "carton"
+            is8x60Plinthe || is120x60Tile -> "piece"
             editingCartItem != null -> editingCartItem.pricingUnit
-            is120x60Tile -> product?.pricingUnit?.takeIf { it == "piece" || it == "carton" } ?: "piece"
             isPieceEligibleTile -> product?.pricingUnit?.takeIf { it == "piece" || it == "carton" } ?: "carton"
             product != null -> product.pricingUnit
             else -> "carton"
@@ -275,8 +275,8 @@ fun SmartTileCalculatorSheet(
     val oneTimeParsedM2 = colisageM2Str.trim().replace(',', '.').toDoubleOrNull() ?: 0.0
     val isOneTimePieceMode = isOneTimeProduct && oneTimePieceToggle
     val isOneTimeExactM2 = isOneTimeProduct && !isOneTimePieceMode && (oneTimeParsedM2 <= 0.0 || kotlin.math.abs(oneTimeParsedM2 - 1.0) < 0.0001)
-    val isTilePieceMode = isPieceEligibleTile && activeUnit == "piece" && !isOneTimeProduct
-    val isCatalogPieceOnlyMode = !isOneTimeProduct && (is8x60Plinthe || isTilePieceMode || (activeUnit == "piece" && !isPieceEligibleTile)) && !is8x45Plinthe
+    val isTilePieceMode = (is120x60Tile || (isPieceEligibleTile && activeUnit == "piece")) && !isOneTimeProduct
+    val isCatalogPieceOnlyMode = !isOneTimeProduct && (is120x60Tile || is8x60Plinthe || isTilePieceMode || (activeUnit == "piece" && !isPieceEligibleTile)) && !is8x45Plinthe
     val isPieceOnlyMode = isOneTimePieceMode || isCatalogPieceOnlyMode
 
     // Unified Quantity + Dual Interpretation (Surface m² vs Direct Cartons)
@@ -322,7 +322,7 @@ fun SmartTileCalculatorSheet(
         mutableIntStateOf(initialLoose)
     }
 
-    val internalPcs = (editingCartItem?.pcs ?: product?.pcs ?: if (is120x60Tile) 2 else 4).coerceAtLeast(1)
+    val internalPcs = if (is120x60Tile) 1 else (editingCartItem?.pcs ?: product?.pcs ?: 4).coerceAtLeast(1)
     val initM2Price = when {
         isOneTimeProduct && editingCartItem != null && editingCartItem.isSoldByPiece && editingCartItem.prixPiece > 0.0 ->
             editingCartItem.prixPiece
@@ -1252,8 +1252,8 @@ fun SmartTileCalculatorSheet(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            // Dual-Unit Switch for 120×60, 80×80, and 45×90 catalog tiles
-                            if (isPieceEligibleTile && !isOneTimeProduct) {
+                            // Dual-Unit Switch for 80×80 and 45×90 catalog tiles (120/60 is strictly piece-only!)
+                            if (isPieceEligibleTile && !is120x60Tile && !isOneTimeProduct) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

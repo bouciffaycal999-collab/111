@@ -8,6 +8,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,20 +20,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -48,7 +51,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,23 +63,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.CaisseMovement
 import com.example.data.model.Customer
 import com.example.data.model.Invoice
 import com.example.data.model.PosSeeds
 import com.example.data.model.StoreInfo
 import com.example.data.model.Supplier
-import com.example.data.model.SupplierArrivalLine
 import com.example.data.model.SupplierMovement
-import com.example.data.model.TileProduct
+import com.example.data.model.SupplierOperationReceipt
 import com.example.data.model.VersementReceipt
 import com.example.data.model.formatDa
+import com.example.data.model.formatM2
+import com.example.data.model.isTile120x60
 import com.example.data.model.toDzWhatsAppDigits
 import com.example.ui.components.ClearableOutlinedTextField
 import com.example.ui.components.NonImeNumericKeypad
 import com.example.ui.components.NumericDisplayField
+import com.example.ui.components.SupplierStatementGenerator
 import com.example.ui.components.applyKeypadInput
 import com.example.ui.components.applyKeypadQuickDelta
 import com.example.ui.components.openWhatsApp
@@ -82,8 +92,10 @@ import com.example.ui.theme.Amber300
 import com.example.ui.theme.Amber500
 import com.example.ui.theme.Amber950
 import com.example.ui.theme.BannerGold
+import com.example.ui.theme.Cyan300
 import com.example.ui.theme.Cyan400
 import com.example.ui.theme.Cyan500
+import com.example.ui.theme.Cyan950
 import com.example.ui.theme.Emerald300
 import com.example.ui.theme.Emerald400
 import com.example.ui.theme.Emerald500
@@ -91,19 +103,30 @@ import com.example.ui.theme.Emerald950
 import com.example.ui.theme.Navy950
 import com.example.ui.theme.OnDark
 import com.example.ui.theme.OnGold
+import com.example.ui.theme.PosNumericTextStyle
 import com.example.ui.theme.Purple300
 import com.example.ui.theme.Purple950
 import com.example.ui.theme.Rose400
 import com.example.ui.theme.Rose500
 import com.example.ui.theme.Rose950
 import com.example.ui.theme.Slate100
+import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
 import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate800
 import com.example.ui.theme.Slate850
 import com.example.ui.theme.Slate900
 import com.example.ui.theme.Slate950
+import java.io.File
 import java.util.UUID
+
+private data class ClientJournalEntry(
+    val date: String,
+    val title: String,
+    val detail: String,
+    val amountText: String,
+    val color: Color
+)
 
 @Composable
 fun CustomersScreen(
@@ -113,41 +136,98 @@ fun CustomersScreen(
     onDeleteCustomer: ((String) -> Unit)? = null,
     onToggleFavorite: ((String) -> Unit)? = null,
     invoices: List<Invoice> = emptyList(),
+    caisseMovements: List<CaisseMovement> = emptyList(),
+    onPreviewInvoice: ((Invoice) -> Unit)? = null,
     lastVersementReceipt: VersementReceipt? = null,
     storeInfo: StoreInfo = PosSeeds.DEFAULT_STORE_INFO,
     onDismissVersementReceipt: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
+    var onlyFavorites by remember { mutableStateOf(false) }
     var repayTarget by remember { mutableStateOf<Customer?>(null) }
+    var dossierCustomerId by remember { mutableStateOf<String?>(null) }
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
     var deleteConfirmCustomer by remember { mutableStateOf<Customer?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
 
-    val filtered = remember(customers, search) {
+    val invoicesByCustomer = remember(invoices, customers) {
+        val nameToId = customers.associate { it.nom.trim().lowercase() to it.id }
+        val map = mutableMapOf<String, MutableList<Invoice>>()
+        invoices.forEach { inv ->
+            val key = inv.client.id?.takeIf { it.isNotBlank() }
+                ?: nameToId[inv.client.nom.trim().lowercase()]
+            if (!key.isNullOrBlank()) {
+                map.getOrPut(key) { mutableListOf() }.add(inv)
+            }
+        }
+        map.mapValues { (_, list) -> list.sortedByDescending { it.date } }
+    }
+
+    val liveSoldeByCustomer = remember(customers, invoicesByCustomer) {
+        customers.associate { c ->
+            val realSales = invoicesByCustomer[c.id].orEmpty().filter { it.isRealSale }
+            val invoiceReste = realSales.sumOf { it.resteAPayer.coerceAtLeast(0.0) }
+            c.id to maxOf(c.dette.coerceAtLeast(0.0), invoiceReste)
+        }
+    }
+
+    val filtered = remember(customers, search, onlyFavorites) {
         val q = search.trim().lowercase()
         customers
-            .filter { q.isEmpty() || it.nom.lowercase().contains(q) || it.tel.contains(q) }
+            .filter {
+                (!onlyFavorites || it.isFavorite) &&
+                    (q.isEmpty() || it.nom.lowercase().contains(q) || it.tel.contains(q))
+            }
             .sortedWith(compareByDescending<Customer> { it.isFavorite }.thenBy { it.nom.lowercase() })
+    }
+
+    val totalCreditsLive = remember(customers, liveSoldeByCustomer) {
+        customers.sumOf { liveSoldeByCustomer[it.id] ?: it.dette }
     }
 
     Column(modifier = Modifier.fillMaxSize().background(Slate950)) {
         Surface(color = Navy950) {
-            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text("Clients & Crédits", style = MaterialTheme.typography.titleLarge, color = OnDark, fontWeight = FontWeight.Black)
-                        Text("Total Crédits: ${formatDa(customers.sumOf { it.dette })}", style = MaterialTheme.typography.bodySmall, color = BannerGold, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "${customers.size} clients • Crédits: ${formatDa(totalCreditsLive)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BannerGold,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-                    Button(
-                        onClick = { showAddDialog = true },
-                        modifier = Modifier.height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Client", fontWeight = FontWeight.Black)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = { onlyFavorites = !onlyFavorites },
+                            modifier = Modifier.height(44.dp).testTag("customers_fav_filter_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, if (onlyFavorites) BannerGold else Slate700),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (onlyFavorites) Amber950 else Slate900
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (onlyFavorites) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = "Filtrer favoris",
+                                tint = if (onlyFavorites) BannerGold else Slate400,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Button(
+                            onClick = { showAddDialog = true },
+                            modifier = Modifier.height(44.dp).testTag("customers_add_btn"),
+                            colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Client", fontWeight = FontWeight.Black)
+                        }
                     }
                 }
                 ClearableOutlinedTextField(
@@ -160,119 +240,444 @@ fun CustomersScreen(
             }
         }
 
-        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(filtered, key = { it.id }) { c ->
-                Surface(shape = RoundedCornerShape(16.dp), color = Slate900, border = BorderStroke(1.5.dp, Slate800)) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val cols = if (maxWidth >= 640.dp) 3 else 2
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(cols),
+                contentPadding = PaddingValues(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize().testTag("customers_grid")
+            ) {
+                gridItems(filtered, key = { it.id }) { c ->
+                    val clientInvs = invoicesByCustomer[c.id].orEmpty()
+                    val realInvs = clientInvs.filter { it.isRealSale }
+                    val currentSolde = liveSoldeByCustomer[c.id] ?: c.dette
+                    val hasDebt = currentSolde > 0.01
+                    val tierLabel = c.tier.ifBlank { "Particulier" }
+                    val isPro = !tierLabel.equals("Particulier", ignoreCase = true)
+
+                    Surface(
+                        onClick = { dossierCustomerId = c.id },
+                        modifier = Modifier.fillMaxWidth().testTag("customer_card_${c.id}"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Slate900,
+                        border = BorderStroke(
+                            1.3.dp,
+                            when {
+                                c.isFavorite -> BannerGold.copy(alpha = 0.75f)
+                                hasDebt -> Rose500.copy(alpha = 0.7f)
+                                else -> Slate800
+                            }
+                        ),
+                        shadowElevation = 2.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            // Top Row: Favorite Star + Tier Badge
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isPro) Amber950 else Slate850,
+                                    border = BorderStroke(0.9.dp, if (isPro) Amber500 else Slate700)
                                 ) {
-                                    if (onToggleFavorite != null) {
-                                        IconButton(
-                                            onClick = { onToggleFavorite(c.id) },
-                                            modifier = Modifier.size(34.dp).testTag("customer_fav_btn_${c.id}")
-                                        ) {
-                                            Icon(
-                                                imageVector = if (c.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
-                                                contentDescription = if (c.isFavorite) "Retirer des favoris" else "Ajouter aux favoris",
-                                                tint = if (c.isFavorite) BannerGold else Slate400,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(c.nom, style = MaterialTheme.typography.titleMedium, color = Slate100, fontWeight = FontWeight.Black)
-                                    val tierLabel = c.tier.ifBlank { "Particulier" }
-                                    val isPro = !tierLabel.equals("Particulier", ignoreCase = true)
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = if (isPro) Amber950 else Slate850,
-                                        border = BorderStroke(1.dp, if (isPro) Amber500 else Slate700)
+                                    Text(
+                                        text = tierLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = if (isPro) Amber300 else Slate400,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (onToggleFavorite != null) {
+                                    IconButton(
+                                        onClick = { onToggleFavorite(c.id) },
+                                        modifier = Modifier.size(32.dp).testTag("customer_fav_btn_${c.id}")
                                     ) {
-                                        Text(
-                                            text = tierLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isPro) Amber300 else Slate400,
-                                            fontWeight = FontWeight.Black,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        Icon(
+                                            imageVector = if (c.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                                            contentDescription = if (c.isFavorite) "Retirer favori" else "Mettre en favori",
+                                            tint = if (c.isFavorite) BannerGold else Slate400,
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }
-                                Text("${c.tel} • ${c.adresse}", style = MaterialTheme.typography.bodySmall, color = Slate400)
-                                Text("Achats cumulés: ${formatDa(c.totalAchats)}", style = MaterialTheme.typography.labelMedium, color = Cyan400, fontWeight = FontWeight.Bold)
                             }
+
+                            // Name & Phone
+                            Text(
+                                text = c.nom,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Slate100,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = c.tel.ifBlank { "Sans tél" } + " • ${realInvs.size} bon(s)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate400,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            // Auto-calculated Balance Pill
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (c.dette > 0) Rose950 else Emerald950,
-                                border = BorderStroke(1.dp, if (c.dette > 0) Rose500 else Emerald500)
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (hasDebt) Rose950 else Emerald950,
+                                border = BorderStroke(1.dp, if (hasDebt) Rose500 else Emerald500),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = if (c.dette > 0) "Crédit: ${formatDa(c.dette)}" else "À jour",
+                                    text = if (hasDebt) "Solde : ${formatDa(currentSolde)}" else "À jour (0 DA)",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (c.dette > 0) Rose400 else Emerald300,
+                                    color = if (hasDebt) Rose400 else Emerald300,
                                     fontWeight = FontWeight.Black,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            // Quick actions inside tile
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (hasDebt) {
+                                    Button(
+                                        onClick = { repayTarget = c },
+                                        modifier = Modifier.weight(1f).height(34.dp).testTag("customer_pay_btn_${c.id}"),
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark),
+                                        contentPadding = PaddingValues(horizontal = 4.dp)
+                                    ) {
+                                        Text("Verser", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, maxLines = 1)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { dossierCustomerId = c.id },
+                                    modifier = Modifier.weight(1f).height(34.dp).testTag("customer_dossier_btn_${c.id}"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, Cyan500),
+                                    contentPadding = PaddingValues(horizontal = 4.dp)
+                                ) {
+                                    Text("Dossier", style = MaterialTheme.typography.labelSmall, color = Cyan400, fontWeight = FontWeight.Black, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Client Dossier Dialog (Grouped Invoices, Purchased Articles, Transaction Ledger)
+    val dossierCustomer = remember(dossierCustomerId, customers) {
+        dossierCustomerId?.let { id -> customers.firstOrNull { it.id == id } }
+    }
+    if (dossierCustomer != null) {
+        BackHandler { dossierCustomerId = null }
+        val clientInvoices = invoicesByCustomer[dossierCustomer.id].orEmpty()
+        val realSales = clientInvoices.filter { it.isRealSale }
+        val liveSolde = liveSoldeByCustomer[dossierCustomer.id] ?: dossierCustomer.dette
+        val totalAchatsLive = maxOf(dossierCustomer.totalAchats, realSales.sumOf { it.totalNet })
+        val clientVersements = remember(caisseMovements, dossierCustomer.nom) {
+            val lowerNom = dossierCustomer.nom.trim().lowercase()
+            caisseMovements.filter { m ->
+                (m.type == "versement" || m.motif.lowercase().contains("versement") || m.motif.lowercase().contains("remboursement")) &&
+                    m.motif.lowercase().contains(lowerNom)
+            }.sortedByDescending { it.date }
+        }
+        var activeTab by remember(dossierCustomer.id) { mutableIntStateOf(0) } // 0=Bons, 1=Articles, 2=Journal
+
+        Dialog(
+            onDismissRequest = { dossierCustomerId = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 580.dp)
+                    .padding(12.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = Slate900,
+                border = BorderStroke(1.5.dp, Slate700)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Header
+                    Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = (if (dossierCustomer.isFavorite) "★ " else "") + dossierCustomer.nom,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = BannerGold,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${dossierCustomer.tel.ifBlank { "Sans tél" }} • ${dossierCustomer.adresse.ifBlank { dossierCustomer.tier }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Slate400,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        val c = dossierCustomer
+                                        dossierCustomerId = null
+                                        editingCustomer = c
+                                    },
+                                    modifier = Modifier.size(38.dp).testTag("customer_edit_btn_${dossierCustomer.id}")
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Modifier client", tint = Cyan400, modifier = Modifier.size(19.dp))
+                                }
+                                if (onDeleteCustomer != null) {
+                                    IconButton(
+                                        onClick = {
+                                            val c = dossierCustomer
+                                            dossierCustomerId = null
+                                            deleteConfirmCustomer = c
+                                        },
+                                        modifier = Modifier.size(38.dp).testTag("customer_delete_btn_${dossierCustomer.id}")
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Supprimer client", tint = Rose400, modifier = Modifier.size(19.dp))
+                                    }
+                                }
+                                Button(
+                                    onClick = { dossierCustomerId = null },
+                                    modifier = Modifier.height(38.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark),
+                                    contentPadding = PaddingValues(horizontal = 10.dp)
+                                ) { Text("FERMER", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black) }
+                            }
+                        }
+                    }
+
+                    // Auto Solde & Stats Card
+                    Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text("Achats cumulés", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                Text(formatDa(totalAchatsLive), style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Cyan400)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Bons / Factures", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                Text("${clientInvoices.size}", style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Slate100)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Solde Actuel", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                Text(
+                                    text = if (liveSolde > 0.01) formatDa(liveSolde) else "0 DA",
+                                    style = PosNumericTextStyle.copy(fontSize = 16.sp),
+                                    color = if (liveSolde > 0.01) Rose400 else Emerald400
                                 )
                             }
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (c.dette > 0) {
-                                Button(
-                                    onClick = { repayTarget = c },
-                                    modifier = Modifier.weight(1.3f).height(48.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
-                                ) {
-                                    Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Versement", fontWeight = FontWeight.Black)
-                                }
-                                if (c.tel.isNotBlank()) {
-                                    val unpaidRefs = remember(invoices, c.id) {
-                                        invoices.filter { it.isRealSale && it.client.id == c.id && it.resteAPayer > 0.01 }
-                                            .sortedBy { it.date }
-                                            .map { "${it.reference} (${formatDa(it.resteAPayer)})" }
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            val reminderMsg = buildCreditReminderWhatsAppMessage(c, unpaidRefs, storeInfo)
-                                            openWhatsApp(context, toDzWhatsAppDigits(c.tel), reminderMsg)
-                                        },
-                                        modifier = Modifier.weight(1f).height(48.dp).testTag("customer_credit_reminder_btn_${c.id}"),
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.5.dp, Amber500)
-                                    ) {
-                                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Amber300, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Rappel WA", color = Amber300, fontWeight = FontWeight.Black)
-                                    }
-                                }
-                            } else if (c.tel.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = { openWhatsApp(context, toDzWhatsAppDigits(c.tel), "Bonjour ${c.nom}, message de ${storeInfo.nom.ifBlank { "CASACERAM" }}.") },
-                                    modifier = Modifier.weight(1f).height(48.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.5.dp, Emerald500)
-                                ) {
-                                    Icon(Icons.Default.Share, contentDescription = null, tint = Emerald400, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("WhatsApp", color = Emerald400, fontWeight = FontWeight.Black)
-                                }
-                            }
-                            IconButton(
-                                onClick = { editingCustomer = c },
-                                modifier = Modifier.size(44.dp).testTag("customer_edit_btn_${c.id}")
+                    }
+
+                    // Quick Action Buttons (Versement + Rappel WA / WhatsApp)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (liveSolde > 0.01) {
+                            Button(
+                                onClick = {
+                                    val c = dossierCustomer
+                                    dossierCustomerId = null
+                                    repayTarget = c
+                                },
+                                modifier = Modifier.weight(1.2f).height(44.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = "Modifier client", tint = Cyan400, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Versement", fontWeight = FontWeight.Black)
                             }
-                            if (onDeleteCustomer != null) {
-                                IconButton(
-                                    onClick = { deleteConfirmCustomer = c },
-                                    modifier = Modifier.size(44.dp).testTag("customer_delete_btn_${c.id}")
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Supprimer client", tint = Rose400, modifier = Modifier.size(20.dp))
+                        }
+                        if (dossierCustomer.tel.isNotBlank()) {
+                            val unpaidRefs = realSales.filter { it.resteAPayer > 0.01 }.map { "${it.reference} (${formatDa(it.resteAPayer)})" }
+                            OutlinedButton(
+                                onClick = {
+                                    val msg = if (liveSolde > 0.01) {
+                                        buildCreditReminderWhatsAppMessage(dossierCustomer.copy(dette = liveSolde), unpaidRefs, storeInfo)
+                                    } else {
+                                        "Bonjour ${dossierCustomer.nom}, message de ${storeInfo.nom.ifBlank { "CASACERAM" }}."
+                                    }
+                                    openWhatsApp(context, toDzWhatsAppDigits(dossierCustomer.tel), msg)
+                                },
+                                modifier = Modifier.weight(1f).height(44.dp).testTag("customer_credit_reminder_btn_${dossierCustomer.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.3.dp, if (liveSolde > 0.01) Amber500 else Emerald500)
+                            ) {
+                                Icon(
+                                    imageVector = if (liveSolde > 0.01) Icons.Default.NotificationsActive else Icons.Default.Share,
+                                    contentDescription = null,
+                                    tint = if (liveSolde > 0.01) Amber300 else Emerald400,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (liveSolde > 0.01) "Rappel WA" else "WhatsApp",
+                                    color = if (liveSolde > 0.01) Amber300 else Emerald400,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                    }
+
+                    // 3 Tabs: Bons/Factures | Articles Achetés | Journal
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Bons (${clientInvoices.size})", "Articles", "Journal").forEachIndexed { idx, label ->
+                            val selected = activeTab == idx
+                            Button(
+                                onClick = { activeTab = idx },
+                                modifier = Modifier.weight(1f).height(38.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (selected) Cyan500 else Slate850,
+                                    contentColor = if (selected) OnGold else Slate200
+                                ),
+                                contentPadding = PaddingValues(horizontal = 4.dp)
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, maxLines = 1)
+                            }
+                        }
+                    }
+
+                    // Tab Body
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(290.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        when (activeTab) {
+                            0 -> {
+                                if (clientInvoices.isEmpty()) {
+                                    Text("Aucune facture ou bon pour ce client.", color = Slate400, style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    clientInvoices.forEach { inv ->
+                                        Surface(
+                                            onClick = {
+                                                if (onPreviewInvoice != null) {
+                                                    dossierCustomerId = null
+                                                    onPreviewInvoice(inv)
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Slate950,
+                                            border = BorderStroke(1.dp, if (inv.resteAPayer > 0.01) Rose500.copy(alpha = 0.6f) else Slate800)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("#${inv.reference} • ${inv.statut}", style = MaterialTheme.typography.labelMedium, color = BannerGold, fontWeight = FontWeight.Black)
+                                                    Text("${inv.date.take(10)} • ${inv.articles.size + inv.lignesLibres.size} art. • Payé: ${formatDa(inv.montantPaye)}", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                                }
+                                                Column(horizontalAlignment = Alignment.End) {
+                                                    Text(formatDa(inv.totalNet), style = PosNumericTextStyle.copy(fontSize = 13.5.sp), color = Slate100)
+                                                    if (inv.resteAPayer > 0.01) {
+                                                        Text("Reste ${formatDa(inv.resteAPayer)}", style = MaterialTheme.typography.labelSmall, color = Rose400, fontWeight = FontWeight.Black)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            1 -> {
+                                val purchasedItems = remember(clientInvoices) {
+                                    clientInvoices.flatMap { inv ->
+                                        val regular = inv.articles.map { a ->
+                                            val qtyTxt = if (isTile120x60(a.dimension) || (a.isSoldByPiece && a.cartons == 0)) {
+                                                "${a.pieces.coerceAtLeast(a.cartons)} pc"
+                                            } else {
+                                                "${a.cartons} crt (${formatM2(a.m2Total)} m²)"
+                                            }
+                                            Triple("${a.name} (${a.dimension})", "${inv.date.take(10)} • #${inv.reference} • $qtyTxt", a.sousTotal)
+                                        }
+                                        val free = inv.lignesLibres.map { l ->
+                                            Triple(l.designation, "${inv.date.take(10)} • #${inv.reference} • ${formatM2(l.quantite)} ${l.unite}", l.sousTotal)
+                                        }
+                                        regular + free
+                                    }
+                                }
+                                if (purchasedItems.isEmpty()) {
+                                    Text("Aucun article acheté enregistré.", color = Slate400, style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    purchasedItems.forEach { (title, sub, amt) ->
+                                        Surface(shape = RoundedCornerShape(10.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
+                                            Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(title, style = MaterialTheme.typography.labelMedium, color = Slate100, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                    Text(sub, style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                                }
+                                                Text(formatDa(amt), style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Cyan400)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                val journal = remember(clientInvoices, clientVersements) {
+                                    val salesEntries = clientInvoices.map { inv ->
+                                        ClientJournalEntry(
+                                            date = inv.date,
+                                            title = "${if (inv.isDevis) "Devis" else if (inv.isAvoir) "Avoir" else "Facture"} #${inv.reference}",
+                                            detail = "Net: ${formatDa(inv.totalNet)} • Payé: ${formatDa(inv.montantPaye)} • Reste: ${formatDa(inv.resteAPayer)}",
+                                            amountText = formatDa(inv.totalNet),
+                                            color = if (inv.resteAPayer > 0.01) Rose400 else Emerald400
+                                        )
+                                    }
+                                    val versEntries = clientVersements.map { m ->
+                                        ClientJournalEntry(
+                                            date = m.date,
+                                            title = "Versement / Règlement",
+                                            detail = "${m.motif} • ${m.auteur}",
+                                            amountText = "-${formatDa(m.montant)}",
+                                            color = Emerald400
+                                        )
+                                    }
+                                    (salesEntries + versEntries).sortedByDescending { it.date }
+                                }
+                                if (journal.isEmpty()) {
+                                    Text("Aucune transaction enregistrée.", color = Slate400, style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    journal.forEach { entry ->
+                                        Surface(shape = RoundedCornerShape(10.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
+                                            Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("${entry.date.take(10)} • ${entry.title}", style = MaterialTheme.typography.labelMedium, color = Slate100, fontWeight = FontWeight.Bold)
+                                                    Text(entry.detail, style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                                }
+                                                Text(entry.amountText, style = PosNumericTextStyle.copy(fontSize = 13.sp), color = entry.color)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -585,18 +990,34 @@ fun SuppliersScreen(
     onRecordVersement: (String, Double, String, String?) -> Unit,
     onRecordInvoice: (String, Double, String, String?) -> Unit,
     onRecordInvoiceWithPaid: ((String, Double, String, String?, Double) -> Unit)? = null,
-    products: List<TileProduct> = emptyList(),
-    onRecordArrivage: ((String, List<SupplierArrivalLine>, Double, String?, String) -> Unit)? = null
+    storeInfo: StoreInfo = PosSeeds.DEFAULT_STORE_INFO,
+    lastSupplierReceipt: SupplierOperationReceipt? = null,
+    onDismissSupplierReceipt: () -> Unit = {},
+    onDownloadCumulativePdf: ((String?) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
     var versementTarget by remember { mutableStateOf<Supplier?>(null) }
     var factureTarget by remember { mutableStateOf<Supplier?>(null) }
-    var arrivageTarget by remember { mutableStateOf<Supplier?>(null) }
     var historyTarget by remember { mutableStateOf<Supplier?>(null) }
     var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
     var deleteConfirmSupplier by remember { mutableStateOf<Supplier?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var autoSharedReceiptId by remember { mutableStateOf<String?>(null) }
+
+    // Automatically send PNG receipt to WhatsApp whenever a new Versement or Chargement is recorded
+    LaunchedEffect(lastSupplierReceipt?.id) {
+        val rec = lastSupplierReceipt ?: return@LaunchedEffect
+        if (autoSharedReceiptId == rec.id) return@LaunchedEffect
+        autoSharedReceiptId = rec.id
+        val pngPath = rec.receiptPngPath
+        if (!pngPath.isNullOrBlank()) {
+            val f = File(pngPath)
+            if (f.exists()) {
+                SupplierStatementGenerator.shareSupplierReceiptPngToWhatsApp(context, f, storeInfo, rec)
+            }
+        }
+    }
 
     val filtered = remember(suppliers, search) {
         val q = search.trim().lowercase()
@@ -614,11 +1035,9 @@ fun SuppliersScreen(
         totalOwedByUs = totalOwedByUs,
         totalAdvances = totalAdvances,
         onShowAddDialog = { showAddDialog = true },
+        onDownloadCumulativePdf = onDownloadCumulativePdf,
         onVersement = { versementTarget = it },
         onFacture = { factureTarget = it },
-        onArrivage = if (onRecordArrivage != null && products.isNotEmpty()) {
-            { arrivageTarget = it }
-        } else null,
         onHistory = { historyTarget = it },
         onEditSupplier = { editingSupplier = it },
         onDeleteSupplier = if (onDeleteSupplier != null) {
@@ -627,16 +1046,127 @@ fun SuppliersScreen(
         context = context
     )
 
-    arrivageTarget?.let { sup ->
-        SupplierArrivageDialog(
-            supplier = sup,
-            products = products,
-            onDismiss = { arrivageTarget = null },
-            onConfirm = { lines, paidNow, blRef, note ->
-                onRecordArrivage?.invoke(sup.id, lines, paidNow, blRef, note)
-                arrivageTarget = null
+    // Confirmation & Quick Re-share Dialog after Versement / Chargement
+    lastSupplierReceipt?.let { rec ->
+        BackHandler { onDismissSupplierReceipt() }
+        val isVers = rec.type == "versement"
+        val prevLabel = when {
+            rec.ancienSolde < -0.01 -> "+${formatDa(-rec.ancienSolde)} (Avance)"
+            rec.ancienSolde > 0.01 -> "Dû ${formatDa(rec.ancienSolde)}"
+            else -> "0 DA (Soldé)"
+        }
+        val nextLabel = when {
+            rec.nouveauSolde < -0.01 -> "+${formatDa(-rec.nouveauSolde)} (Avance)"
+            rec.nouveauSolde > 0.01 -> "Dû ${formatDa(rec.nouveauSolde)}"
+            else -> "0 DA (Soldé)"
+        }
+        Dialog(
+            onDismissRequest = onDismissSupplierReceipt,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 500.dp)
+                    .padding(14.dp)
+                    .testTag("supplier_receipt_dialog"),
+                shape = RoundedCornerShape(22.dp),
+                color = Slate900,
+                border = BorderStroke(1.5.dp, if (isVers) Emerald500 else Rose500)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isVers) "Versement Enregistré ✓" else "Chargement Enregistré ✓",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (isVers) Emerald400 else Rose400,
+                                    fontWeight = FontWeight.Black
+                                )
+                                Text(
+                                    text = "${rec.supplierName} • Indépendant caisse",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Slate400
+                                )
+                            }
+                            Button(
+                                onClick = onDismissSupplierReceipt,
+                                modifier = Modifier.height(38.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
+                            ) { Text("FERMER", fontWeight = FontWeight.Black) }
+                        }
+                    }
+
+                    Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Montant :", color = Slate400, style = MaterialTheme.typography.bodySmall)
+                                Text(formatDa(rec.montant), color = if (isVers) Emerald400 else Rose400, style = PosNumericTextStyle.copy(fontSize = 16.sp))
+                            }
+                            if (rec.paidNow > 0.01) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Payé immédiat :", color = Slate400, style = MaterialTheme.typography.bodySmall)
+                                    Text(formatDa(rec.paidNow), color = Emerald400, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Ancien solde :", color = Slate400, style = MaterialTheme.typography.bodySmall)
+                                Text(prevLabel, color = Slate200, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Nouveau solde :", color = Slate400, style = MaterialTheme.typography.bodySmall)
+                                Text(nextLabel, color = BannerGold, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+                            }
+                            if (rec.note.isNotBlank()) {
+                                Text("Note : ${rec.note}", color = Cyan300, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    if (!rec.receiptPngPath.isNullOrBlank()) {
+                        Button(
+                            onClick = {
+                                val f = File(rec.receiptPngPath)
+                                if (f.exists()) {
+                                    SupplierStatementGenerator.shareSupplierReceiptPngToWhatsApp(context, f, storeInfo, rec)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("supplier_receipt_wa_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Envoyer Photo PNG WhatsApp", fontWeight = FontWeight.Black)
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            val pdfFile = rec.cumulativePdfPath?.let { File(it) }?.takeIf { it.exists() }
+                            if (pdfFile != null) {
+                                SupplierStatementGenerator.shareOrOpenCumulativePdf(context, pdfFile)
+                            } else {
+                                onDownloadCumulativePdf?.invoke(null)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("supplier_receipt_pdf_btn"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Télécharger / Ouvrir PDF Suivi Cumulatif", fontWeight = FontWeight.Black)
+                    }
+                }
             }
-        )
+        }
     }
 
     versementTarget?.let { sup ->
@@ -677,7 +1207,7 @@ fun SuppliersScreen(
 
     historyTarget?.let { sup ->
         BackHandler { historyTarget = null }
-        val supMoves = movements.filter { it.supplierId == sup.id }
+        val supMoves = movements.filter { it.supplierId == sup.id }.sortedByDescending { it.date }
         val totalChargements = supMoves.filter { it.type == "achat" }.sumOf { it.montant }.coerceAtLeast(sup.totalAchats)
         val totalVersements = supMoves.filter { it.type == "versement" }.sumOf { it.montant }
         val histBalanceText = when {
@@ -696,17 +1226,43 @@ fun SuppliersScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Historique — ${sup.nom}", style = MaterialTheme.typography.titleMedium, color = OnDark, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
-                            Button(
-                                onClick = { historyTarget = null },
-                                modifier = Modifier.height(42.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
-                            ) { Text("FERMER", fontWeight = FontWeight.Black) }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(sup.nom, style = MaterialTheme.typography.titleMedium, color = OnDark, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(sup.usineRepresentee.ifBlank { "Fournisseur" }, style = MaterialTheme.typography.labelSmall, color = Purple300)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        historyTarget = null
+                                        editingSupplier = sup
+                                    },
+                                    modifier = Modifier.size(38.dp).testTag("supplier_edit_btn_${sup.id}")
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Modifier fournisseur", tint = Cyan400, modifier = Modifier.size(19.dp))
+                                }
+                                if (onDeleteSupplier != null) {
+                                    IconButton(
+                                        onClick = {
+                                            historyTarget = null
+                                            deleteConfirmSupplier = sup
+                                        },
+                                        modifier = Modifier.size(38.dp).testTag("supplier_delete_btn_${sup.id}")
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Supprimer fournisseur", tint = Rose400, modifier = Modifier.size(19.dp))
+                                    }
+                                }
+                                Button(
+                                    onClick = { historyTarget = null },
+                                    modifier = Modifier.height(38.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark),
+                                    contentPadding = PaddingValues(horizontal = 10.dp)
+                                ) { Text("FERMER", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black) }
+                            }
                         }
                     }
                     Surface(
@@ -717,28 +1273,57 @@ fun SuppliersScreen(
                         Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Chargements: ${formatDa(totalChargements)}", style = MaterialTheme.typography.labelMedium, color = Rose400, fontWeight = FontWeight.Bold)
-                                Text("Payé: ${formatDa(totalVersements)}", style = MaterialTheme.typography.labelMedium, color = Emerald400, fontWeight = FontWeight.Bold)
+                                Text("Versé: ${formatDa(totalVersements)}", style = MaterialTheme.typography.labelMedium, color = Emerald400, fontWeight = FontWeight.Bold)
                             }
                             Text(histBalanceText, style = MaterialTheme.typography.titleSmall, color = histBalanceColor, fontWeight = FontWeight.Black)
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (onDownloadCumulativePdf != null) {
+                            Button(
+                                onClick = { onDownloadCumulativePdf(sup.id) },
+                                modifier = Modifier.weight(1f).height(42.dp).testTag("supplier_hist_pdf_btn_${sup.id}"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold)
+                            ) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("PDF Relevé", fontWeight = FontWeight.Black)
+                            }
+                        }
+                        if (sup.tel.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { openWhatsApp(context, toDzWhatsAppDigits(sup.tel), "Salam ${sup.nom}, CASACERAM.") },
+                                modifier = Modifier.weight(1f).height(42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.3.dp, Emerald500)
+                            ) {
+                                Text("WhatsApp", color = Emerald400, fontWeight = FontWeight.Black)
+                            }
                         }
                     }
                     if (supMoves.isEmpty()) {
                         Text("Aucun mouvement enregistré.", color = Slate400, style = MaterialTheme.typography.bodyMedium)
                     } else {
-                        Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             supMoves.forEach { m ->
                                 Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
-                                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(m.motif, style = MaterialTheme.typography.bodyMedium, color = Slate100, fontWeight = FontWeight.SemiBold)
+                                            Text(m.motif, style = MaterialTheme.typography.bodySmall, color = Slate100, fontWeight = FontWeight.SemiBold)
                                             val refPart = m.pieceJointeRef?.takeIf { it.isNotBlank() }?.let { " • BL: $it" } ?: ""
                                             Text("${m.date.take(10)} • ${m.auteur}$refPart", style = MaterialTheme.typography.labelSmall, color = Slate400)
                                         }
                                         Text(
                                             text = (if (m.type == "versement") "-" else "+") + formatDa(m.montant),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = if (m.type == "versement") Emerald400 else Rose400,
-                                            fontWeight = FontWeight.Black
+                                            style = PosNumericTextStyle.copy(fontSize = 13.5.sp),
+                                            color = if (m.type == "versement") Emerald400 else Rose400
                                         )
                                     }
                                 }
@@ -931,9 +1516,9 @@ private fun SuppliersScreenBody(
     totalOwedByUs: Double,
     totalAdvances: Double,
     onShowAddDialog: () -> Unit,
+    onDownloadCumulativePdf: ((String?) -> Unit)? = null,
     onVersement: (Supplier) -> Unit,
     onFacture: (Supplier) -> Unit,
-    onArrivage: ((Supplier) -> Unit)? = null,
     onHistory: (Supplier) -> Unit,
     onEditSupplier: (Supplier) -> Unit,
     onDeleteSupplier: ((Supplier) -> Unit)? = null,
@@ -950,22 +1535,43 @@ private fun SuppliersScreenBody(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Fournisseurs & Usines", style = MaterialTheme.typography.titleLarge, color = OnDark, fontWeight = FontWeight.Black)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Dettes: ${formatDa(totalOwedByUs)}", style = MaterialTheme.typography.labelMedium, color = Rose400, fontWeight = FontWeight.Black)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Dû: ${formatDa(totalOwedByUs)}", style = MaterialTheme.typography.labelMedium, color = Rose400, fontWeight = FontWeight.Black)
                             if (totalAdvances > 0.01) {
-                                Text("Pour vous: +${formatDa(totalAdvances)}", style = MaterialTheme.typography.labelMedium, color = Emerald400, fontWeight = FontWeight.Black)
+                                Text("Avance: +${formatDa(totalAdvances)}", style = MaterialTheme.typography.labelMedium, color = Emerald400, fontWeight = FontWeight.Black)
                             }
                         }
+                        Text(
+                            text = "Compte indépendant de la caisse journalière",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Cyan400
+                        )
                     }
-                    Button(
-                        onClick = onShowAddDialog,
-                        modifier = Modifier.height(46.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Fournisseur", fontWeight = FontWeight.Black)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (onDownloadCumulativePdf != null) {
+                            OutlinedButton(
+                                onClick = { onDownloadCumulativePdf(null) },
+                                modifier = Modifier.height(44.dp).testTag("suppliers_cumulative_pdf_btn"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.3.dp, Cyan500),
+                                contentPadding = PaddingValues(horizontal = 10.dp)
+                            ) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = "PDF Suivi", tint = Cyan400, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("PDF", color = Cyan400, fontWeight = FontWeight.Black)
+                            }
+                        }
+                        Button(
+                            onClick = onShowAddDialog,
+                            modifier = Modifier.height(44.dp).testTag("suppliers_add_btn"),
+                            colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Ajout", fontWeight = FontWeight.Black)
+                        }
                     }
                 }
                 ClearableOutlinedTextField(
@@ -978,129 +1584,127 @@ private fun SuppliersScreenBody(
             }
         }
 
-        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(filtered, key = { it.id }) { s ->
-                val isPositiveCredit = s.soldeDette < -0.01
-                val hasDebt = s.soldeDette > 0.01
-                val paidTotal = paidBySupplier[s.id] ?: (s.totalAchats - s.soldeDette).coerceAtLeast(0.0)
-                val badgeBg = when {
-                    isPositiveCredit -> Emerald950
-                    hasDebt -> Rose950
-                    else -> Slate850
-                }
-                val badgeBorder = when {
-                    isPositiveCredit -> Emerald500
-                    hasDebt -> Rose500
-                    else -> Slate700
-                }
-                val badgeTextColor = when {
-                    isPositiveCredit -> Emerald300
-                    hasDebt -> Rose400
-                    else -> Emerald300
-                }
-                val badgeText = when {
-                    isPositiveCredit -> "+${formatDa(-s.soldeDette)} (Pour vous)"
-                    hasDebt -> "Dû : ${formatDa(s.soldeDette)}"
-                    else -> "Soldé (0 DA)"
-                }
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val cols = if (maxWidth >= 640.dp) 3 else 2
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(cols),
+                contentPadding = PaddingValues(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize().testTag("suppliers_grid")
+            ) {
+                gridItems(filtered, key = { it.id }) { s ->
+                    val isPositiveCredit = s.soldeDette < -0.01
+                    val hasDebt = s.soldeDette > 0.01
+                    val paidTotal = paidBySupplier[s.id] ?: (s.totalAchats - s.soldeDette).coerceAtLeast(0.0)
+                    val badgeBg = when {
+                        isPositiveCredit -> Emerald950
+                        hasDebt -> Rose950
+                        else -> Slate850
+                    }
+                    val badgeBorder = when {
+                        isPositiveCredit -> Emerald500
+                        hasDebt -> Rose500
+                        else -> Slate700
+                    }
+                    val badgeTextColor = when {
+                        isPositiveCredit -> Emerald300
+                        hasDebt -> Rose400
+                        else -> Emerald300
+                    }
+                    val badgeText = when {
+                        isPositiveCredit -> "+${formatDa(-s.soldeDette)}"
+                        hasDebt -> "Dû: ${formatDa(s.soldeDette)}"
+                        else -> "Soldé (0 DA)"
+                    }
 
-                Surface(shape = RoundedCornerShape(16.dp), color = Slate900, border = BorderStroke(1.5.dp, Slate800)) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Surface(
+                        onClick = { onHistory(s) },
+                        modifier = Modifier.fillMaxWidth().testTag("supplier_card_${s.id}"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Slate900,
+                        border = BorderStroke(1.3.dp, if (hasDebt) Rose500.copy(alpha = 0.65f) else if (isPositiveCredit) Emerald500.copy(alpha = 0.65f) else Slate800),
+                        shadowElevation = 2.dp
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 if (s.usineRepresentee.isNotBlank()) {
                                     Surface(shape = RoundedCornerShape(6.dp), color = Purple950) {
-                                        Text(s.usineRepresentee, style = MaterialTheme.typography.labelSmall, color = Purple300, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                        Text(
+                                            text = s.usineRepresentee,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = Purple300,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
                                     }
-                                    Spacer(modifier = Modifier.height(4.dp))
                                 }
-                                Text(s.nom, style = MaterialTheme.typography.titleMedium, color = Slate100, fontWeight = FontWeight.Black)
-                                Text(
-                                    text = "Chargements: ${formatDa(s.totalAchats)} • Payé: ${formatDa(paidTotal)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Slate400
-                                )
+                                IconButton(
+                                    onClick = { onHistory(s) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.History, contentDescription = "Historique", tint = Cyan400, modifier = Modifier.size(17.dp))
+                                }
                             }
+
+                            Text(
+                                text = s.nom,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Slate100,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 color = badgeBg,
-                                border = BorderStroke(1.2.dp, badgeBorder),
-                                modifier = Modifier.testTag("supplier_balance_badge_${s.id}")
+                                border = BorderStroke(1.dp, badgeBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("supplier_balance_badge_${s.id}")
                             ) {
                                 Text(
                                     text = badgeText,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = badgeTextColor,
                                     fontWeight = FontWeight.Black,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { onVersement(s) },
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("supplier_versement_btn_${s.id}"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
-                            ) { Text("+ Versement", fontWeight = FontWeight.Black) }
-                            Button(
-                                onClick = { onFacture(s) },
-                                modifier = Modifier.weight(1f).height(48.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
-                            ) { Text("+ Chargement", fontWeight = FontWeight.Black) }
-                        }
-                        if (onArrivage != null) {
-                            Button(
-                                onClick = { onArrivage(s) },
-                                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("supplier_arrivage_btn_${s.id}"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold)
-                            ) {
-                                Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Bon d'Entrée / Arrivage Stock Usine", fontWeight = FontWeight.Black)
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = { onHistory(s) },
-                                modifier = Modifier.height(44.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.5.dp, Cyan500)
-                            ) {
-                                Icon(Icons.Default.History, contentDescription = null, tint = Cyan400, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Historique", color = Cyan400, fontWeight = FontWeight.Bold)
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (s.tel.isNotBlank()) {
-                                    OutlinedButton(
-                                        onClick = { openWhatsApp(context, toDzWhatsAppDigits(s.tel), "Salam ${s.nom}, CASACERAM Remchi.") },
-                                        modifier = Modifier.height(44.dp),
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.5.dp, Emerald500)
-                                    ) {
-                                        Text("WhatsApp", color = Emerald400, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { onEditSupplier(s) },
-                                    modifier = Modifier.size(44.dp).testTag("supplier_edit_btn_${s.id}")
+
+                            Text(
+                                text = "Chg: ${formatDa(s.totalAchats)} • Ver: ${formatDa(paidTotal)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = Slate400,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Button(
+                                    onClick = { onVersement(s) },
+                                    modifier = Modifier.weight(1f).height(36.dp).testTag("supplier_versement_btn_${s.id}"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark),
+                                    contentPadding = PaddingValues(horizontal = 3.dp)
                                 ) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Modifier fournisseur", tint = Cyan400, modifier = Modifier.size(20.dp))
+                                    Text("+ Vers.", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, maxLines = 1)
                                 }
-                                if (onDeleteSupplier != null) {
-                                    IconButton(
-                                        onClick = { onDeleteSupplier(s) },
-                                        modifier = Modifier.size(44.dp).testTag("supplier_delete_btn_${s.id}")
-                                    ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Supprimer fournisseur", tint = Rose400, modifier = Modifier.size(20.dp))
-                                    }
+                                Button(
+                                    onClick = { onFacture(s) },
+                                    modifier = Modifier.weight(1f).height(36.dp).testTag("supplier_chargement_btn_${s.id}"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark),
+                                    contentPadding = PaddingValues(horizontal = 3.dp)
+                                ) {
+                                    Text("+ Chg.", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, maxLines = 1)
                                 }
                             }
                         }

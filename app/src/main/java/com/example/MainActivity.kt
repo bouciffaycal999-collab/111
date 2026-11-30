@@ -883,6 +883,8 @@ private fun ActiveTabContent(
             onDeleteCustomer = { viewModel.deleteCustomer(it) },
             onToggleFavorite = { viewModel.toggleCustomerFavorite(it) },
             invoices = state.invoices,
+            caisseMovements = state.caisseMovements,
+            onPreviewInvoice = { viewModel.openInvoicePreview(it) },
             lastVersementReceipt = state.lastVersementReceipt,
             storeInfo = state.storeInfo,
             onDismissVersementReceipt = { viewModel.dismissVersementReceipt() }
@@ -896,9 +898,17 @@ private fun ActiveTabContent(
             onRecordVersement = { id, amt, motif, ref -> viewModel.recordSupplierVersement(id, amt, motif, ref) },
             onRecordInvoice = { id, amt, motif, ref -> viewModel.recordSupplierInvoice(id, amt, motif, ref) },
             onRecordInvoiceWithPaid = { id, amt, motif, ref, paidNow -> viewModel.recordSupplierInvoice(id, amt, motif, ref, paidNow) },
-            products = state.products,
-            onRecordArrivage = { id, lines, paidNow, blRef, note ->
-                viewModel.recordSupplierArrivage(id, lines, paidNow, blRef, note)
+            storeInfo = state.storeInfo,
+            lastSupplierReceipt = state.lastSupplierReceipt,
+            onDismissSupplierReceipt = { viewModel.dismissSupplierReceipt() },
+            onDownloadCumulativePdf = { filterSupplierId ->
+                viewModel.generateCumulativeSuppliersPdf(filterSupplierId) { pdfFile ->
+                    if (pdfFile != null) {
+                        com.example.ui.components.SupplierStatementGenerator.shareOrOpenCumulativePdf(tabContext, pdfFile)
+                    } else {
+                        viewModel.showMessage("Impossible de générer le PDF suivi fournisseurs")
+                    }
+                }
             }
         )
 

@@ -185,32 +185,33 @@ fun PrinterFriendlyInvoiceSummary(
             modifier = Modifier.padding(pad),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Executive 2-Column Header: [Left: Minimalist Logo + Store Info] | [Right: Doc Title / Ref / Date / Vendeur / Statut]
+            // Executive 3-Zone Header: [Left: Logo + Store Info] | [Middle: Doc Meta] | [Top-Right Corner: WA & GPS QR Codes]
             Surface(
                 shape = RoundedCornerShape(6.dp),
                 color = Color.White,
                 border = BorderStroke(1.2.dp, EcoBlack),
                 modifier = Modifier.testTag("invoice_compact_header")
             ) {
+                val waPhone = storeInfo.whatsappQrPhone.ifBlank { mainTel }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 9.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 7.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left: Generous Minimalist White-Bg Logo + CASACERAM Identity
+                    // Left: Minimalist White-Bg Logo + CASACERAM Identity
                     Row(
-                        modifier = Modifier.weight(1.25f),
+                        modifier = Modifier.weight(1.15f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val logoBmp = resolvedLogoBitmap
                         if (logoBmp != null) {
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
+                                shape = RoundedCornerShape(5.dp),
                                 color = Color.White,
-                                modifier = Modifier.size(if (compact) 46.dp else 54.dp)
+                                modifier = Modifier.size(if (compact) 40.dp else 46.dp)
                             ) {
                                 Image(
                                     bitmap = logoBmp,
@@ -222,28 +223,30 @@ fun PrinterFriendlyInvoiceSummary(
                                 )
                             }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.5.dp)) {
                             Text(
                                 text = storeInfo.nom.ifBlank { "CASACERAM" }.uppercase(),
                                 fontWeight = FontWeight.Black,
-                                fontSize = if (compact) 14.sp else 16.sp,
-                                lineHeight = 17.sp,
-                                color = EcoBlack
+                                fontSize = if (compact) 12.5.sp else 14.sp,
+                                lineHeight = 14.sp,
+                                color = EcoBlack,
+                                maxLines = 1
                             )
                             Text(
                                 text = cleanAddress,
-                                fontSize = 8.8.sp,
-                                lineHeight = 10.5.sp,
+                                fontSize = 7.8.sp,
+                                lineHeight = 9.5.sp,
                                 color = EcoDarkGray,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2
                             )
                             Text(
-                                text = if (!secondTel.isNullOrBlank()) "Tél : $mainTel • $secondTel" else "Tél : $mainTel",
-                                fontSize = 8.8.sp,
-                                lineHeight = 10.5.sp,
+                                text = if (!secondTel.isNullOrBlank()) "$mainTel • $secondTel" else mainTel,
+                                fontSize = 8.sp,
+                                lineHeight = 9.5.sp,
                                 color = EcoBlack,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
                             )
                         }
                     }
@@ -251,59 +254,123 @@ fun PrinterFriendlyInvoiceSummary(
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height(54.dp)
-                            .background(EcoBorderGray.copy(alpha = 0.6f))
+                            .height(50.dp)
+                            .background(EcoBorderGray.copy(alpha = 0.55f))
                     )
 
-                    // Right: Clean Document Metadata Stack
+                    // Center-Right: Clean Document Metadata Stack
                     Column(
                         modifier = Modifier.weight(0.95f),
                         horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         val docTitle = when {
-                            invoice.isDevis -> "DEVIS / PROFORMA"
-                            invoice.isAvoir -> "AVOIR / RETOUR"
-                            hidePrices -> "BON DE LIVRAISON"
+                            invoice.isDevis -> "DEVIS"
+                            invoice.isAvoir -> "AVOIR"
+                            hidePrices -> "BON LIVRAISON"
                             else -> "FACTURE"
                         }
                         Text(
                             text = docTitle,
                             fontWeight = FontWeight.Black,
-                            fontSize = 11.5.sp,
-                            lineHeight = 12.5.sp,
+                            fontSize = 10.5.sp,
+                            lineHeight = 11.5.sp,
                             color = EcoBlack
                         )
                         Text(
                             text = "N° ${invoice.reference}",
                             fontWeight = FontWeight.Black,
-                            fontSize = 11.sp,
-                            lineHeight = 12.sp,
-                            color = EcoBlack
+                            fontSize = 9.5.sp,
+                            lineHeight = 10.5.sp,
+                            color = EcoBlack,
+                            maxLines = 1
                         )
                         Text(
-                            text = "Date : ${invoice.date.take(10)}",
-                            fontSize = 8.8.sp,
-                            lineHeight = 10.sp,
+                            text = invoice.date.take(10),
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
                             color = EcoDarkGray,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (invoice.vendeurTel.isNotBlank()) "Vendeur : ${invoice.vendeur} (${invoice.vendeurTel})" else "Vendeur : ${invoice.vendeur}",
-                            fontSize = 8.6.sp,
-                            lineHeight = 10.sp,
+                            text = invoice.vendeur,
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
                             color = EcoDarkGray,
                             fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.End
+                            textAlign = TextAlign.End,
+                            maxLines = 1
                         )
                         if (!hidePrices) {
                             Text(
-                                text = "STATUT : ${invoice.statut.uppercase()}",
-                                fontSize = 8.6.sp,
-                                lineHeight = 10.sp,
+                                text = invoice.statut.uppercase(),
+                                fontSize = 8.2.sp,
+                                lineHeight = 9.5.sp,
                                 color = EcoBlack,
                                 fontWeight = FontWeight.Black
                             )
+                        }
+                    }
+
+                    // Far Top-Right Corner: Compact Dual QR Codes (WhatsApp + Dépôt GPS) to save bottom space
+                    Row(
+                        modifier = Modifier.testTag("invoice_qr_codes_card"),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val qrSize = if (compact) 36.dp else 42.dp
+                        Surface(
+                            onClick = {
+                                QrCodeGenerator.openWhatsAppDirect(context, waPhone, "Bonjour CASACERAM")
+                            },
+                            color = Color.White,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(0.8.dp, EcoBorderGray),
+                            modifier = Modifier.testTag("invoice_qr_wa_btn")
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(2.dp)
+                            ) {
+                                val waBmp = waQrBitmap
+                                if (waBmp != null) {
+                                    Image(
+                                        bitmap = waBmp,
+                                        contentDescription = "QR WhatsApp CASACERAM",
+                                        filterQuality = FilterQuality.None,
+                                        modifier = Modifier.size(qrSize)
+                                    )
+                                }
+                                Text("WA", fontSize = 6.8.sp, lineHeight = 7.5.sp, fontWeight = FontWeight.Black, color = EcoBlack)
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                QrCodeGenerator.openDepotLocationInMaps(
+                                    context,
+                                    storeInfo.depotLocationUrl.ifBlank { PosSeeds.DEFAULT_DEPOT_LOCATION_URL }
+                                )
+                            },
+                            color = Color.White,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(0.8.dp, EcoBorderGray),
+                            modifier = Modifier.testTag("invoice_qr_depot_btn")
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(2.dp)
+                            ) {
+                                val depotBmp = depotQrBitmap
+                                if (depotBmp != null) {
+                                    Image(
+                                        bitmap = depotBmp,
+                                        contentDescription = "QR GPS Dépôt CASACERAM",
+                                        filterQuality = FilterQuality.None,
+                                        modifier = Modifier.size(qrSize)
+                                    )
+                                }
+                                Text("GPS", fontSize = 6.8.sp, lineHeight = 7.5.sp, fontWeight = FontWeight.Black, color = EcoBlack)
+                            }
                         }
                     }
                 }
@@ -384,10 +451,12 @@ fun PrinterFriendlyInvoiceSummary(
             // Compact Article Rows with Clear "X crt" Display & Loose-Piece Branch Sub-Row
             invoice.articles.forEach { item ->
                 val is8x45 = isPlinthe8x45(item.dimension)
-                val isOneTimeExactM2 = !item.isSoldByPiece && !is8x45 && item.cartons == 0 && item.pieces == 0 && item.m2Total > 0.0
+                val is120 = com.example.data.model.isTile120x60(item.dimension)
+                val isOneTimeExactM2 = !item.isSoldByPiece && !is8x45 && !is120 && item.cartons == 0 && item.pieces == 0 && item.m2Total > 0.0
                 val isBag = isSoldByBag(item.name)
                 val unitShort = if (isBag) "sac" else "pc"
-                val isPieceOnly = !is8x45 && !isOneTimeExactM2 && item.cartons == 0 && (item.isSoldByPiece || item.pieces > 0)
+                val isPieceOnly = is120 || (!is8x45 && !isOneTimeExactM2 && item.cartons == 0 && (item.isSoldByPiece || item.pieces > 0))
+                val pieceCount = if (item.pieces > 0) item.pieces else item.cartons
                 val hasLooseBranch = !isPieceOnly && !is8x45 && item.cartons > 0 && item.pieces > 0
                 val m2CtnText = if (isPieceOnly || is8x45) "-" else formatM2(item.m2Carton)
                 val totM2Text = if (isPieceOnly || is8x45) "-" else formatM2(item.m2Total)
@@ -398,7 +467,7 @@ fun PrinterFriendlyInvoiceSummary(
                 }
                 val parentLineAmount = if (hasLooseBranch) item.cartonsSubtotalDa else item.sousTotal
                 val qtyCrtLabel = when {
-                    isPieceOnly -> "${item.pieces} $unitShort"
+                    isPieceOnly -> "$pieceCount $unitShort"
                     isOneTimeExactM2 -> "${formatM2(item.m2Total)} m²"
                     else -> "${item.cartons} crt"
                 }
@@ -651,134 +720,6 @@ fun PrinterFriendlyInvoiceSummary(
                                     fontSize = 10.2.sp,
                                     fontWeight = FontWeight.Black,
                                     color = EcoBlack
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Dedicated Full-Width QR Footer Bar (Clean, Spacious & Scannable)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("invoice_qr_codes_card"),
-                shape = RoundedCornerShape(6.dp),
-                color = Color.White,
-                border = BorderStroke(1.dp, EcoBlack)
-            ) {
-                val waPhone = storeInfo.whatsappQrPhone.ifBlank { mainTel }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    // Left QR Block: WhatsApp Direct
-                    Surface(
-                        onClick = {
-                            QrCodeGenerator.openWhatsAppDirect(
-                                context,
-                                waPhone,
-                                "Bonjour CASACERAM"
-                            )
-                        },
-                        color = Color.White,
-                        shape = RoundedCornerShape(5.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("invoice_qr_wa_btn")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            val waBmp = waQrBitmap
-                            if (waBmp != null) {
-                                Image(
-                                    bitmap = waBmp,
-                                    contentDescription = "QR WhatsApp CASACERAM",
-                                    filterQuality = FilterQuality.None,
-                                    modifier = Modifier.size(if (compact) 48.dp else 54.dp)
-                                )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    text = "WHATSAPP",
-                                    fontSize = 8.8.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = EcoBlack
-                                )
-                                Text(
-                                    text = waPhone,
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = EcoDarkGray
-                                )
-                                Text(
-                                    text = "Scannez pour contacter",
-                                    fontSize = 7.4.sp,
-                                    color = EcoMutedGray
-                                )
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(48.dp)
-                            .background(EcoBorderGray.copy(alpha = 0.6f))
-                    )
-
-                    // Right QR Block: Localisation Dépôt GPS
-                    Surface(
-                        onClick = {
-                            QrCodeGenerator.openDepotLocationInMaps(
-                                context,
-                                storeInfo.depotLocationUrl.ifBlank { PosSeeds.DEFAULT_DEPOT_LOCATION_URL }
-                            )
-                        },
-                        color = Color.White,
-                        shape = RoundedCornerShape(5.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("invoice_qr_depot_btn")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            val depotBmp = depotQrBitmap
-                            if (depotBmp != null) {
-                                Image(
-                                    bitmap = depotBmp,
-                                    contentDescription = "QR GPS Dépôt CASACERAM",
-                                    filterQuality = FilterQuality.None,
-                                    modifier = Modifier.size(if (compact) 48.dp else 54.dp)
-                                )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    text = "DÉPÔT GPS",
-                                    fontSize = 8.8.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = EcoBlack
-                                )
-                                Text(
-                                    text = cleanAddress,
-                                    fontSize = 8.0.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = EcoDarkGray,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = "Scannez l'itinéraire",
-                                    fontSize = 7.4.sp,
-                                    color = EcoMutedGray
                                 )
                             }
                         }

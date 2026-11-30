@@ -891,7 +891,7 @@ private fun StockProductRowCard(
     }
     val dimTheme = remember(product.dimension) { dimensionBadgeTheme(product.dimension) }
     val effectivePal = remember(product) { resolveEffectiveUnitsPerPalette(product) }
-    val isPiece = product.isSoldByPiece
+    val isPiece = product.isSoldByPiece || com.example.data.model.isTile120x60(product.dimension)
     val is8x45 = remember(product.dimension) { isPlinthe8x45(product.dimension) }
     val unitShort = if (isPiece) "pc" else "crt"
     val stockColor = when {

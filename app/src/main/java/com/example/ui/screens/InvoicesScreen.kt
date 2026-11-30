@@ -22,7 +22,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -451,259 +456,162 @@ fun InvoicesScreen(
                         }
                     }
                 } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
+                    val gridColumns = if (maxWidth >= 600.dp) 3 else 2
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(gridColumns),
+                        contentPadding = PaddingValues(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize().testTag("invoices_grid")
                     ) {
-                        items(filtered, key = { it.id }) { inv ->
-                            val expanded = expandedId == inv.id
-                            ElevatedCard(
-                                onClick = { expandedId = if (expanded) null else inv.id },
-                                modifier = Modifier.fillMaxWidth().testTag("invoice_card_${inv.id}"),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.elevatedCardColors(containerColor = Slate900),
-                                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 3.dp)
+                        gridItems(filtered, key = { it.id }) { inv ->
+                            val isCredit = inv.resteAPayer > 0.01 && !inv.isDevis && !inv.isAvoir
+                            val tileBorderColor = when {
+                                inv.isDevis -> Cyan500.copy(alpha = 0.7f)
+                                inv.isAvoir -> Rose500.copy(alpha = 0.7f)
+                                isCredit -> Rose500.copy(alpha = 0.75f)
+                                else -> Emerald500.copy(alpha = 0.55f)
+                            }
+                            val statusBg = when {
+                                inv.isDevis -> Cyan950
+                                inv.isAvoir -> Rose950
+                                inv.resteAPayer <= 0.01 -> Emerald950
+                                inv.statut == "Partiel" -> Amber950
+                                else -> Rose950
+                            }
+                            val statusFg = when {
+                                inv.isDevis -> Cyan300
+                                inv.isAvoir -> Rose300
+                                inv.resteAPayer <= 0.01 -> Emerald300
+                                inv.statut == "Partiel" -> Amber300
+                                else -> Rose400
+                            }
+                            val statusText = when {
+                                inv.isDevis -> "DEVIS"
+                                inv.isAvoir -> "AVOIR"
+                                inv.resteAPayer <= 0.01 -> inv.statut
+                                else -> inv.statut
+                            }
+                            Surface(
+                                onClick = { expandedId = inv.id },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("invoice_card_${inv.id}"),
+                                shape = RoundedCornerShape(14.dp),
+                                color = Slate900,
+                                border = BorderStroke(1.3.dp, tileBorderColor),
+                                shadowElevation = 2.dp
                             ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.Top
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text("#${inv.reference} • ${inv.client.nom}", style = MaterialTheme.typography.titleMedium, color = Slate100, fontWeight = FontWeight.Black)
-                                            Text("${inv.date.take(10)} • ${inv.magasin} • ${inv.vendeur}", style = MaterialTheme.typography.bodySmall, color = Slate400, fontWeight = FontWeight.SemiBold)
-                                            Row(
-                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                if (inv.isDevis) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = Cyan950,
-                                                        border = BorderStroke(1.dp, Cyan400)
-                                                    ) {
-                                                        Text(
-                                                            text = "DEVIS / PROFORMA",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = Cyan300,
-                                                            fontWeight = FontWeight.Black,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                                if (inv.isAvoir) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = Rose950,
-                                                        border = BorderStroke(1.dp, Rose400)
-                                                    ) {
-                                                        Text(
-                                                            text = "AVOIR / RETOUR",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = Rose300,
-                                                            fontWeight = FontWeight.Black,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                                if (inv.hasPendingDelivery) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = Amber950,
-                                                        border = BorderStroke(1.dp, Amber400)
-                                                    ) {
-                                                        Text(
-                                                            text = "Dépôt : reste ${inv.totalPendingDeliveryCartons} crt",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = Amber300,
-                                                            fontWeight = FontWeight.Black,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                                if (inv.isRealSale) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = if (inv.whatsappSentBeforePrint) Emerald950 else Amber950,
-                                                        border = BorderStroke(1.dp, if (inv.whatsappSentBeforePrint) Emerald300 else Amber400)
-                                                    ) {
-                                                        Text(
-                                                            text = if (inv.whatsappSentBeforePrint) "WA Envoyé ✓" else "WA Requis",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = if (inv.whatsappSentBeforePrint) Emerald300 else Amber300,
-                                                            fontWeight = FontWeight.Black,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                                if (inv.hideDetails) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = Amber950,
-                                                        border = BorderStroke(1.dp, Amber500)
-                                                    ) {
-                                                        Text(
-                                                            text = "Simplifié",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = Amber300,
-                                                            fontWeight = FontWeight.Black,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                                if (inv.hidePrices) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = Purple950,
-                                                        border = BorderStroke(1.dp, Purple500)
-                                                    ) {
-                                                        Text(
-                                                            text = "Sans Prix (Revendeur)",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = Purple300,
-                                                            fontWeight = FontWeight.Black,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "#${inv.reference}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = BannerGold,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = statusBg,
+                                            border = BorderStroke(0.9.dp, statusFg.copy(alpha = 0.65f))
+                                        ) {
                                             Text(
-                                                text = if (inv.isAvoir) "-${formatDa(inv.totalNet)}" else formatDa(inv.totalNet),
-                                                style = PosNumericTextStyle.copy(fontSize = 18.sp),
-                                                color = if (inv.isAvoir) Rose400 else if (inv.isDevis) Cyan400 else Emerald400
+                                                text = statusText,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                color = statusFg,
+                                                fontWeight = FontWeight.Black,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = when {
-                                                    inv.isDevis -> Cyan950
-                                                    inv.isAvoir -> Rose950
-                                                    inv.resteAPayer <= 0.01 -> Emerald950
-                                                    else -> Rose950
-                                                },
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    when {
-                                                        inv.isDevis -> Cyan400
-                                                        inv.isAvoir -> Rose400
-                                                        inv.resteAPayer <= 0.01 -> Emerald300
-                                                        else -> Rose400
-                                                    }
-                                                )
-                                            ) {
-                                                Text(
-                                                    text = when {
-                                                        inv.isDevis -> "Devis"
-                                                        inv.isAvoir -> "Avoir"
-                                                        inv.resteAPayer <= 0.01 -> inv.statut
-                                                        else -> "Reste ${formatDa(inv.resteAPayer)}"
-                                                    },
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = when {
-                                                        inv.isDevis -> Cyan300
-                                                        inv.isAvoir -> Rose300
-                                                        inv.resteAPayer <= 0.01 -> Emerald300
-                                                        else -> Rose400
-                                                    },
-                                                    fontWeight = FontWeight.Black,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
                                         }
                                     }
 
-                                    if (expanded) {
-                                        HorizontalDivider(color = Slate800)
-                                        inv.articles.forEach { a ->
-                                            val unitShort = if (com.example.data.model.isSoldByBag(a.name)) "sac" else "pcs"
-                                            val qtyLabel = if (a.isSoldByPiece && a.cartons == 0) "${a.pieces} $unitShort"
-                                            else if (a.isSoldByPiece) "${a.cartons} ctn +${a.pieces}p"
-                                            else "${a.cartons} ctn • ${formatM2(a.m2Total)}m²"
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text(
-                                                    text = "${a.name} ($qtyLabel)",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = Slate100,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Text(formatDa(a.sousTotal), style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Cyan400)
-                                            }
-                                        }
-                                        inv.lignesLibres.forEach { l ->
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("${l.designation} (${formatM2(l.quantite)} ${l.unite})", style = MaterialTheme.typography.bodySmall, color = Slate100, modifier = Modifier.weight(1f))
-                                                Text(formatDa(l.sousTotal), style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Amber400)
-                                            }
-                                        }
-                                        if (inv.deductionRetour > 0.01) {
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Déduction Retour", style = MaterialTheme.typography.bodySmall, color = Rose300, fontWeight = FontWeight.Bold)
-                                                Text("-${formatDa(inv.deductionRetour)}", style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Rose400)
-                                            }
-                                        }
-                                    }
+                                    Text(
+                                        text = inv.client.nom.ifBlank { "Client Comptoir" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Slate100,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
 
-                                    // Primary Action Row
+                                    val artCount = inv.articles.size + inv.lignesLibres.size
+                                    Text(
+                                        text = "${inv.date.take(10)} • $artCount art.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Slate400,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Bottom
+                                    ) {
+                                        Text(
+                                            text = if (inv.isAvoir) "-${formatDa(inv.totalNet)}" else formatDa(inv.totalNet),
+                                            style = PosNumericTextStyle.copy(fontSize = 14.5.sp),
+                                            color = if (inv.isAvoir) Rose400 else if (inv.isDevis) Cyan400 else Emerald400,
+                                            maxLines = 1
+                                        )
+                                        if (isCredit) {
+                                            Text(
+                                                text = "R: ${formatDa(inv.resteAPayer)}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                                color = Rose400,
+                                                fontWeight = FontWeight.Black,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Button(
                                             onClick = { onPreviewInvoice(inv) },
-                                            modifier = Modifier.weight(1.4f).height(48.dp).testTag("invoice_preview_btn_${inv.id}"),
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(34.dp)
+                                                .testTag("invoice_preview_btn_${inv.id}"),
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                                            contentPadding = PaddingValues(horizontal = 4.dp)
                                         ) {
-                                            Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Photo / PDF / WA", fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Icon(Icons.Default.Print, contentDescription = "Aperçu facture", modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text("Voir", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, maxLines = 1)
                                         }
                                         if (canEdit && !inv.isAvoir) {
                                             Button(
                                                 onClick = { onEditInvoice(inv) },
-                                                modifier = Modifier.height(48.dp).testTag("invoice_edit_btn_${inv.id}"),
-                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .height(34.dp)
+                                                    .testTag("invoice_edit_btn_${inv.id}"),
+                                                shape = RoundedCornerShape(8.dp),
                                                 colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold),
-                                                contentPadding = PaddingValues(horizontal = 12.dp)
+                                                contentPadding = PaddingValues(horizontal = 8.dp)
                                             ) {
-                                                Icon(Icons.Default.Edit, contentDescription = "Modifier facture", modifier = Modifier.size(18.dp))
+                                                Icon(Icons.Default.Edit, contentDescription = "Modifier facture", modifier = Modifier.size(14.dp))
                                             }
-                                        }
-                                        if (canDelete) {
-                                            IconButton(
-                                                onClick = { onDeleteInvoice(inv.id) },
-                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("invoice_delete_btn_${inv.id}")
-                                            ) {
-                                                Icon(Icons.Default.Delete, contentDescription = "Supprimer facture", tint = Rose500)
-                                            }
-                                        }
-                                    }
-
-                                    // Devis Conversion Action
-                                    if (inv.isDevis) {
-                                        Button(
-                                            onClick = { convertDevisTarget = inv },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(44.dp)
-                                                .testTag("invoice_convert_devis_btn_${inv.id}"),
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
-                                        ) {
-                                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Convertir en Facture (Valider Vente)", fontWeight = FontWeight.Black)
                                         }
                                     }
                                 }
                             }
                         }
                         if (hasMoreInvoicesToLoad) {
-                            item(key = "load_more_compact") {
+                            item(key = "load_more_compact", span = { GridItemSpan(gridColumns) }) {
                                 OutlinedButton(
                                     onClick = onLoadMoreInvoices,
                                     modifier = Modifier
@@ -718,6 +626,195 @@ fun InvoicesScreen(
                                         color = Amber300,
                                         fontWeight = FontWeight.Black
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    val tappedInv = remember(expandedId, filtered, invoices) {
+                        expandedId?.let { id -> filtered.firstOrNull { it.id == id } ?: invoices.firstOrNull { it.id == id } }
+                    }
+                    if (tappedInv != null) {
+                        BackHandler { expandedId = null }
+                        Dialog(
+                            onDismissRequest = { expandedId = null },
+                            properties = DialogProperties(usePlatformDefaultWidth = false)
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 540.dp)
+                                    .padding(12.dp),
+                                shape = RoundedCornerShape(22.dp),
+                                color = Slate900,
+                                border = BorderStroke(1.5.dp, Slate700)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "#${tappedInv.reference} • ${tappedInv.client.nom}",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = OnDark,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                                Text(
+                                                    text = "${tappedInv.date.take(10)} • ${tappedInv.statut} • ${tappedInv.modePaiement}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Slate400
+                                                )
+                                            }
+                                            Button(
+                                                onClick = { expandedId = null },
+                                                modifier = Modifier.height(40.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark)
+                                            ) { Text("FERMER", fontWeight = FontWeight.Black) }
+                                        }
+                                    }
+
+                                    Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column {
+                                                Text("Total Net", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                                Text(formatDa(tappedInv.totalNet), style = PosNumericTextStyle.copy(fontSize = 16.sp), color = OnDark)
+                                            }
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text("Payé", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                                Text(formatDa(tappedInv.montantPaye), style = PosNumericTextStyle.copy(fontSize = 15.sp), color = Emerald400)
+                                            }
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text("Reste", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                                Text(
+                                                    formatDa(tappedInv.resteAPayer),
+                                                    style = PosNumericTextStyle.copy(fontSize = 15.sp),
+                                                    color = if (tappedInv.resteAPayer > 0.01) Rose400 else Emerald400
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    tappedInv.articles.forEach { a ->
+                                        val is120 = com.example.data.model.isTile120x60(a.dimension)
+                                        val unitShort = if (com.example.data.model.isSoldByBag(a.name)) "sac" else "pc"
+                                        val qtyLabel = when {
+                                            is120 || (a.isSoldByPiece && a.cartons == 0) -> "${a.pieces.coerceAtLeast(a.cartons)} $unitShort"
+                                            a.isSoldByPiece -> "${a.cartons} ctn +${a.pieces}p"
+                                            else -> "${a.cartons} ctn • ${formatM2(a.m2Total)} m²"
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(
+                                                text = "${a.name} ($qtyLabel)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Slate100,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(formatDa(a.sousTotal), style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Cyan400)
+                                        }
+                                    }
+                                    tappedInv.lignesLibres.forEach { l ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(
+                                                text = "${l.designation} (${formatM2(l.quantite)} ${l.unite})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Slate100,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(formatDa(l.sousTotal), style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Amber400)
+                                        }
+                                    }
+                                    if (tappedInv.deductionRetour > 0.01) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Déduction Retour", style = MaterialTheme.typography.bodySmall, color = Rose300, fontWeight = FontWeight.Bold)
+                                            Text("-${formatDa(tappedInv.deductionRetour)}", style = PosNumericTextStyle.copy(fontSize = 13.sp), color = Rose400)
+                                        }
+                                    }
+
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                val target = tappedInv
+                                                expandedId = null
+                                                onPreviewInvoice(target)
+                                            },
+                                            modifier = Modifier.weight(1.3f).height(48.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold)
+                                        ) {
+                                            Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Photo / PDF / WA", fontWeight = FontWeight.Black)
+                                        }
+                                        if (canEdit && !tappedInv.isAvoir) {
+                                            Button(
+                                                onClick = {
+                                                    val target = tappedInv
+                                                    expandedId = null
+                                                    onEditInvoice(target)
+                                                },
+                                                modifier = Modifier.weight(1f).height(48.dp),
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold)
+                                            ) {
+                                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Modifier", fontWeight = FontWeight.Black)
+                                            }
+                                        }
+                                    }
+
+                                    if (tappedInv.isDevis) {
+                                        Button(
+                                            onClick = {
+                                                val target = tappedInv
+                                                expandedId = null
+                                                convertDevisTarget = target
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(44.dp)
+                                                .testTag("invoice_convert_devis_btn_${tappedInv.id}"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                                        ) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Convertir en Facture (Valider Vente)", fontWeight = FontWeight.Black)
+                                        }
+                                    }
+
+                                    if (canDelete) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val id = tappedInv.id
+                                                expandedId = null
+                                                onDeleteInvoice(id)
+                                            },
+                                            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("invoice_delete_btn_${tappedInv.id}"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.2.dp, Rose500)
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, tint = Rose400, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Supprimer cette facture", color = Rose400, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
                             }
                         }

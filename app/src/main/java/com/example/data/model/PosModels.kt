@@ -1083,6 +1083,7 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
     }
 
     val nextM2 = when {
+        is120x60 -> 1.0
         isPlinthe845 -> 1.0
         nextUnit == "piece" -> if (product.m2Carton > 0.01) product.m2Carton else 1.0
         normDim == "60/60" -> 1.44
@@ -1090,6 +1091,7 @@ fun applyDepotPackagingRules(product: TileProduct): TileProduct {
     }
 
     val nextPcs = when {
+        is120x60 -> 1
         isPlinthe845 -> if (product.pcs > 1) product.pcs else 20
         isLimouzine -> 8
         isMotif -> if (product.pcs in 1..20) product.pcs else 8
@@ -2722,5 +2724,136 @@ fun resolveSemanticSwatchHex(
     }
     return colorHex
 }
+
+/**
+ * Snapshot returned after every Supplier Versement or Chargement operation.
+ * Used to auto-generate the cumulative PDF ledger and auto-send the PNG receipt to WhatsApp.
+ */
+data class SupplierOperationReceipt(
+    val id: String,
+    val supplierId: String,
+    val supplierName: String,
+    val usine: String,
+    val date: String,
+    val type: String, // "versement" | "chargement"
+    val montant: Double,
+    val paidNow: Double = 0.0,
+    val note: String,
+    val blRef: String? = null,
+    val ancienSolde: Double,
+    val nouveauSolde: Double,
+    val auteur: String,
+    val cumulativePdfPath: String? = null,
+    val receiptPngPath: String? = null
+)
+
+private val FAMILY_STRIP_PREFIXES = setOf(
+    "plinthe", "pleinthe", "pleinth", "motif", "motifs", "frise", "frize", "friza",
+    "cordon", "courdon", "baguette", "listel", "decor"
+)
+
+/**
+ * Extracts a canonical model-family name so same-name variants across dimensions
+ * (e.g., "Arbero Bleu 120/60", "Arbero Bleu 60/60", "Arbero Bleu 45/45", "Plinthe 8/45 Arbero Bleu")
+ * share the exact same family key and appear strictly side-by-side in Menu Vente.
+ */
+fun extractCanonicalModelFamilyKey(product: TileProduct): String {
+    var base = extractMatchingPlintheName(product.name, product.dimension, product.usine)
+    base = normalizeSearchText(base)
+    val tokens = base.split(' ').filter { tok ->
+        tok.isNotBlank() &&
+            tok !in FAMILY_STRIP_PREFIXES &&
+            tok !in setOf("cuisine", "douche", "mozaik", "mosaic", "mosaik", "relief", "3d", "dessin", "monocouche", "moncouch") &&
+            !tok.matches(Regex("""^\d+([/x×*]\d+)?$"""))
+    }
+    return tokens.joinToString(" ").ifBlank { normalizeSearchText(product.name) }
+}
+
+/**
+ * Descending dimension size rank so within a model family the largest format appears first:
+ * 120/60 -> 90/90 -> 80/80 -> 60/60 -> 45/90 -> 45/45 -> 30/90 -> 30/65 -> 30/60 -> ... -> 8/60 -> 8/45 -> 9/45 -> 8/33 -> motifs/frises.
+ */
+fun dimensionSortRank(dimension: String, productName: String = "", categorie: String = ""): Int {
+    val normName = normalizeSearchText(productName)
+    val isMotif = categorie.equals("motif", ignoreCase = true) || normName.contains("motif")
+    val isPlinthe = categorie.equals("plinthe", ignoreCase = true) || isPlintheDimension(dimension)
+    val dim = normalizeDimensionKey(dimension)
+    val isFrise = categorie.equals("frise", ignoreCase = true) || isFrise10x60(dimension) || dim in setOf("15/60", "60/15", "7/60", "60/7") || normName.contains("frise") || normName.contains("friza")
+    val isCourdon = isCordonDimension(dimension) || normName.contains("courdon") || normName.contains("cordon")
+    val baseRank = when (dim) {
+        "120/60", "60/120" -> 10
+        "90/90" -> 15
+        "80/80" -> 20
+        "60/60" -> 30
+        "45/90", "90/45" -> 35
+        "45/45" -> 40
+        "30/90", "90/30" -> 45
+        "30/65", "65/30" -> 50
+        "30/60", "60/30" -> 55
+        "34/34" -> 60
+        "33/33" -> 62
+        "30/30" -> 65
+        "25/75", "75/25" -> 68
+        "25/70", "70/25" -> 70
+        "25/60", "60/25" -> 72
+        "20/75", "75/20" -> 74
+        "15/75", "75/15" -> 76
+        "15/60", "60/15" -> 78
+        "8/60", "60/8" -> 110
+        "8/45", "45/8" -> 112
+        "9/45", "45/9" -> 114
+        "8/33", "33/8" -> 116
+        "10/60", "60/10" -> 120
+        "7/60", "60/7" -> 122
+        "10/30", "30/10" -> 124
+        else -> 90
+    }
+    return when {
+        isPlinthe -> maxOf(baseRank, 110)
+        isFrise -> maxOf(baseRank, 120)
+        isCourdon -> 130
+        isMotif -> baseRank + 40
+        else -> baseRank
+    }
+}
+
+/**
+ * Default Menu Vente ordering:
+ * 1. Groups factories together (e.g. all BCRAM together, all BORDJ together, all NOVA together).
+ * 2. Inherits a factory for factory-less matching accessories (like Plinthe 8/45 or Motifs)
+ *    so "Arbero Bleu 120/60", "60/60", "45/45", "8/45" always sit strictly side-by-side!
+ * 3. Inside each factory group, sorts alphabetically by canonical model family name,
+ *    then by dimension size descending (120/60 -> 60/60 -> 45/45 -> 8/45 -> motifs).
+ */
+fun sortProductsGroupedByFactoryAndModel(
+    products: List<TileProduct>,
+    designationById: Map<String, String> = emptyMap()
+): List<TileProduct> {
+    if (products.size <= 1) return products
+    // Map each canonical model family -> primary factory (from main tiles that have an usine)
+    val familyToFactory = HashMap<String, String>(products.size)
+    for (p in products) {
+        val usineKey = canonicalFactoryDisplayLabel(p.usine).uppercase(Locale.ROOT)
+        if (usineKey.isNotBlank()) {
+            val fam = extractCanonicalModelFamilyKey(p)
+            if (fam.isNotBlank() && fam !in familyToFactory) {
+                familyToFactory[fam] = usineKey
+            }
+        }
+    }
+    return products.sortedWith(
+        compareBy<TileProduct>(
+            { p ->
+                val direct = canonicalFactoryDisplayLabel(p.usine).uppercase(Locale.ROOT)
+                val inherited = if (direct.isNotBlank()) direct else familyToFactory[extractCanonicalModelFamilyKey(p)].orEmpty()
+                if (inherited.isBlank()) "ZZZZ_AUTRE" else inherited
+            },
+            { p -> extractCanonicalModelFamilyKey(p) },
+            { p -> dimensionSortRank(p.dimension, p.name, p.categorie) },
+            { p -> designationById[p.id] ?: formatProductDesignation(p) }
+        )
+    )
+}
+
 
 

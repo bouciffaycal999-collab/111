@@ -913,12 +913,11 @@ export function computeSaleCommitPlan({
   const totalNet = round2(Math.max(0, totalBrut - cleanRemise));
   const isAutonomousFreeOnly = articles.length === 0 && libres.length > 0;
   const ceramicNet = round2(Math.max(0, ceramicTotalBrut - Math.min(ceramicTotalBrut, cleanRemise)));
-  const isCreditMode = modePaiement === "Crédit" || modePaiement === "À Terme";
-  const cleanPaye =
-    modePaiement === "Crédit" ? 0 : Math.min(totalNet, Math.max(0, nonNegNum(montantPaye)));
+  const isCreditMode = modePaiement === "Crédit" || modePaiement === "À Terme" || modePaiement === "Credit" || modePaiement === "A Terme";
+  const cleanPaye = isCreditMode ? 0 : Math.min(totalNet, Math.max(0, nonNegNum(montantPaye)));
   const ceramicPaid = isAutonomousFreeOnly ? 0 : round2(Math.min(cleanPaye, ceramicNet));
   const reste = round2(Math.max(0, totalNet - cleanPaye));
-  const statut = reste <= 0.01 ? "Payé" : cleanPaye > 0 ? "Partiel" : isCreditMode ? "À Terme" : "Crédit";
+  const statut = isCreditMode ? "Crédit" : reste <= 0.01 ? "Payé" : cleanPaye > 0 ? "Partiel" : "Crédit";
 
   const d = new Date();
   const dateCode =
@@ -1271,6 +1270,11 @@ export function isMotifProduct(product) {
   if (!product) return false;
   const n = normalizeTextFr(`${product.name || ""} ${product.categorie || ""} ${product.description || ""}`);
   return n.includes("motif") || n.includes("decor");
+}
+
+export function isTile120x60(dimension) {
+  const d = normalizeDimensionKey(dimension);
+  return d === "120×60" || d === "60×120" || /120\s*[×x\/]\s*60|60\s*[×x\/]\s*120/i.test(String(dimension || ""));
 }
 
 export function isLargeFormatPieceDimension(dimension) {

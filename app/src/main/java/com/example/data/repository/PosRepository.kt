@@ -1704,57 +1704,85 @@ class PosRepository(
         bumpSyncRevision()
     }
 
+    suspend fun generateCumulativeSuppliersPdfNow(filterSupplierId: String? = null): java.io.File? = withContext(Dispatchers.IO) {
+        com.example.ui.components.SupplierStatementGenerator.generateCumulativeSuppliersPdf(
+            context = context,
+            storeInfo = getStoreInfoSnapshot(),
+            suppliers = getSuppliersSnapshot(),
+            movements = getSupplierMovementsSnapshot(),
+            filterSupplierId = filterSupplierId
+        )
+    }
+
     suspend fun recordSupplierVersement(
         supplierId: String,
         amount: Double,
         motif: String,
         ref: String?,
         author: String
-    ): Triple<Supplier, SupplierMovement, CaisseMovement>? = withContext(Dispatchers.IO) {
+    ): com.example.data.model.SupplierOperationReceipt? = withContext(Dispatchers.IO) {
         if (amount <= 0) return@withContext null
         var updatedSup: Supplier? = null
         var supMov: SupplierMovement? = null
-        var caisseMov: CaisseMovement? = null
+        var ancienSolde = 0.0
+        var nouveauSolde = 0.0
         db.withTransaction {
             val sup = dao.getSuppliersSnapshot().find { it.id == supplierId } ?: return@withTransaction
-            val nextSup = sup.copy(soldeDette = sup.soldeDette - amount)
+            ancienSolde = sup.soldeDette
+            nouveauSolde = ((sup.soldeDette - amount) * 100.0).toLong() / 100.0
+            val nextSup = sup.copy(soldeDette = nouveauSolde)
             dao.upsertSupplier(nextSup)
+            // Supplier funds are 100% independent of daily Caisse (no CaisseMovement sortie created).
             val mov = SupplierMovement(
                 id = "sup_mov_${System.currentTimeMillis()}_${shortId()}",
                 supplierId = supplierId,
                 date = nowIso(),
                 type = "versement",
                 montant = amount,
-                motif = motif.ifBlank { "Versement / Règlement dette usine" },
+                motif = motif.trim().ifBlank { "Versement fournisseur" },
                 pieceJointeRef = ref?.takeIf { it.isNotBlank() },
                 auteur = author
             )
             dao.insertSupplierMovement(mov.toEntity())
-            val cMov = CaisseMovement(
-                id = "caisse_${System.currentTimeMillis()}_${shortId()}",
-                date = nowIso(),
-                type = "sortie",
-                motif = "Règlement usine ${sup.nom} : $motif",
-                montant = amount,
-                auteur = author
-            )
-            dao.insertCaisseMovement(cMov.toEntity())
             updatedSup = nextSup.toModel()
             supMov = mov
-            caisseMov = cMov
         }
-        val s = updatedSup
-        val sm = supMov
-        val cm = caisseMov
-        if (s != null && sm != null && cm != null) {
-            bumpSyncRevision()
-            pushCloudAsync {
-                cloudSync.pushSupplier(s)
-                cloudSync.pushSupplierMovement(sm)
-                cloudSync.pushCaisseMovement(cm)
-            }
-            Triple(s, sm, cm)
-        } else null
+        val s = updatedSup ?: return@withContext null
+        val sm = supMov ?: return@withContext null
+        markSuppliersTouchedLocked(listOf(s.id))
+        bumpSyncRevision()
+
+        val storeInfo = getStoreInfoSnapshot()
+        val allSuppliers = getSuppliersSnapshot()
+        val allMoves = getSupplierMovementsSnapshot()
+        val pdfFile = com.example.ui.components.SupplierStatementGenerator.generateCumulativeSuppliersPdf(
+            context = context,
+            storeInfo = storeInfo,
+            suppliers = allSuppliers,
+            movements = allMoves
+        )
+        val baseReceipt = com.example.data.model.SupplierOperationReceipt(
+            id = sm.id,
+            supplierId = s.id,
+            supplierName = s.nom,
+            usine = s.usineRepresentee,
+            date = sm.date,
+            type = "versement",
+            montant = amount,
+            paidNow = 0.0,
+            note = sm.motif,
+            blRef = sm.pieceJointeRef,
+            ancienSolde = ancienSolde,
+            nouveauSolde = nouveauSolde,
+            auteur = author,
+            cumulativePdfPath = pdfFile?.absolutePath
+        )
+        val pngFile = com.example.ui.components.SupplierStatementGenerator.generateSupplierMovementReceiptPng(
+            context = context,
+            storeInfo = storeInfo,
+            receipt = baseReceipt
+        )
+        baseReceipt.copy(receiptPngPath = pngFile?.absolutePath)
     }
 
     suspend fun recordSupplierInvoice(
@@ -1764,37 +1792,31 @@ class PosRepository(
         ref: String?,
         author: String,
         paidNow: Double = 0.0
-    ): Pair<Supplier, SupplierMovement>? = withContext(Dispatchers.IO) {
+    ): com.example.data.model.SupplierOperationReceipt? = withContext(Dispatchers.IO) {
         if (amount <= 0) return@withContext null
         val safePaid = paidNow.coerceAtLeast(0.0)
         var updatedSup: Supplier? = null
         var supMov: SupplierMovement? = null
+        var ancienSolde = 0.0
+        var nouveauSolde = 0.0
+        val cleanNote = motif.trim().ifBlank { "Chargement Marchandise" }
         db.withTransaction {
             val sup = dao.getSuppliersSnapshot().find { it.id == supplierId } ?: return@withTransaction
-            val nextSolde = sup.soldeDette + amount - safePaid
+            ancienSolde = sup.soldeDette
+            nouveauSolde = ((sup.soldeDette + amount - safePaid) * 100.0).toLong() / 100.0
             val nextSup = sup.copy(
-                soldeDette = nextSolde,
+                soldeDette = nouveauSolde,
                 totalAchats = sup.totalAchats + amount
             )
             dao.upsertSupplier(nextSup)
-            val baseMotif = motif.ifBlank { "Chargement Marchandise" }
-            val balanceTag = when {
-                nextSolde < -0.01 -> "Solde: +${nextSolde.let { kotlin.math.abs(it).toInt() }} DA (Pour vous)"
-                nextSolde > 0.01 -> "Reste dû: ${nextSolde.toInt()} DA"
-                else -> "Soldé (0 DA)"
-            }
-            val fullMotif = if (safePaid > 0.0) {
-                "$baseMotif • Coût ${amount.toInt()} DA • Payé ${safePaid.toInt()} DA • $balanceTag"
-            } else {
-                "$baseMotif • Coût ${amount.toInt()} DA • $balanceTag"
-            }
+            // Supplier funds are 100% independent of daily Caisse (no CaisseMovement created).
             val mov = SupplierMovement(
                 id = "sup_mov_${System.currentTimeMillis()}_${shortId()}",
                 supplierId = supplierId,
                 date = nowIso(),
                 type = "achat",
                 montant = amount,
-                motif = fullMotif,
+                motif = cleanNote,
                 pieceJointeRef = ref?.takeIf { it.isNotBlank() },
                 auteur = author
             )
@@ -1806,34 +1828,51 @@ class PosRepository(
                     date = nowIso(),
                     type = "versement",
                     montant = safePaid,
-                    motif = "Paiement sur chargement ($baseMotif) • $balanceTag",
+                    motif = "Versement sur chargement ($cleanNote)",
                     pieceJointeRef = ref?.takeIf { it.isNotBlank() },
                     auteur = author
                 )
                 dao.insertSupplierMovement(payMov.toEntity())
-                val cMov = CaisseMovement(
-                    id = "caisse_${System.currentTimeMillis()}_${shortId()}",
-                    date = nowIso(),
-                    type = "sortie",
-                    motif = "Paiement chargement ${sup.nom} : $baseMotif",
-                    montant = safePaid,
-                    auteur = author
-                )
-                dao.insertCaisseMovement(cMov.toEntity())
             }
             updatedSup = nextSup.toModel()
             supMov = mov
         }
-        val s = updatedSup
-        val sm = supMov
-        if (s != null && sm != null) {
-            bumpSyncRevision()
-            pushCloudAsync {
-                cloudSync.pushSupplier(s)
-                cloudSync.pushSupplierMovement(sm)
-            }
-            Pair(s, sm)
-        } else null
+        val s = updatedSup ?: return@withContext null
+        val sm = supMov ?: return@withContext null
+        markSuppliersTouchedLocked(listOf(s.id))
+        bumpSyncRevision()
+
+        val storeInfo = getStoreInfoSnapshot()
+        val allSuppliers = getSuppliersSnapshot()
+        val allMoves = getSupplierMovementsSnapshot()
+        val pdfFile = com.example.ui.components.SupplierStatementGenerator.generateCumulativeSuppliersPdf(
+            context = context,
+            storeInfo = storeInfo,
+            suppliers = allSuppliers,
+            movements = allMoves
+        )
+        val baseReceipt = com.example.data.model.SupplierOperationReceipt(
+            id = sm.id,
+            supplierId = s.id,
+            supplierName = s.nom,
+            usine = s.usineRepresentee,
+            date = sm.date,
+            type = "chargement",
+            montant = amount,
+            paidNow = safePaid,
+            note = cleanNote,
+            blRef = sm.pieceJointeRef,
+            ancienSolde = ancienSolde,
+            nouveauSolde = nouveauSolde,
+            auteur = author,
+            cumulativePdfPath = pdfFile?.absolutePath
+        )
+        val pngFile = com.example.ui.components.SupplierStatementGenerator.generateSupplierMovementReceiptPng(
+            context = context,
+            storeInfo = storeInfo,
+            receipt = baseReceipt
+        )
+        baseReceipt.copy(receiptPngPath = pngFile?.absolutePath)
     }
 
     /**
@@ -3358,7 +3397,13 @@ class PosRepository(
                         }
                     } else {
                         val wasCancelled = existing.statut.equals("Annulée", ignoreCase = true) || existing.statut.equals("Annulee", ignoreCase = true)
-                        if (nextInv.montantPaye > existing.montantPaye + 0.01 || nextInv.statut != existing.statut) {
+                        val paymentOrStatusChanged =
+                            kotlin.math.abs(nextInv.montantPaye - existing.montantPaye) > 0.01 ||
+                                kotlin.math.abs(nextInv.resteAPayer - existing.resteAPayer) > 0.01 ||
+                                kotlin.math.abs(nextInv.totalNet - existing.totalNet) > 0.01 ||
+                                nextInv.statut != existing.statut ||
+                                nextInv.modePaiement != existing.modePaiement
+                        if (paymentOrStatusChanged) {
                             dao.upsertInvoice(nextInv)
                             existingInvMap[targetInvId] = nextInv
                             existingByRef[refKey] = nextInv

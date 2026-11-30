@@ -27,6 +27,9 @@
     <files-path
         name="backups"
         path="backups/" />
+    <files-path
+        name="supplier_statements"
+        path="supplier_statements/" />
     <external-files-path
         name="casaceram_archives"
         path="Documents/Casaceram_Archives/" />

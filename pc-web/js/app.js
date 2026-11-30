@@ -1069,19 +1069,25 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
     }
     if (plan.caisseMovement) state.caisseMovements = [plan.caisseMovement, ...state.caisseMovements];
     state.notifications = [...plan.notifications, ...state.notifications];
+    if (overrideCart === null) {
+      state.cart = [];
+      state.freeLines = [];
+      state.editingInvoice = null;
+      state.selectedCartClientId = null;
+    }
     scheduleDesktopSave(true);
   } else {
     const ok = await runCloudWrite(() => syncClient.commitSaleBatch(plan));
     if (!ok) return;
+    if (overrideCart === null) {
+      state.cart = [];
+      state.freeLines = [];
+      state.editingInvoice = null;
+      state.selectedCartClientId = null;
+    }
   }
 
   for (const n of plan.notifications) state.knownNotifIds.add(n.id);
-  if (overrideCart === null) {
-    state.cart = [];
-    state.freeLines = [];
-    state.editingInvoice = null;
-    state.selectedCartClientId = null;
-  }
   state.modal = {
     type: "invoice_preview",
     invoiceId: plan.invoice.id,
@@ -1779,10 +1785,81 @@ function renderActiveTab() {
 
 // --- Tab 1: POS (Vente & Panier) ---
 
+function getFactoryBrandStyle(usineRaw) {
+  const u = String(usineRaw || "").trim().toUpperCase();
+  const mono = u.replace(/[^A-Z0-9]/g, "").slice(0, 2) || "US";
+  if (u.includes("BCRAM") || u.includes("BCERAM")) return { bg: "#0f2c59", fg: "#fde047", border: "#facc15", mono: "BC" };
+  if (u.includes("BORDJ")) return { bg: "#7c2d12", fg: "#fed7aa", border: "#fb923c", mono: "BJ" };
+  if (u.includes("NOVA")) return { bg: "#064e3b", fg: "#6ee7b7", border: "#34d399", mono: "NV" };
+  if (u.includes("BATI")) return { bg: "#4c1d95", fg: "#ddd6fe", border: "#a78bfa", mono: "BT" };
+  if (u.includes("FCM")) return { bg: "#831843", fg: "#fbcfe8", border: "#f472b6", mono: "FC" };
+  if (u.includes("NCM")) return { bg: "#164e63", fg: "#a5f3fc", border: "#22d3ee", mono: "NC" };
+  if (u.includes("CMC")) return { bg: "#713f12", fg: "#fef08a", border: "#eab308", mono: "CM" };
+  if (u.includes("ALCERAM")) return { bg: "#1e3a8a", fg: "#bfdbfe", border: "#60a5fa", mono: "AL" };
+  if (u.includes("CORSO")) return { bg: "#14532d", fg: "#bbf7d0", border: "#4ade80", mono: "CR" };
+  if (u.includes("CBM")) return { bg: "#581c87", fg: "#e9d5ff", border: "#c084fc", mono: "CB" };
+  if (u.includes("ROYAL")) return { bg: "#78350f", fg: "#fde68a", border: "#f59e0b", mono: "RY" };
+  return { bg: "#1e293b", fg: "#93c5fd", border: "#3b82f6", mono };
+}
+
+function renderFactoryBrandBadgeHtml(usineRaw) {
+  const clean = String(usineRaw || "").trim();
+  if (!clean || clean.toUpperCase() === "DIVERS" || clean.toUpperCase() === "USINE") return "";
+  const st = getFactoryBrandStyle(clean);
+  return `<span style="display:inline-flex;align-items:center;gap:4px;background:${st.bg};color:${st.fg};border:1.3px solid ${st.border};border-radius:6px;padding:1.5px 6px 1.5px 3px;font-size:10.5px;font-weight:900;letter-spacing:0.3px"><span style="background:${st.border};color:#0a0f1c;border-radius:4px;padding:0.5px 3.5px;font-size:9px;font-weight:900">${esc(st.mono)}</span>${esc(clean.toUpperCase())}</span>`;
+}
+
+function extractModelFamilyKey(p) {
+  let raw = normalizeTextFr(p.name || "");
+  const dimRegex = /\b\d{1,3}\s*[x×\/]\s*\d{1,3}\b/gi;
+  raw = raw.replace(dimRegex, " ");
+  const u = normalizeTextFr(canonicalDesktopUsine(p.usine) || "");
+  if (u) raw = raw.replace(new RegExp(`\\b${u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi"), " ");
+  raw = raw.replace(/\b(plinthe|pleinthe|motif|decor|frise|frize|courdon|cordon|cuisine|douche|mosaique|mozaik|relief|3d|dessin|rectifie|brillant|mat|lisse|polie|extra|semi|facade|1er|choix|cc)\b/gi, " ");
+  return raw.replace(/\s+/g, " ").trim() || normalizeTextFr(p.name || "");
+}
+
+function dimSortRank(dimension) {
+  const d = normalizeDimensionKey(dimension || "").replace(/×/g, "/");
+  if (d === "120/60" || d === "60/120") return 10;
+  if (d === "80/80") return 20;
+  if (d === "60/60") return 30;
+  if (d === "45/90" || d === "90/45") return 40;
+  if (d === "45/45") return 50;
+  if (d === "30/65" || d === "65/30") return 60;
+  if (d === "30/60" || d === "60/30") return 70;
+  if (d === "25/60" || d === "60/25") return 80;
+  if (d === "33/33" || d === "34/34") return 90;
+  if (d === "30/30") return 100;
+  if (d === "8/60" || d === "8/45" || d === "9/45" || d === "8/33") return 200;
+  return 150;
+}
+
 function sortProductsList(list, sortKey) {
   const arr = [...list];
   const priceOf = (p) => (isPieceOnlyProduct(p) ? Number(p.prixPiece) || Number(p.prix) || 0 : Number(p.prix) || 0);
-  if (sortKey === "usine") {
+  if (!sortKey || sortKey === "default") {
+    const modelFactory = new Map();
+    for (const p of arr) {
+      const u = isAccessoryProduct(p) ? "" : canonicalDesktopUsine(p.usine);
+      if (u) {
+        const key = extractModelFamilyKey(p);
+        if (key && !modelFactory.has(key)) modelFactory.set(key, u);
+      }
+    }
+    arr.sort((a, b) => {
+      const fa = extractModelFamilyKey(a);
+      const fb = extractModelFamilyKey(b);
+      const ua = (isAccessoryProduct(a) ? "" : canonicalDesktopUsine(a.usine)) || modelFactory.get(fa) || "ZZZ";
+      const ub = (isAccessoryProduct(b) ? "" : canonicalDesktopUsine(b.usine)) || modelFactory.get(fb) || "ZZZ";
+      return (
+        ua.localeCompare(ub, "fr") ||
+        fa.localeCompare(fb, "fr") ||
+        dimSortRank(a.dimension) - dimSortRank(b.dimension) ||
+        String(a.name || "").localeCompare(String(b.name || ""), "fr")
+      );
+    });
+  } else if (sortKey === "usine") {
     arr.sort(
       (a, b) =>
         (isAccessoryProduct(a) ? "ZZZ" : canonicalDesktopUsine(a.usine) || "ZZY").localeCompare(
@@ -1977,7 +2054,7 @@ function renderPosTab() {
                 <div class="swatch-row">
                   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
                     <span class="swatch" style="background:${esc(spec?.railColor || p.color || "#94a3b8")}"></span>
-                    ${isAcc ? `<span class="chip chip-warn" style="font-size:10px;padding:2px 7px">🧰 Accessoire</span>` : usineBadge ? `<span class="chip chip-neutral">${esc(usineBadge)}</span>` : ""}
+                    ${isAcc ? `<span class="chip chip-warn" style="font-size:10px;padding:2px 7px">🧰 Accessoire</span>` : usineBadge ? renderFactoryBrandBadgeHtml(usineBadge) : ""}
                     ${spec ? `<span class="chip chip-neutral">${esc(spec.label)}</span>` : ""}
                   </div>
                   <div style="display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end">
@@ -1988,7 +2065,7 @@ function renderPosTab() {
                 <div class="product-meta">
                   ${esc(p.dimension || "")}${
                       pieceOnly
-                        ? ` • Pièce (pc)${p.m2Carton > 0 && isLargeFormatPieceDimension(p.dimension) ? ` • ${formatM2(p.m2Carton)} m²/crt (${p.pcs} pc/crt)` : ""}`
+                        ? " • Pièce (pc)"
                         : ` • ${formatM2(p.m2Carton)} m²/crt • ${p.pcs} pc/crt`
                     }
                 </div>
@@ -2521,53 +2598,43 @@ function renderInvoicesTab() {
 
   const totalFilteredDa = round2(filtered.reduce((s, x) => s + (Number(x.inv.totalNet) || 0), 0));
 
-  const renderInvRow = ({ inv, matchedProducts }) => `
-    <tr>
-      <td class="mono">
-        <strong style="color:#67e8f9">${esc(inv.reference)}</strong>
-        <div style="margin-top:2px;display:flex;gap:4px;flex-wrap:wrap">
-          <span class="chip chip-teal" style="font-size:10px;padding:1px 6px">${esc(inv.magasin || "Depot")}</span>
-          ${inv.isAutonomousFreeOnly ? `<span class="chip chip-violet" style="font-size:10px;padding:1px 6px">AUTONOME</span>` : ""}
+  const renderInvTile = ({ inv, matchedProducts }) => {
+    const isCredit = Number(inv.resteAPayer) > 0.01;
+    const borderCol = isCredit ? "rgba(244,63,94,0.65)" : "rgba(16,185,129,0.5)";
+    const artCount = (inv.articles || []).length + (inv.lignesLibres || []).length;
+    return `
+      <div style="background:#172542;border:1.5px solid ${borderCol};border-radius:14px;padding:11px;display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <strong class="mono" style="color:#fde047;font-size:13px">#${esc(inv.reference)}</strong>
+          <span class="chip ${inv.statut === "Payé" ? "chip-ok" : inv.statut === "Partiel" ? "chip-warn" : "chip-bad"}" style="font-size:10.5px;padding:1.5px 7px">${esc(inv.statut)}</span>
         </div>
-      </td>
-      <td style="font-size:12px" class="mono">${esc(formatDateTimeFr(inv.date))}</td>
-      <td>
-        <strong style="color:#ffffff">${esc(inv.client?.nom || "Client Comptoir")}</strong>
-        ${inv.client?.tel ? `<div style="font-size:11.5px;color:var(--ink-muted)" class="mono">${esc(inv.client.tel)}</div>` : ""}
-      </td>
-      <td>
-        <div style="font-size:12px;color:#cbd5e1">
-          ${(inv.articles || []).slice(0, 2).map((a) => esc(formatCleanInvoiceDesignation(a))).join(" • ")}
-          ${(inv.lignesLibres || []).slice(0, 2).map((l) => `<span style="color:#d8b4fe">${esc(l.designation)}</span>`).join(" • ")}
-          ${(inv.articles || []).length > 2 ? ` <span class="chip chip-neutral" style="padding:1px 6px">+${inv.articles.length - 2}</span>` : ""}
+        <div style="font-weight:900;color:#ffffff;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(inv.client?.nom || "Client Comptoir")}</div>
+        <div style="font-size:11.5px;color:#94a3b8;display:flex;justify-content:space-between">
+          <span class="mono">${esc(formatDateTimeFr(inv.date).slice(0, 10))}</span>
+          <span>${artCount} art. • ${esc(inv.magasin || "Depot")}</span>
         </div>
         ${
           matchedProducts.length > 0
-            ? `<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">
-                ${matchedProducts.slice(0, 3).map((mp) => `<span class="chip chip-violet">🔎 ${esc(mp)}</span>`).join("")}
-              </div>`
+            ? `<div style="display:flex;gap:4px;flex-wrap:wrap">${matchedProducts.slice(0, 2).map((mp) => `<span class="chip chip-violet" style="font-size:10px">🔎 ${esc(mp)}</span>`).join("")}</div>`
             : ""
         }
-      </td>
-      <td class="mono"><strong style="color:#34d399">${formatDa(inv.totalNet)}</strong></td>
-      <td class="mono" style="font-weight:800;color:${inv.resteAPayer > 0 ? "#fb7185" : "var(--ink-muted)"}">${formatDa(inv.resteAPayer)}</td>
-      <td>
-        <span class="chip ${inv.statut === "Payé" ? "chip-ok" : inv.statut === "Partiel" ? "chip-warn" : "chip-bad"}">${esc(inv.statut)}</span>
-      </td>
-      <td>
-        <div style="display:flex;gap:5px;flex-wrap:wrap">
-          <button class="btn btn-primary btn-sm" data-view-inv="${esc(inv.id)}">Voir / Imprimer</button>
-          ${perms.canEditInvoices ? `<button class="btn btn-secondary btn-sm" data-edit-inv="${esc(inv.id)}">Éditer</button>` : ""}
-          ${perms.canDeleteInvoices ? `<button class="btn btn-danger btn-sm" data-del-inv="${esc(inv.id)}">Suppr.</button>` : ""}
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:2px">
+          <strong class="mono" style="color:#34d399;font-size:15px">${formatDa(inv.totalNet)}</strong>
+          ${isCredit ? `<span class="mono" style="color:#fb7185;font-size:11.5px;font-weight:900">Reste: ${formatDa(inv.resteAPayer)}</span>` : ""}
         </div>
-      </td>
-    </tr>`;
+        <div style="display:flex;gap:5px;margin-top:auto;padding-top:4px">
+          <button class="btn btn-primary btn-sm" style="flex:1" data-view-inv="${esc(inv.id)}">Voir</button>
+          ${perms.canEditInvoices ? `<button class="btn btn-secondary btn-sm" data-edit-inv="${esc(inv.id)}">✏️</button>` : ""}
+          ${perms.canDeleteInvoices ? `<button class="btn btn-danger btn-sm" data-del-inv="${esc(inv.id)}">🗑️</button>` : ""}
+        </div>
+      </div>`;
+  };
 
-  let tbodyHtml = "";
+  let gridHtml = "";
   if (filtered.length === 0) {
-    tbodyHtml = `<tr><td colspan="8" style="text-align:center;color:var(--ink-muted);padding:32px">Aucune facture trouvée pour ces critères.</td></tr>`;
+    gridHtml = `<div style="text-align:center;color:var(--ink-muted);padding:32px">Aucune facture trouvée pour ces critères.</div>`;
   } else if (state.invoiceGroupBy === "all") {
-    tbodyHtml = filtered.map(renderInvRow).join("");
+    gridHtml = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:10px">${filtered.map(renderInvTile).join("")}</div>`;
   } else {
     const groups = new Map();
     for (const item of filtered) {
@@ -2576,22 +2643,22 @@ function renderInvoicesTab() {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(item);
     }
-    const rows = [];
+    const blocks = [];
     for (const [key, items] of groups.entries()) {
       const groupTotal = round2(items.reduce((s, x) => s + (Number(x.inv.totalNet) || 0), 0));
       const label = state.invoiceGroupBy === "day" ? `📅 ${formatDayGroupLabel(key)}` : `📆 ${formatMonthGroupLabel(key)}`;
-      rows.push(`
-        <tr class="group-header-row">
-          <td colspan="8">
-            <div style="display:flex;justify-content:space-between;align-items:center;text-transform:capitalize">
-              <span>${esc(label)} — ${items.length} facture(s)</span>
-              <span class="mono" style="color:#6ee7b7">Total : ${formatDa(groupTotal)}</span>
-            </div>
-          </td>
-        </tr>`);
-      for (const it of items) rows.push(renderInvRow(it));
+      blocks.push(`
+        <div style="margin-bottom:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 12px;border-radius:10px;background:#101a30;border:1px solid var(--border-strong);margin-bottom:8px;font-weight:900;text-transform:capitalize;color:#e2e8f0">
+            <span>${esc(label)} — ${items.length} facture(s)</span>
+            <span class="mono" style="color:#6ee7b7">Total : ${formatDa(groupTotal)}</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:10px">
+            ${items.map(renderInvTile).join("")}
+          </div>
+        </div>`);
     }
-    tbodyHtml = rows.join("");
+    gridHtml = blocks.join("");
   }
 
   return `
@@ -2639,25 +2706,7 @@ function renderInvoicesTab() {
         </div>
       </div>
 
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Référence / Site</th>
-              <th>Date</th>
-              <th>Client</th>
-              <th>Articles Vendus</th>
-              <th>Total Net</th>
-              <th>Reste / Solde</th>
-              <th>Statut</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${tbodyHtml}
-          </tbody>
-        </table>
-      </div>
+      ${gridHtml}
     </div>
   `;
 }
@@ -2878,15 +2927,45 @@ function renderDashboardTab() {
 
 function renderCustomersTab() {
   const q = normalizeTextFr(state.customerSearch);
+  const getCustInvoices = (c) =>
+    state.invoices.filter((i) => i.client?.id === c.id || (c.nom && normalizeTextFr(i.client?.nom) === normalizeTextFr(c.nom)));
+  const getLiveSolde = (c) => {
+    const invReste = getCustInvoices(c).reduce((s, i) => s + Math.max(0, Number(i.resteAPayer) || 0), 0);
+    return round2(Math.max(Number(c.dette) || 0, invReste));
+  };
   const list = state.customers
     .filter((c) => !q || normalizeTextFr(`${c.nom} ${c.tel} ${c.adresse}`).includes(q))
     .sort((a, b) => (b.isFavorite ? 1 : 0) - (a.isFavorite ? 1 : 0) || String(a.nom || "").localeCompare(String(b.nom || ""), "fr"));
-  const totalCreances = round2(state.customers.reduce((s, c) => s + (Number(c.dette) || 0), 0));
-  const clientsWithDebt = state.customers.filter((c) => Number(c.dette) > 0.01).length;
+  const totalCreances = round2(state.customers.reduce((s, c) => s + getLiveSolde(c), 0));
+  const clientsWithDebt = state.customers.filter((c) => getLiveSolde(c) > 0.01).length;
   const favCount = state.customers.filter((c) => c.isFavorite).length;
   const selected = list.find((c) => c.id === state.selectedCustomerId) || list[0] || null;
-  const custInvoices = selected
-    ? state.invoices.filter((i) => i.client?.id === selected.id || normalizeTextFr(i.client?.nom) === normalizeTextFr(selected.nom))
+  const custInvoices = selected ? getCustInvoices(selected).sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))) : [];
+  const selectedSolde = selected ? getLiveSolde(selected) : 0;
+  const custArticles = selected
+    ? custInvoices.flatMap((inv) => [
+        ...(inv.articles || []).map((a) => ({
+          date: inv.date,
+          ref: inv.reference,
+          name: formatCleanInvoiceDesignation(a),
+          qty: isPieceOnlyProduct(a) ? `${a.pieces || a.cartons} pc` : `${a.cartons} crt (${formatM2(a.m2Total)} m²)`,
+          total: a.sousTotal,
+        })),
+        ...(inv.lignesLibres || []).map((l) => ({
+          date: inv.date,
+          ref: inv.reference,
+          name: l.designation,
+          qty: `${l.quantite} ${l.unite}`,
+          total: l.sousTotal,
+        })),
+      ])
+    : [];
+  const custVersements = selected
+    ? state.caisseMovements.filter(
+        (m) =>
+          (m.type === "versement" || normalizeTextFr(m.motif).includes("versement") || normalizeTextFr(m.motif).includes("remboursement")) &&
+          normalizeTextFr(m.motif).includes(normalizeTextFr(selected.nom))
+      )
     : [];
 
   return `
@@ -2901,51 +2980,46 @@ function renderCustomersTab() {
         <div class="kpi-value mono" style="color:#fb7185">${clientsWithDebt}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Total Soldes Clients (À Encaisser)</div>
+        <div class="kpi-label">Total Soldes Clients (Auto)</div>
         <div class="kpi-value mono" style="color:#fb7185">${formatDa(totalCreances)}</div>
       </div>
     </div>
 
-    <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:16px;align-items:start">
+    <div style="display:grid;grid-template-columns:1.15fr 1fr;gap:16px;align-items:start">
       <div class="card">
         <div class="card-header" style="flex-wrap:wrap">
           <input id="cust-search-input" class="input" style="flex:1;min-width:200px" placeholder="Rechercher client (nom, tél, adresse)..." value="${esc(state.customerSearch)}" />
           <button id="new-customer-btn" class="btn btn-primary">+ Nouveau Client</button>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:8px;max-height:60vh;overflow-y:auto">
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:9px;max-height:64vh;overflow-y:auto">
           ${
             list.length === 0
-              ? `<div style="text-align:center;padding:24px;color:var(--ink-muted)">Aucun client trouvé.</div>`
+              ? `<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--ink-muted)">Aucun client trouvé.</div>`
               : list
                   .map((c) => {
-                    const hasDebt = Number(c.dette) > 0.01;
+                    const solde = getLiveSolde(c);
+                    const hasDebt = solde > 0.01;
+                    const invCount = getCustInvoices(c).length;
                     const isSel = selected?.id === c.id;
                     return `
-              <div data-select-cust="${esc(c.id)}" style="padding:12px 14px;border-radius:12px;cursor:pointer;border:1.5px solid ${
-                isSel ? "#06b6d4" : hasDebt ? "rgba(244,63,94,0.45)" : "var(--border-strong)"
-              };background:${isSel ? "rgba(6,182,212,0.14)" : "#1c2e50"}">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                  <div style="display:flex;align-items:center;gap:8px">
-                    <button type="button" class="btn btn-sm ${c.isFavorite ? "btn-emerald" : "btn-secondary"}" data-toggle-fav-cust="${esc(c.id)}" title="${c.isFavorite ? "Retirer des favoris du panier" : "Ajouter aux favoris du panier"}" style="min-height:28px;padding:0 8px">${c.isFavorite ? "⭐" : "☆"}</button>
-                    <div>
-                      <strong style="font-size:14.5px;color:#ffffff">${esc(c.nom)}</strong>
-                      <div style="font-size:12px;color:#94a3b8;margin-top:2px">${esc(c.tel || "Sans tél")} ${c.adresse ? `• ${esc(c.adresse)}` : ""}</div>
-                    </div>
-                  </div>
-                  ${
-                    hasDebt
-                      ? `<span class="voyant-red mono">SOLDE : ${formatDa(c.dette)}</span>`
-                      : `<span class="voyant-green">SOLDÉ (0 DA)</span>`
-                  }
+              <div data-select-cust="${esc(c.id)}" style="padding:11px;border-radius:13px;cursor:pointer;display:flex;flex-direction:column;gap:6px;border:1.5px solid ${
+                isSel ? "#06b6d4" : c.isFavorite ? "rgba(250,204,21,0.65)" : hasDebt ? "rgba(244,63,94,0.5)" : "var(--border-strong)"
+              };background:${isSel ? "rgba(6,182,212,0.16)" : "#192948"}">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <strong style="font-size:13.5px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.nom)}</strong>
+                  <button type="button" class="btn btn-sm ${c.isFavorite ? "btn-emerald" : "btn-secondary"}" data-toggle-fav-cust="${esc(c.id)}" title="${c.isFavorite ? "Retirer favori" : "Mettre en favori"}" style="min-height:26px;padding:0 7px">${c.isFavorite ? "⭐" : "☆"}</button>
                 </div>
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12px;color:#cbd5e1">
-                  <span class="mono">Total achats : ${formatDa(c.totalAchats)}</span>
-                  <div style="display:flex;gap:6px">
-                    ${hasDebt ? `<button class="btn btn-emerald btn-sm" data-pay-debt="${esc(c.id)}">💵 Encaisser</button>` : ""}
-                    <button class="btn btn-secondary btn-sm" data-edit-cust="${esc(c.id)}">Modifier</button>
-                    <button class="btn btn-danger btn-sm" data-delete-cust="${esc(c.id)}" title="Supprimer client">🗑️</button>
-                  </div>
+                <div style="font-size:11.5px;color:#94a3b8">${esc(c.tel || "Sans tél")} • ${invCount} bon(s)</div>
+                ${
+                  hasDebt
+                    ? `<span class="voyant-red mono" style="font-size:12px;text-align:center">SOLDE : ${formatDa(solde)}</span>`
+                    : `<span class="voyant-green" style="font-size:11.5px;text-align:center">À JOUR (0 DA)</span>`
+                }
+                <div style="display:flex;gap:5px;margin-top:auto">
+                  ${hasDebt ? `<button class="btn btn-emerald btn-sm" style="flex:1" data-pay-debt="${esc(c.id)}">💵 Verser</button>` : ""}
+                  <button class="btn btn-secondary btn-sm" style="flex:1" data-edit-cust="${esc(c.id)}">✏️</button>
+                  <button class="btn btn-danger btn-sm" data-delete-cust="${esc(c.id)}" title="Supprimer">🗑️</button>
                 </div>
               </div>`;
                   })
@@ -2964,44 +3038,40 @@ function renderCustomersTab() {
               <div style="font-size:12.5px;color:#cbd5e1;margin-top:3px">📞 ${esc(selected.tel || "—")} • 📍 ${esc(selected.adresse || "—")}</div>
             </div>
             ${
-              Number(selected.dette) > 0.01
-                ? `<span class="voyant-red mono">SOLDE ACTUEL : ${formatDa(selected.dette)}</span>`
+              selectedSolde > 0.01
+                ? `<span class="voyant-red mono">SOLDE ACTUEL : ${formatDa(selectedSolde)}</span>`
                 : `<span class="voyant-green">COMPTE SOLDÉ</span>`
             }
           </div>
 
-          <div class="kpi-grid" style="margin-bottom:14px">
+          <div class="kpi-grid" style="margin-bottom:12px">
             <div class="kpi-card">
-              <div class="kpi-label">Solde Actuel Client</div>
-              <div class="kpi-value mono" style="color:${Number(selected.dette) > 0.01 ? "#fb7185" : "#34d399"}">${formatDa(selected.dette)}</div>
+              <div class="kpi-label">Solde Actuel (Auto)</div>
+              <div class="kpi-value mono" style="color:${selectedSolde > 0.01 ? "#fb7185" : "#34d399"}">${formatDa(selectedSolde)}</div>
             </div>
             <div class="kpi-card">
               <div class="kpi-label">Total Achats</div>
-              <div class="kpi-value mono" style="color:#67e8f9">${formatDa(selected.totalAchats)}</div>
+              <div class="kpi-value mono" style="color:#67e8f9">${formatDa(Math.max(Number(selected.totalAchats) || 0, custInvoices.reduce((s, i) => s + (Number(i.totalNet) || 0), 0)))}</div>
             </div>
           </div>
 
-          <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">
+          <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
             <button class="btn ${selected.isFavorite ? "btn-emerald" : "btn-secondary"}" data-toggle-fav-cust="${esc(selected.id)}">
-              ${selected.isFavorite ? "⭐ Client Favori (Visible dans Panier)" : "☆ Mettre en Favori (Panier)"}
+              ${selected.isFavorite ? "⭐ Favori (Panier)" : "☆ Mettre en Favori"}
             </button>
-            ${
-              Number(selected.dette) > 0.01
-                ? `<button class="btn btn-emerald" data-pay-debt="${esc(selected.id)}">💵 Encaisser un Versement</button>`
-                : ""
-            }
-            <button class="btn btn-secondary" data-edit-cust="${esc(selected.id)}">✏️ Modifier Fiche Client</button>
-            <button class="btn btn-danger" data-delete-cust="${esc(selected.id)}">🗑️ Supprimer Client</button>
+            ${selectedSolde > 0.01 ? `<button class="btn btn-emerald" data-pay-debt="${esc(selected.id)}">💵 Encaisser Versement</button>` : ""}
+            <button class="btn btn-secondary" data-edit-cust="${esc(selected.id)}">✏️ Modifier</button>
+            <button class="btn btn-danger" data-delete-cust="${esc(selected.id)}">🗑️ Supprimer</button>
           </div>
 
-          <h3 class="card-title" style="font-size:14px;margin-bottom:8px">Factures du Client (${custInvoices.length})</h3>
-          <div class="table-wrap">
+          <h3 class="card-title" style="font-size:13.5px;margin-bottom:6px">🧾 Bons &amp; Factures (${custInvoices.length})</h3>
+          <div class="table-wrap" style="max-height:190px;overflow-y:auto;margin-bottom:12px">
             <table>
               <thead><tr><th>Réf</th><th>Date</th><th>Net</th><th>Reste</th><th></th></tr></thead>
               <tbody>
                 ${
                   custInvoices.length === 0
-                    ? `<tr><td colspan="5" style="text-align:center;color:var(--ink-muted)">Aucune facture enregistrée pour ce client.</td></tr>`
+                    ? `<tr><td colspan="5" style="text-align:center;color:var(--ink-muted)">Aucune facture.</td></tr>`
                     : custInvoices
                         .map(
                           (inv) => `
@@ -3017,6 +3087,68 @@ function renderCustomersTab() {
                 }
               </tbody>
             </table>
+          </div>
+
+          <h3 class="card-title" style="font-size:13.5px;margin-bottom:6px">🧱 Articles Achetés (${custArticles.length})</h3>
+          <div class="table-wrap" style="max-height:160px;overflow-y:auto;margin-bottom:12px">
+            <table>
+              <thead><tr><th>Article</th><th>Date / Bon</th><th>Qté</th><th>Total</th></tr></thead>
+              <tbody>
+                ${
+                  custArticles.length === 0
+                    ? `<tr><td colspan="4" style="text-align:center;color:var(--ink-muted)">Aucun article.</td></tr>`
+                    : custArticles
+                        .slice(0, 80)
+                        .map(
+                          (it) => `
+                      <tr>
+                        <td style="font-size:12px;font-weight:700">${esc(it.name)}</td>
+                        <td class="mono" style="font-size:11px">${esc(String(it.date || "").slice(0, 10))} • #${esc(it.ref)}</td>
+                        <td class="mono" style="font-size:11.5px">${esc(it.qty)}</td>
+                        <td class="mono" style="color:#67e8f9">${formatDa(it.total)}</td>
+                      </tr>`
+                        )
+                        .join("")
+                }
+              </tbody>
+            </table>
+          </div>
+
+          <h3 class="card-title" style="font-size:13.5px;margin-bottom:6px">📒 Journal des Transactions (${custInvoices.length + custVersements.length})</h3>
+          <div class="table-wrap" style="max-height:150px;overflow-y:auto">
+            <table>
+              <thead><tr><th>Date</th><th>Opération</th><th>Montant</th></tr></thead>
+              <tbody>
+                ${
+                  custInvoices.length === 0 && custVersements.length === 0
+                    ? `<tr><td colspan="3" style="text-align:center;color:var(--ink-muted)">Aucune transaction.</td></tr>`
+                    : [
+                        ...custInvoices.map((inv) => ({
+                          date: inv.date || "",
+                          label: `Facture #${inv.reference} (${inv.statut})`,
+                          amt: formatDa(inv.totalNet),
+                          col: inv.resteAPayer > 0.01 ? "#fb7185" : "#34d399",
+                        })),
+                        ...custVersements.map((m) => ({
+                          date: m.date || "",
+                          label: `Versement : ${m.motif}`,
+                          amt: `-${formatDa(m.montant)}`,
+                          col: "#34d399",
+                        })),
+                      ]
+                        .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+                        .map(
+                          (row) => `
+                      <tr>
+                        <td class="mono" style="font-size:11px">${esc(String(row.date).slice(0, 10))}</td>
+                        <td style="font-size:12px">${esc(row.label)}</td>
+                        <td class="mono" style="font-weight:900;color:${row.col}">${esc(row.amt)}</td>
+                      </tr>`
+                        )
+                        .join("")
+                }
+              </tbody>
+            </table>
           </div>`
             : `<div style="color:var(--ink-muted);padding:20px;text-align:center">Sélectionnez un client à gauche.</div>`
         }
@@ -3025,10 +3157,135 @@ function renderCustomersTab() {
   `;
 }
 
-// --- Tab 6: Fournisseurs (Système Solde Simple : Chargement Reçu + Versement + Voyant Rouge) ---
+// --- Tab 6: Fournisseurs (Carreaux + Versement/Chargement Indépendant Caisse + PDF Cumulatif & Photo WA) ---
+
+function openCumulativeSuppliersPdfPrint(filterSupplierId = null) {
+  const sups = filterSupplierId ? state.suppliers.filter((s) => s.id === filterSupplierId) : state.suppliers;
+  const supMap = new Map(state.suppliers.map((s) => [s.id, s]));
+  const movs = (filterSupplierId
+    ? state.supplierMovements.filter((m) => m.supplierId === filterSupplierId)
+    : state.supplierMovements
+  )
+    .slice()
+    .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+  const running = new Map();
+  const rowsHtml = movs
+    .map((m) => {
+      const sName = supMap.get(m.supplierId)?.nom || m.supplierId;
+      const prev = running.get(m.supplierId) || 0;
+      const next = m.type === "versement" ? round2(prev - (Number(m.montant) || 0)) : round2(prev + (Number(m.montant) || 0));
+      running.set(m.supplierId, next);
+      return `<tr>
+        <td>${esc(String(m.date || "").slice(0, 16).replace("T", " "))}</td>
+        <td><strong>${esc(sName)}</strong></td>
+        <td style="color:${m.type === "versement" ? "#047857" : "#b91c1c"};font-weight:700">${m.type === "versement" ? "VERSEMENT (−)" : "CHARGEMENT (+)"}</td>
+        <td>${esc(m.motif || "")}${m.pieceJointeRef ? ` [BL: ${esc(m.pieceJointeRef)}]` : ""}</td>
+        <td style="text-align:right;font-weight:700">${m.type === "versement" ? "−" : "+"}${formatDa(m.montant)}</td>
+        <td style="text-align:right;font-weight:700">${formatDa(next)}</td>
+      </tr>`;
+    })
+    .join("");
+  const summaryHtml = sups
+    .map(
+      (s) => `<tr>
+        <td><strong>${esc(s.nom)}</strong></td>
+        <td>${esc(s.usineRepresentee || "—")}</td>
+        <td style="text-align:right">${formatDa(s.totalAchats || 0)}</td>
+        <td style="text-align:right;font-weight:900;color:${Number(s.soldeDette) > 0.01 ? "#b91c1c" : "#047857"}">${
+        Number(s.soldeDette) < -0.01 ? `+${formatDa(-s.soldeDette)} (Avance)` : formatDa(s.soldeDette || 0)
+      }</td>
+      </tr>`
+    )
+    .join("");
+  const win = window.open("", "_blank");
+  if (!win) return showToast("Autorisez les pop-ups pour télécharger/imprimer le PDF.");
+  win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Suivi Cumulatif Fournisseurs — ${esc(state.storeInfo.nom || "CASACERAM")}</title>
+  <style>body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}h1{margin:0 0 4px}table{width:100%;border-collapse:collapse;margin:12px 0 22px}th,td{border:1px solid #cbd5e1;padding:7px 9px;font-size:12px}th{background:#0f172a;color:#fff;text-align:left}.note{font-size:12px;color:#475569;margin-bottom:14px}</style></head>
+  <body>
+    <h1>${esc(state.storeInfo.nom || "CASACERAM")} — SUIVI CUMULATIF FOURNISSEURS</h1>
+    <div class="note">Édité le ${esc(new Date().toLocaleString("fr-FR"))} • Compte indépendant de la caisse journalière • Historique complet sans perte</div>
+    <h3>1. Soldes Actifs</h3>
+    <table><thead><tr><th>Fournisseur</th><th>Usine</th><th style="text-align:right">Total Chargements</th><th style="text-align:right">Solde Actuel</th></tr></thead><tbody>${summaryHtml}</tbody></table>
+    <h3>2. Journal Cumulatif Complet des Transactions (${movs.length})</h3>
+    <table><thead><tr><th>Date</th><th>Fournisseur</th><th>Opération</th><th>Note / BL</th><th style="text-align:right">Montant</th><th style="text-align:right">Solde Après</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="6">Aucune transaction.</td></tr>'}</tbody></table>
+    <script>window.onload=function(){window.print();}</script>
+  </body></html>`);
+  win.document.close();
+}
+
+function downloadSupplierReceiptPngAndWa({ supplierName, operationType, montant, ancienSolde, nouveauSolde, note, dateIso }) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 900;
+  canvas.height = 560;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const isVers = operationType === "versement";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, 900, 560);
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(0, 0, 900, 108);
+  ctx.fillStyle = "#facc15";
+  ctx.font = "bold 30px Arial";
+  ctx.fillText(state.storeInfo.nom || "CASACERAM", 32, 48);
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "bold 17px Arial";
+  ctx.fillText("SUIVI FOURNISSEUR • COMPTE INDÉPENDANT DE LA CAISSE", 32, 82);
+
+  ctx.fillStyle = isVers ? "#ecfdf5" : "#fff1f2";
+  ctx.fillRect(32, 130, 836, 78);
+  ctx.strokeStyle = isVers ? "#10b981" : "#f43f5e";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(32, 130, 836, 78);
+  ctx.fillStyle = isVers ? "#047857" : "#be123c";
+  ctx.font = "bold 28px Arial";
+  ctx.fillText(isVers ? "VERSEMENT FOURNISSEUR" : "CHARGEMENT FOURNISSEUR", 52, 178);
+  ctx.textAlign = "right";
+  ctx.fillText(`${isVers ? "-" : "+"}${formatDa(montant)}`, 846, 178);
+  ctx.textAlign = "left";
+
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 22px Arial";
+  ctx.fillText(`Fournisseur : ${supplierName}`, 36, 250);
+  ctx.fillStyle = "#475569";
+  ctx.font = "18px Arial";
+  ctx.fillText(`Date : ${String(dateIso || "").slice(0, 16).replace("T", " ")}`, 36, 284);
+  if (note) ctx.fillText(`Note : ${note}`, 36, 316);
+
+  const fmtSolde = (v) => (v < -0.01 ? `+${formatDa(-v)} (Avance)` : v > 0.01 ? `Dû ${formatDa(v)}` : "0 DA (Soldé)");
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(32, 345, 836, 145);
+  ctx.strokeStyle = "#94a3b8";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(32, 345, 836, 145);
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 22px Arial";
+  ctx.fillText("Ancien Solde :", 56, 398);
+  ctx.textAlign = "right";
+  ctx.fillText(fmtSolde(ancienSolde), 842, 398);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 28px Arial";
+  ctx.fillText("Nouveau Solde :", 56, 456);
+  ctx.textAlign = "right";
+  ctx.fillStyle = nouveauSolde > 0.01 ? "#b91c1c" : "#047857";
+  ctx.fillText(fmtSolde(nouveauSolde), 842, 456);
+
+  const pngUrl = canvas.toDataURL("image/png");
+  const a = document.createElement("a");
+  a.href = pngUrl;
+  a.download = `recu_fournisseur_${String(supplierName).replace(/[^a-z0-9]/gi, "_")}_${Date.now()}.png`;
+  a.click();
+
+  const waDigits = String(state.storeInfo.gerantWaPhone || state.storeInfo.tel || "0676754124").replace(/\D/g, "");
+  const dzPhone = waDigits.startsWith("0") ? `213${waDigits.slice(1)}` : waDigits;
+  const waText = encodeURIComponent(
+    `*${state.storeInfo.nom || "CASACERAM"} — ${isVers ? "VERSEMENT" : "CHARGEMENT"} FOURNISSEUR*\nFournisseur : *${supplierName}*\nMontant : *${isVers ? "-" : "+"}${formatDa(montant)}*\nAncien Solde : *${fmtSolde(ancienSolde)}*\nNouveau Solde : *${fmtSolde(nouveauSolde)}*${note ? `\nNote : ${note}` : ""}\n_(Compte indépendant de la caisse)_`
+  );
+  window.open(`https://wa.me/${dzPhone}?text=${waText}`, "_blank");
+}
 
 function renderSuppliersTab() {
-  const totalDette = round2(state.suppliers.reduce((s, f) => s + (Number(f.soldeDette) || 0), 0));
+  const totalDette = round2(state.suppliers.filter((f) => Number(f.soldeDette) > 0.01).reduce((s, f) => s + (Number(f.soldeDette) || 0), 0));
   const owedCount = state.suppliers.filter((f) => Number(f.soldeDette) > 0.01).length;
   const selected = state.suppliers.find((s) => s.id === state.selectedSupplierId) || state.suppliers[0] || null;
   const movs = selected ? state.supplierMovements.filter((m) => m.supplierId === selected.id) : [];
@@ -3038,9 +3295,10 @@ function renderSuppliersTab() {
       <div class="kpi-card">
         <div class="kpi-label">Fournisseurs / Usines</div>
         <div class="kpi-value mono">${state.suppliers.length}</div>
+        <div class="kpi-sub">Indépendant de la caisse journalière</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Fournisseurs À Régler (Voyant Rouge)</div>
+        <div class="kpi-label">Fournisseurs À Régler</div>
         <div class="kpi-value mono" style="color:#fb7185">${owedCount}</div>
       </div>
       <div class="kpi-card">
@@ -3049,48 +3307,52 @@ function renderSuppliersTab() {
       </div>
     </div>
 
-    <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:16px;align-items:start">
+    <div style="display:grid;grid-template-columns:1.1fr 1.15fr;gap:16px;align-items:start">
       <div class="card">
         <div class="card-header" style="flex-wrap:wrap">
-          <h2 class="card-title">Fournisseurs &amp; Soldes</h2>
-          <div style="display:flex;gap:6px">
-            ${state.suppliers.length > 0 ? `<button id="clear-all-suppliers-btn" class="btn btn-danger btn-sm" title="Supprimer tous les fournisseurs">🗑️ Tout vider</button>` : ""}
-            <button id="new-supplier-btn" class="btn btn-primary btn-sm">+ Nouveau Fournisseur</button>
+          <h2 class="card-title">Fournisseurs (Carreaux)</h2>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button id="suppliers-cumulative-pdf-btn" class="btn btn-secondary btn-sm">📄 PDF Suivi Cumulatif</button>
+            ${state.suppliers.length > 0 ? `<button id="clear-all-suppliers-btn" class="btn btn-danger btn-sm" title="Supprimer tous les fournisseurs">🗑️</button>` : ""}
+            <button id="new-supplier-btn" class="btn btn-primary btn-sm">+ Fournisseur</button>
           </div>
         </div>
         ${
           state.suppliers.length === 0
             ? `<div style="text-align:center;padding:28px 14px;color:var(--ink-muted)">
-                <div style="font-size:14px;font-weight:800;color:#ffffff;margin-bottom:6px">Aucun fournisseur enregistré (Zéro)</div>
-                <div style="font-size:12.5px;margin-bottom:12px">Ajoutez vos vrais fournisseurs et usines pour suivre vos chargements et versements.</div>
+                <div style="font-size:14px;font-weight:800;color:#ffffff;margin-bottom:6px">Aucun fournisseur enregistré</div>
+                <div style="font-size:12.5px;margin-bottom:12px">Ajoutez vos fournisseurs pour suivre vos chargements et versements (indépendant de la caisse).</div>
               </div>`
-            : state.suppliers
-                .map((s) => {
-                  const owes = Number(s.soldeDette) > 0.01;
-                  const isSel = selected?.id === s.id;
-                  return `
-          <div style="padding:12px 14px;border:1.5px solid ${
-            isSel ? "#22d3ee" : owes ? "rgba(244,63,94,0.65)" : "rgba(16,185,129,0.45)"
-          };background:${isSel ? "rgba(6,182,212,0.18)" : "#1c2d4d"};border-radius:12px;margin-bottom:9px;cursor:pointer" data-select-sup="${esc(s.id)}">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <strong>${esc(s.nom)}</strong>
-              <div style="display:flex;align-items:center;gap:6px">
+            : `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:9px">
+                ${state.suppliers
+                  .map((s) => {
+                    const owes = Number(s.soldeDette) > 0.01;
+                    const adv = Number(s.soldeDette) < -0.01;
+                    const isSel = selected?.id === s.id;
+                    return `
+              <div style="padding:11px;border:1.5px solid ${
+                isSel ? "#22d3ee" : owes ? "rgba(244,63,94,0.65)" : "rgba(16,185,129,0.5)"
+              };background:${isSel ? "rgba(6,182,212,0.18)" : "#192948"};border-radius:13px;cursor:pointer;display:flex;flex-direction:column;gap:6px" data-select-sup="${esc(s.id)}">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+                  <span class="chip chip-violet" style="font-size:10px;padding:1px 6px">${esc(s.usineRepresentee || "USINE")}</span>
+                  <div style="display:flex;gap:3px">
+                    <button type="button" class="btn btn-secondary btn-sm" data-edit-sup="${esc(s.id)}" style="min-height:24px;padding:0 6px">✏️</button>
+                    <button type="button" class="btn btn-danger btn-sm" data-delete-sup="${esc(s.id)}" style="min-height:24px;padding:0 6px">🗑️</button>
+                  </div>
+                </div>
+                <strong style="font-size:13.5px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.nom)}</strong>
                 ${
                   owes
-                    ? `<span class="voyant-red mono">JE DOIS : ${formatDa(s.soldeDette)}</span>`
-                    : `<span class="voyant-green">SOLDÉ (0 DA)</span>`
+                    ? `<span class="voyant-red mono" style="font-size:12px;text-align:center">DÛ : ${formatDa(s.soldeDette)}</span>`
+                    : adv
+                    ? `<span class="voyant-green mono" style="font-size:12px;text-align:center">+${formatDa(-s.soldeDette)}</span>`
+                    : `<span class="voyant-green" style="font-size:11.5px;text-align:center">SOLDÉ (0 DA)</span>`
                 }
-                <button type="button" class="btn btn-secondary btn-sm" data-edit-sup="${esc(s.id)}" title="Modifier ce fournisseur" style="min-height:26px;padding:0 7px">✏️</button>
-                <button type="button" class="btn btn-danger btn-sm" data-delete-sup="${esc(s.id)}" title="Supprimer ce fournisseur" style="min-height:26px;padding:0 7px">🗑️</button>
-              </div>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#cbd5e1;margin-top:6px">
-              <span>${esc(s.usineRepresentee || "")} ${s.tel ? `• ${esc(s.tel)}` : ""}</span>
-              <span class="mono">Total Chargements : ${formatDa(s.totalAchats)}</span>
-            </div>
-          </div>`;
-                })
-                .join("")
+                <div class="mono" style="font-size:11px;color:#94a3b8">Chg: ${formatDa(s.totalAchats || 0)}</div>
+              </div>`;
+                  })
+                  .join("")}
+              </div>`
         }
       </div>
 
@@ -3101,18 +3363,21 @@ function renderSuppliersTab() {
           <div class="card-header" style="flex-wrap:wrap">
             <div>
               <h2 class="card-title">${esc(selected.nom)}</h2>
-              <div style="font-size:12px;color:#94a3b8">${esc(selected.usineRepresentee || "")} • ${esc(selected.tel || "")}</div>
+              <div style="font-size:12px;color:#94a3b8">${esc(selected.usineRepresentee || "")} • Indépendant de la caisse</div>
             </div>
-            ${
-              Number(selected.soldeDette) > 0.01
-                ? `<span class="voyant-red mono" style="font-size:14px">SOLDE ACTUEL DÛ : ${formatDa(selected.soldeDette)}</span>`
-                : `<span class="voyant-green" style="font-size:14px">SOLDÉ : 0 DA</span>`
-            }
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+              <button id="supplier-single-pdf-btn" data-sup-id="${esc(selected.id)}" class="btn btn-secondary btn-sm">📄 PDF Relevé</button>
+              ${
+                Number(selected.soldeDette) > 0.01
+                  ? `<span class="voyant-red mono" style="font-size:13.5px">DÛ : ${formatDa(selected.soldeDette)}</span>`
+                  : `<span class="voyant-green" style="font-size:13.5px">${Number(selected.soldeDette) < -0.01 ? `+${formatDa(-selected.soldeDette)} (Avance)` : "SOLDÉ : 0 DA"}</span>`
+              }
+            </div>
           </div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
             <div style="background:rgba(244,63,94,0.12);border:1.5px solid rgba(244,63,94,0.45);border-radius:12px;padding:12px">
-              <div style="font-weight:900;color:#fda4af;margin-bottom:8px;font-size:13px">📦 CHARGEMENT REÇU (+ Solde Dû)</div>
+              <div style="font-weight:900;color:#fda4af;margin-bottom:8px;font-size:13px">📦 CHARGEMENT (+ Solde Dû)</div>
               <label class="field-label">Montant Chargement (DA)</label>
               <input id="quick-sup-load-amt" type="text" inputmode="decimal" class="input mono" placeholder="Ex: 250000" />
               <label class="field-label" style="margin-top:8px">Note / N° BL (optionnel)</label>
@@ -3121,7 +3386,7 @@ function renderSuppliersTab() {
             </div>
 
             <div style="background:rgba(16,185,129,0.12);border:1.5px solid rgba(16,185,129,0.45);border-radius:12px;padding:12px">
-              <div style="font-weight:900;color:#6ee7b7;margin-bottom:8px;font-size:13px">💸 VERSEMENT EFFECTUÉ (− Solde Dû)</div>
+              <div style="font-weight:900;color:#6ee7b7;margin-bottom:8px;font-size:13px">💸 VERSEMENT (− Solde Dû)</div>
               <label class="field-label">Montant Versé (DA)</label>
               <input id="quick-sup-pay-amt" type="text" inputmode="decimal" class="input mono" placeholder="Ex: 100000" />
               <label class="field-label" style="margin-top:8px">Note / Reçu (optionnel)</label>
@@ -4183,17 +4448,27 @@ function renderModal() {
           </div>
 
           <div class="invoice-sheet">
-            <div class="invoice-sheet-header">
-              <div>
-                <h1 style="margin:0;font-size:26px;font-weight:900;color:#000000;letter-spacing:0.5px">${esc(store.nom || "CASACERAM")}</h1>
-                ${store.nomArabe ? `<div style="font-size:14px;font-weight:800;color:#1e293b">${esc(store.nomArabe)}</div>` : ""}
-                <div style="font-size:13px;font-weight:700;color:#1e293b;margin-top:4px">${esc(store.adresse)}</div>
-                <div style="font-size:13.5px;font-weight:900;color:#000000" class="mono">Tél: ${esc(store.tel)}${store.tel2 && store.tel2 !== store.tel ? ` / ${esc(store.tel2)}` : ""}</div>
+            <div class="invoice-sheet-header" style="align-items:flex-start;gap:12px">
+              <div style="flex:1">
+                <h1 style="margin:0;font-size:24px;font-weight:900;color:#000000;letter-spacing:0.5px">${esc(store.nom || "CASACERAM")}</h1>
+                ${store.nomArabe ? `<div style="font-size:13.5px;font-weight:800;color:#1e293b">${esc(store.nomArabe)}</div>` : ""}
+                <div style="font-size:12.5px;font-weight:700;color:#1e293b;margin-top:3px">${esc(store.adresse)}</div>
+                <div style="font-size:13px;font-weight:900;color:#000000" class="mono">Tél: ${esc(store.tel)}${store.tel2 && store.tel2 !== store.tel ? ` / ${esc(store.tel2)}` : ""}</div>
               </div>
               <div style="text-align:right">
-                <div style="font-size:20px;font-weight:900;color:#000000" class="mono">${hidePrices ? "BON DÉPÔT" : inv.isAutonomousFreeOnly ? "BON AUTONOME" : "FACTURE"} #${esc(inv.reference)}</div>
-                <div style="font-size:13px;font-weight:800;color:#0f172a">Date : ${esc(formatDateTimeFr(inv.date))}</div>
-                <div style="font-size:13px;font-weight:800;color:#0f172a">Site : <strong>${esc(inv.magasin || "Depot")}</strong> • ${esc(inv.vendeur || "Kader")}</div>
+                <div style="font-size:18px;font-weight:900;color:#000000" class="mono">${hidePrices ? "BON DÉPÔT" : inv.isAutonomousFreeOnly ? "BON AUTONOME" : "FACTURE"} #${esc(inv.reference)}</div>
+                <div style="font-size:12.5px;font-weight:800;color:#0f172a">Date : ${esc(formatDateTimeFr(inv.date))}</div>
+                <div style="font-size:12.5px;font-weight:800;color:#0f172a">Site : <strong>${esc(inv.magasin || "Depot")}</strong> • ${esc(inv.vendeur || "Kader")}</div>
+              </div>
+              <div style="display:flex;gap:6px;align-items:flex-start;flex-shrink:0">
+                <div style="text-align:center;border:1.5px solid #0f172a;border-radius:6px;padding:3px;background:#ffffff">
+                  <img src="https://api.qrserver.com/v1/create-qr-code/?size=64x64&data=${encodeURIComponent(`https://wa.me/213${String(store.tel || "0676754124").replace(/\D/g, "").replace(/^0/, "")}`)}" alt="WA" style="width:52px;height:52px;display:block" />
+                  <div style="font-size:9px;font-weight:900;color:#000">WA</div>
+                </div>
+                <div style="text-align:center;border:1.5px solid #0f172a;border-radius:6px;padding:3px;background:#ffffff">
+                  <img src="https://api.qrserver.com/v1/create-qr-code/?size=64x64&data=${encodeURIComponent(store.depotMapsUrl || "https://maps.app.goo.gl/55K3V17V8k2s5T4V7")}" alt="GPS" style="width:52px;height:52px;display:block" />
+                  <div style="font-size:9px;font-weight:900;color:#000">GPS</div>
+                </div>
               </div>
             </div>
 
@@ -6048,6 +6323,12 @@ function bindActiveTabHandlers() {
       state.modal = { type: "supplier_edit" };
       renderModal();
     });
+    document.getElementById("suppliers-cumulative-pdf-btn")?.addEventListener("click", () => {
+      openCumulativeSuppliersPdfPrint(null);
+    });
+    document.getElementById("supplier-single-pdf-btn")?.addEventListener("click", (e) => {
+      openCumulativeSuppliersPdfPrint(e.currentTarget.dataset.supId || null);
+    });
     const commitQuickSupplierOp = async (supId, isVers, amtInputId, noteInputId) => {
       const sup = state.suppliers.find((s) => s.id === supId);
       if (!sup) return;
@@ -6055,47 +6336,47 @@ function bindActiveTabHandlers() {
       if (amt <= 0) return showToast("Saisissez un montant valide (> 0 DA)");
       const note = (document.getElementById(noteInputId)?.value || "").trim();
       const author = getCurrentUser().name || "Kader";
+      const ancienSolde = round2(Number(sup.soldeDette) || 0);
+      const nouveauSolde = isVers ? round2(ancienSolde - amt) : round2(ancienSolde + amt);
       const updatedSup = {
         ...sup,
-        soldeDette: isVers ? round2(Math.max(0, (Number(sup.soldeDette) || 0) - amt)) : round2((Number(sup.soldeDette) || 0) + amt),
+        soldeDette: nouveauSolde,
         totalAchats: isVers ? Number(sup.totalAchats) || 0 : round2((Number(sup.totalAchats) || 0) + amt),
       };
+      const stamp = nowIso();
       const supMov = {
         id: makeId("sup_mov"),
         supplierId: sup.id,
-        date: nowIso(),
+        date: stamp,
         type: isVers ? "versement" : "achat",
         montant: amt,
         motif: note || (isVers ? "Versement fournisseur" : "Chargement reçu"),
         pieceJointeRef: null,
         auteur: author,
       };
-      const caisseMov = isVers
-        ? {
-            id: makeId("caisse"),
-            date: nowIso(),
-            type: "sortie",
-            motif: `Versement fournisseur ${sup.nom}${note ? " : " + note : ""}`,
-            montant: amt,
-            auteur: author,
-            magasin: "Depot",
-            referenceFacture: null,
-          }
-        : null;
+      // Supplier balances are 100% independent from daily Caisse
       if (state.mode === "local_preview") {
         state.suppliers = state.suppliers.map((x) => (x.id === sup.id ? updatedSup : x));
         state.supplierMovements.unshift(supMov);
-        if (caisseMov) state.caisseMovements.unshift(caisseMov);
         scheduleDesktopSave(true);
+        downloadSupplierReceiptPngAndWa({
+          supplierName: sup.nom,
+          operationType: isVers ? "versement" : "achat",
+          montant: amt,
+          ancienSolde,
+          nouveauSolde,
+          note: supMov.motif,
+          dateIso: stamp,
+        });
         showToast(
           isVers
-            ? `Versement −${formatDa(amt)} enregistré • Nouveau solde : ${formatDa(updatedSup.soldeDette)}`
-            : `Chargement +${formatDa(amt)} ajouté • Nouveau solde dû : ${formatDa(updatedSup.soldeDette)}`
+            ? `Versement −${formatDa(amt)} enregistré (indépendant caisse) • Nouveau solde : ${formatDa(nouveauSolde)}`
+            : `Chargement +${formatDa(amt)} ajouté (indépendant caisse) • Nouveau solde : ${formatDa(nouveauSolde)}`
         );
         render();
         return;
       }
-      await runCloudWrite(() => syncClient.commitSupplierMovement(updatedSup, supMov, caisseMov), "Solde fournisseur mis à jour");
+      await runCloudWrite(() => syncClient.commitSupplierMovement(updatedSup, supMov, null), "Solde fournisseur mis à jour");
     };
     const loadBtn = document.getElementById("quick-sup-load-btn");
     const payBtn = document.getElementById("quick-sup-pay-btn");
@@ -6921,7 +7202,7 @@ function bindModalHandlers() {
       const net = round2(brut - rem);
       if (netEl) netEl.textContent = formatDa(net);
       if (modeEl.value === "Espèces") payeEl.value = String(net);
-      if (modeEl.value === "À Terme") payeEl.value = "0";
+      if (modeEl.value === "À Terme" || modeEl.value === "Crédit") payeEl.value = "0";
       updateSoldePreview();
     };
     remiseEl?.addEventListener("input", refreshNet);
@@ -6933,11 +7214,12 @@ function bindModalHandlers() {
       const c = state.customers.find((x) => x.id === selEl.value);
       const nom = (nomEl.value || "").trim();
       const modeVal = modeEl.value;
-      const payeVal = parseFrNumber(payeEl.value, 0);
+      const isCreditSelected = modeVal === "À Terme" || modeVal === "Crédit";
+      const payeVal = isCreditSelected ? 0 : parseFrNumber(payeEl.value, 0);
       const remVal = parseFrNumber(remiseEl.value, 0);
       const netVal = round2(brut - Math.min(brut, Math.max(0, remVal)));
-      if ((modeVal === "À Terme" || netVal - payeVal > 0.01) && (!nom || nom.toLowerCase() === "client comptoir") && !c) {
-        return showToast("Sélectionnez ou saisissez le nom du client pour une facture À Terme !");
+      if ((isCreditSelected || netVal - payeVal > 0.01) && (!nom || nom.toLowerCase() === "client comptoir") && !c) {
+        return showToast("Sélectionnez ou saisissez le nom du client pour une facture À Terme / Crédit !");
       }
       const chosenSite = document.getElementById("co-site-select")?.value || state.activeSaleSite || "Depot";
       state.activeSaleSite = chosenSite;
@@ -7450,43 +7732,43 @@ function bindModalHandlers() {
       const sup = m.supplier;
       const author = getCurrentUser().name;
       const isVers = m.movType === "versement";
+      const ancienSolde = round2(Number(sup.soldeDette) || 0);
+      const nouveauSolde = isVers ? round2(ancienSolde - amt) : round2(ancienSolde + amt);
       const updatedSup = {
         ...sup,
-        soldeDette: isVers ? round2(Math.max(0, sup.soldeDette - amt)) : round2(sup.soldeDette + amt),
+        soldeDette: nouveauSolde,
         totalAchats: isVers ? sup.totalAchats : round2(sup.totalAchats + amt),
       };
+      const stamp = nowIso();
       const supMov = {
         id: makeId("sup_mov"),
         supplierId: sup.id,
-        date: nowIso(),
+        date: stamp,
         type: isVers ? "versement" : "achat",
         montant: amt,
-        motif: motif || (isVers ? "Versement usine" : "Réception marchandise"),
+        motif: motif || (isVers ? "Versement usine" : "Chargement reçu"),
         pieceJointeRef: ref,
         auteur: author,
       };
-      const caisseMov = isVers
-        ? {
-            id: makeId("caisse"),
-            date: nowIso(),
-            type: "sortie",
-            motif: `Règlement usine ${sup.nom} : ${motif}`,
-            montant: amt,
-            auteur: author,
-            magasin: "Depot",
-            referenceFacture: ref,
-          }
-        : null;
+      // Supplier balances are 100% independent from daily Caisse
       if (state.mode === "local_preview") {
         state.suppliers = state.suppliers.map((x) => (x.id === sup.id ? updatedSup : x));
         state.supplierMovements.unshift(supMov);
-        if (caisseMov) state.caisseMovements.unshift(caisseMov);
         scheduleDesktopSave(true);
+        downloadSupplierReceiptPngAndWa({
+          supplierName: sup.nom,
+          operationType: isVers ? "versement" : "achat",
+          montant: amt,
+          ancienSolde,
+          nouveauSolde,
+          note: supMov.motif,
+          dateIso: stamp,
+        });
         close();
         render();
         return;
       }
-      const ok = await runCloudWrite(() => syncClient.commitSupplierMovement(updatedSup, supMov, caisseMov), "Mouvement usine validé");
+      const ok = await runCloudWrite(() => syncClient.commitSupplierMovement(updatedSup, supMov, null), "Mouvement usine validé");
       if (ok) close();
     });
   } else if (m.type === "caisse_mov") {

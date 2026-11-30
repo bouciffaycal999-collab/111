@@ -481,10 +481,11 @@ fun PosCartPanel(
             ) {
                 itemsIndexed(cart, key = { index, item -> "${item.id.ifBlank { "c" }}_$index" }) { index, item ->
                     val isOneTime = item.productId.startsWith("onetime_")
-                    val isPieceOnlyRow = item.isSoldByPiece && item.cartons == 0
+                    val is120x60Row = com.example.data.model.isTile120x60(item.dimension)
+                    val isPieceOnlyRow = (item.isSoldByPiece && item.cartons == 0) || is120x60Row
                     val isBagRow = isSoldByBag(item.name)
                     val is8x45Row = isPlinthe8x45(item.dimension)
-                    val isOneTimeExactM2Row = isOneTime && !item.isSoldByPiece && !is8x45Row &&
+                    val isOneTimeExactM2Row = isOneTime && !item.isSoldByPiece && !is120x60Row && !is8x45Row &&
                         item.cartons == 0 && item.pieces == 0 && item.m2Total > 0.0
                     val isStandardTileRow = !isPieceOnlyRow && !isBagRow && !is8x45Row && !isOneTimeExactM2Row
                     val canAddLoosePieces = isStandardTileRow && item.cartons > 0

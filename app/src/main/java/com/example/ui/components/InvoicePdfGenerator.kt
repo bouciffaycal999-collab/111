@@ -283,9 +283,9 @@ object InvoicePdfGenerator {
                 val headerTotalH = headerH + 6f
                 val tableHeaderH = if (isA5Page) 21f else 24f
                 val footerBoxH = when {
-                    isShortLandscape -> 105f
-                    isA5Page -> 121f
-                    else -> 140f
+                    isShortLandscape -> 58f
+                    isA5Page -> 68f
+                    else -> 78f
                 }
                 val footerTotalH = 6f + footerBoxH + 4f
 
@@ -454,8 +454,8 @@ object InvoicePdfGenerator {
             if (item.cartons > 0 && item.pieces > 0 && !isPlinthe8x45(item.dimension)) 1.78 else 1.0
         }.toFloat() + invoice.lignesLibres.size
         val rowsEstimate = totalUnitsPng * rowH + 26f
-        val footerEstimate = 158f
-        val logicalHeight = (margin * 2 + headerEstimate + rowsEstimate + footerEstimate).coerceAtLeast(420f)
+        val footerEstimate = 92f
+        val logicalHeight = (margin * 2 + headerEstimate + rowsEstimate + footerEstimate).coerceAtLeast(360f)
 
         val bmpW = (logicalWidth * scale).toInt()
         val bmpH = (logicalHeight * scale).toInt()
@@ -568,8 +568,14 @@ object InvoicePdfGenerator {
         val clientBandH = if (isShortHeight) 18f else if (isA5) 20f else 22f
         val topSectionH = headerH - clientBandH
 
-        // Clean 2-Column Executive Header: [Left 56%: Logo + Store Info] | [Right 44%: Doc Title / N° / Date / Vendeur / Statut]
-        val splitX = margin + contentWidth * 0.56f
+        // 3-Zone Header: [Left 44%: Logo + Store Info] | [Center 34%: Doc Title / N° / Date / Vendeur / Statut] | [Top-Right 22%: WA & GPS QR Codes]
+        val qrZoneW = when {
+            isShortHeight -> 92f
+            isA5 -> 96f
+            else -> 114f
+        }
+        val qrZoneLeftX = pageWidth - margin - qrZoneW
+        val splitX = margin + (contentWidth - qrZoneW) * 0.56f
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -596,46 +602,47 @@ object InvoicePdfGenerator {
         )
         canvas.drawLine(margin, top + topSectionH, pageWidth - margin, top + topSectionH, thinBorderPaint)
         canvas.drawLine(splitX, top + 4f, splitX, top + topSectionH - 4f, thinBorderPaint)
+        canvas.drawLine(qrZoneLeftX, top + 4f, qrZoneLeftX, top + topSectionH - 4f, thinBorderPaint)
 
         val boldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 14.5f else 17.5f
+            textSize = if (isA5) 13.5f else 16.0f
             color = INK_BLACK
         }
         val boldSmallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 8.8f else 10.2f
+            textSize = if (isA5) 8.4f else 9.6f
             color = INK_BLACK
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 8.2f else 9.4f
+            textSize = if (isA5) 7.8f else 8.8f
             color = INK_DARK_GRAY
         }
         val docTypePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 10.6f else 12.6f
+            textSize = if (isA5) 10.2f else 11.8f
             color = INK_BLACK
             textAlign = Paint.Align.RIGHT
         }
 
-        // Left block: Generous minimalist white-bg Logo + CASACERAM Identity
-        var leftX = margin + 8f
+        // Left block: Minimalist white-bg Logo + CASACERAM Identity
+        var leftX = margin + 7f
         if (logoBitmap != null) {
             val logoBox = when {
-                isShortHeight -> 42f
-                isA5 -> 46f
-                else -> 56f
+                isShortHeight -> 38f
+                isA5 -> 42f
+                else -> 50f
             }
             val ratio = minOf(logoBox / logoBitmap.width, logoBox / logoBitmap.height)
             val lw = logoBitmap.width * ratio
             val lh = logoBitmap.height * ratio
             val ly = top + (topSectionH - lh) / 2f
             canvas.drawBitmap(logoBitmap, null, RectF(leftX, ly, leftX + lw, ly + lh), null)
-            leftX += lw + 9f
+            leftX += lw + 7f
         }
-        val leftMaxW = (splitX - leftX - 8f).coerceAtLeast(90f)
+        val leftMaxW = (splitX - leftX - 6f).coerceAtLeast(75f)
         val cleanAddress = storeInfo.adresse.replace(Regex("[\u0600-\u06FF]+"), "").replace(Regex("\\s+"), " ").trim()
             .ifBlank { "ZONE INDUSTRIELLE REMCHI" }
         val mainTel = storeInfo.tel.trim().ifBlank { "0676754124" }
@@ -643,14 +650,14 @@ object InvoicePdfGenerator {
             ?: storeInfo.gerantWaPhone.trim().takeIf { it.isNotBlank() && it != mainTel }
             ?: "0674369056".takeIf { it != mainTel }
 
-        val telLine = if (!secondTel.isNullOrBlank()) "Tél : $mainTel  •  $secondTel" else "Tél : $mainTel"
-        drawFittedText(canvas, storeInfo.nom.ifBlank { "CASACERAM" }.uppercase(), leftX, top + topSectionH * 0.34f, leftMaxW, brandPaint, minTextSize = 10.5f)
-        drawFittedText(canvas, cleanAddress, leftX, top + topSectionH * 0.60f, leftMaxW, bodyPaint, minTextSize = 7.4f)
-        drawFittedText(canvas, telLine, leftX, top + topSectionH * 0.84f, leftMaxW, boldSmallPaint, minTextSize = 7.5f)
+        val telLine = if (!secondTel.isNullOrBlank()) "Tél : $mainTel • $secondTel" else "Tél : $mainTel"
+        drawFittedText(canvas, storeInfo.nom.ifBlank { "CASACERAM" }.uppercase(), leftX, top + topSectionH * 0.34f, leftMaxW, brandPaint, minTextSize = 9.5f)
+        drawFittedText(canvas, cleanAddress, leftX, top + topSectionH * 0.60f, leftMaxW, bodyPaint, minTextSize = 6.8f)
+        drawFittedText(canvas, telLine, leftX, top + topSectionH * 0.84f, leftMaxW, boldSmallPaint, minTextSize = 7.0f)
 
-        // Right block: Clean right-aligned Document Metadata
-        val rightEdge = pageWidth - margin - 8f
-        val rightMaxW = (rightEdge - splitX - 8f).coerceAtLeast(90f)
+        // Middle-Right block: Clean right-aligned Document Metadata
+        val rightEdge = qrZoneLeftX - 7f
+        val rightMaxW = (rightEdge - splitX - 6f).coerceAtLeast(70f)
         val docTitle = when {
             invoice.isDevis -> "DEVIS / PROFORMA"
             invoice.isAvoir -> "AVOIR / RETOUR"
@@ -662,7 +669,7 @@ object InvoicePdfGenerator {
         val rightLines = buildList {
             add(docTitle to docTypePaint)
             add("N° ${invoice.reference}" to rightBoldPaint)
-            add("Date : ${invoice.date.take(10)}  •  ${invoice.magasin}" to rightBodyPaint)
+            add("Date : ${invoice.date.take(10)} • ${invoice.magasin}" to rightBodyPaint)
             val sellerLine = if (invoice.vendeurTel.isNotBlank()) {
                 "Vendeur : ${invoice.vendeur} (${invoice.vendeurTel})"
             } else {
@@ -675,8 +682,45 @@ object InvoicePdfGenerator {
         val stepR = (topSectionH - 6f) / rightLines.size.toFloat()
         rightLines.forEachIndexed { idx, (txt, paint) ->
             val ry = top + 4f + stepR * (idx + 0.82f)
-            drawFittedText(canvas, txt, rightEdge, ry, rightMaxW, paint, minTextSize = 7.2f)
+            drawFittedText(canvas, txt, rightEdge, ry, rightMaxW, paint, minTextSize = 6.8f)
         }
+
+        // Far Top-Right Corner: Side-by-Side Scannable QR Codes (WhatsApp + Dépôt GPS)
+        val qrCrispPaint = Paint().apply {
+            isFilterBitmap = false
+            isAntiAlias = false
+        }
+        val qrLblPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = boldTypeface
+            textSize = if (isA5 || isShortHeight) 6.4f else 7.2f
+            color = INK_BLACK
+            textAlign = Paint.Align.CENTER
+        }
+        val qrPad = 4f
+        val qrInnerGap = 4f
+        val maxSideByW = (qrZoneW - qrPad * 2f - qrInnerGap) / 2f
+        val maxSideByH = (topSectionH - 15f).coerceAtLeast(28f)
+        val qrSide = minOf(maxSideByW, maxSideByH)
+        val totalQrRowW = qrSide * 2f + qrInnerGap
+        val qrStartX = qrZoneLeftX + (qrZoneW - totalQrRowW) / 2f
+        val qrTopY = top + ((topSectionH - (qrSide + 9f)) / 2f).coerceAtLeast(3f)
+
+        val waPhone = storeInfo.whatsappQrPhone.ifBlank { mainTel }
+        val waQr = QrCodeGenerator.generateQrBitmap(QrCodeGenerator.buildWhatsAppQrUrl(waPhone), sizePx = 320)
+        if (waQr != null && !waQr.isRecycled) {
+            canvas.drawBitmap(waQr, null, RectF(qrStartX, qrTopY, qrStartX + qrSide, qrTopY + qrSide), qrCrispPaint)
+        }
+        canvas.drawText("WHATSAPP", qrStartX + qrSide / 2f, qrTopY + qrSide + 7.5f, qrLblPaint)
+
+        val depotQrX = qrStartX + qrSide + qrInnerGap
+        val depotQr = QrCodeGenerator.generateQrBitmap(
+            QrCodeGenerator.buildDepotLocationQrUrl(storeInfo.depotLocationUrl.ifBlank { PosSeeds.DEFAULT_DEPOT_LOCATION_URL }),
+            sizePx = 320
+        )
+        if (depotQr != null && !depotQr.isRecycled) {
+            canvas.drawBitmap(depotQr, null, RectF(depotQrX, qrTopY, depotQrX + qrSide, qrTopY + qrSide), qrCrispPaint)
+        }
+        canvas.drawText("DÉPÔT GPS", depotQrX + qrSide / 2f, qrTopY + qrSide + 7.5f, qrLblPaint)
 
         // Bottom full-width Client & Destination Band
         val clientStr = buildString {
@@ -856,10 +900,12 @@ object InvoicePdfGenerator {
         )
 
         val is8x45 = isPlinthe8x45(item.dimension)
+        val is120 = com.example.data.model.isTile120x60(item.dimension)
         val isBag = isSoldByBag(item.name)
         val unitShort = if (isBag) "sac" else "pc"
-        val isOneTimeExactM2 = !item.isSoldByPiece && !is8x45 && item.cartons == 0 && item.pieces == 0 && item.m2Total > 0.0
-        val isPieceOnly = !is8x45 && !isOneTimeExactM2 && item.cartons == 0 && (item.isSoldByPiece || item.pieces > 0)
+        val isOneTimeExactM2 = !item.isSoldByPiece && !is8x45 && !is120 && item.cartons == 0 && item.pieces == 0 && item.m2Total > 0.0
+        val isPieceOnly = is120 || (!is8x45 && !isOneTimeExactM2 && item.cartons == 0 && (item.isSoldByPiece || item.pieces > 0))
+        val pieceCount = if (item.pieces > 0) item.pieces else item.cartons
         val hasLooseBranch = !isPieceOnly && !is8x45 && item.cartons > 0 && item.pieces > 0
         val m2CtnText = if (isPieceOnly || is8x45) "-" else formatM2(item.m2Carton)
         val totM2Text = if (isPieceOnly || is8x45) "-" else formatM2(item.m2Total)
@@ -875,7 +921,7 @@ object InvoicePdfGenerator {
         }
 
         val simpleM2OrPcs = when {
-            isPieceOnly -> "${item.pieces} $unitShort"
+            isPieceOnly -> "$pieceCount $unitShort"
             is8x45 -> "${item.cartons} crt"
             else -> formatM2(item.m2Total)
         }
@@ -891,7 +937,7 @@ object InvoicePdfGenerator {
             !hideDetails && hidePrices -> {
                 canvas.drawText(m2CtnText, cols.getValue("m2cX"), textY, rightBody)
                 when {
-                    isPieceOnly -> canvas.drawText("${item.pieces} $unitShort", cols.getValue("qtyX"), textY, rightBold)
+                    isPieceOnly -> canvas.drawText("$pieceCount $unitShort", cols.getValue("qtyX"), textY, rightBold)
                     isOneTimeExactM2 -> canvas.drawText("${formatM2(item.m2Total)} m²", cols.getValue("qtyX"), textY, rightBold)
                     else -> drawCartonCrtLabel(item.cartons, cols.getValue("qtyX"), textY)
                 }
@@ -900,7 +946,7 @@ object InvoicePdfGenerator {
             else -> {
                 canvas.drawText(m2CtnText, cols.getValue("m2cX"), textY, rightBody)
                 when {
-                    isPieceOnly -> canvas.drawText("${item.pieces} $unitShort", cols.getValue("qtyX"), textY, rightBold)
+                    isPieceOnly -> canvas.drawText("$pieceCount $unitShort", cols.getValue("qtyX"), textY, rightBold)
                     isOneTimeExactM2 -> canvas.drawText("${formatM2(item.m2Total)} m²", cols.getValue("qtyX"), textY, rightBold)
                     else -> drawCartonCrtLabel(item.cartons, cols.getValue("qtyX"), textY)
                 }
@@ -1151,68 +1197,8 @@ object InvoicePdfGenerator {
             }
         }
 
-        // Row 2: Dedicated Full-Width QR Footer Bar (Spacious WhatsApp + Localisation Dépôt QR codes)
-        val qrTopY = yStart + notesTotalsH + qrGap
-        val qrBarRect = RectF(margin, qrTopY, pageWidth - margin, qrTopY + qrBarH)
-        canvas.drawRoundRect(qrBarRect, 5f, 5f, thinBorderPaint)
-        val midQrX = margin + contentWidth / 2f
-        canvas.drawLine(midQrX, qrTopY + 5f, midQrX, qrTopY + qrBarH - 5f, thinBorderPaint)
-
-        val qrSide = (qrBarH - 8f).coerceAtLeast(34f)
-        val qrCrispPaint = Paint().apply {
-            isFilterBitmap = false
-            isAntiAlias = false
-        }
-        val mainTel = storeInfo.tel.trim().ifBlank { "0676754124" }
-        val waPhone = storeInfo.whatsappQrPhone.ifBlank { mainTel }
-        val waPayload = QrCodeGenerator.buildWhatsAppQrUrl(waPhone)
-        val depotPayload = QrCodeGenerator.buildDepotLocationQrUrl(
-            storeInfo.depotLocationUrl.ifBlank { PosSeeds.DEFAULT_DEPOT_LOCATION_URL }
-        )
-
-        val qrTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = boldTypeface
-            textSize = if (isA5) 8.4f else 9.6f
-            color = INK_BLACK
-        }
-        val qrDetailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = boldTypeface
-            textSize = if (isA5) 7.8f else 8.8f
-            color = INK_DARK_GRAY
-        }
-        val qrHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = if (isA5) 7.0f else 7.8f
-            color = INK_MUTED_GRAY
-        }
-
-        // Left half: WhatsApp QR + Clean Info
-        val waQrX = margin + 6f
-        val qrImgY = qrTopY + (qrBarH - qrSide) / 2f
-        val waQr = QrCodeGenerator.generateQrBitmap(waPayload, sizePx = 320)
-        if (waQr != null && !waQr.isRecycled) {
-            canvas.drawBitmap(waQr, null, RectF(waQrX, qrImgY, waQrX + qrSide, qrImgY + qrSide), qrCrispPaint)
-        }
-        val waTextX = waQrX + qrSide + 8f
-        val waTextMaxW = (midQrX - waTextX - 6f).coerceAtLeast(60f)
-        drawFittedText(canvas, "WHATSAPP CASACERAM", waTextX, qrTopY + qrBarH * 0.34f, waTextMaxW, qrTitlePaint, minTextSize = 7.0f)
-        drawFittedText(canvas, waPhone, waTextX, qrTopY + qrBarH * 0.59f, waTextMaxW, qrDetailPaint, minTextSize = 7.0f)
-        drawFittedText(canvas, "Scannez pour nous contacter", waTextX, qrTopY + qrBarH * 0.82f, waTextMaxW, qrHintPaint, minTextSize = 6.2f)
-
-        // Right half: Localisation Dépôt GPS QR + Clean Info
-        val depotQrX = midQrX + 6f
-        val depotQr = QrCodeGenerator.generateQrBitmap(depotPayload, sizePx = 320)
-        if (depotQr != null && !depotQr.isRecycled) {
-            canvas.drawBitmap(depotQr, null, RectF(depotQrX, qrImgY, depotQrX + qrSide, qrImgY + qrSide), qrCrispPaint)
-        }
-        val depotTextX = depotQrX + qrSide + 8f
-        val depotTextMaxW = (pageWidth - margin - depotTextX - 6f).coerceAtLeast(60f)
-        val cleanAddress = storeInfo.adresse.replace(Regex("[\u0600-\u06FF]+"), "").replace(Regex("\\s+"), " ").trim()
-            .ifBlank { "Zone Industrielle Remchi" }
-        drawFittedText(canvas, "LOCALISATION DÉPÔT", depotTextX, qrTopY + qrBarH * 0.34f, depotTextMaxW, qrTitlePaint, minTextSize = 7.0f)
-        drawFittedText(canvas, cleanAddress, depotTextX, qrTopY + qrBarH * 0.59f, depotTextMaxW, qrDetailPaint, minTextSize = 6.8f)
-        drawFittedText(canvas, "Scannez pour l'itinéraire GPS", depotTextX, qrTopY + qrBarH * 0.82f, depotTextMaxW, qrHintPaint, minTextSize = 6.2f)
-
-        return qrTopY + qrBarH + 4f
+        // QR codes now live in the top-right header corner, freeing vertical space at the bottom!
+        return yStart + notesTotalsH + 4f
     }
 
     /**

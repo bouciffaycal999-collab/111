@@ -178,6 +178,7 @@ import com.example.ui.components.PosCartPanel
 import com.example.ui.components.PosCompactBottomFilterDrawer
 import com.example.ui.components.ProductPhotoLightboxDialog
 import com.example.ui.components.SuppressSystemSoftKeyboard
+import com.example.ui.components.TileSwatchImage
 import com.example.ui.components.applyAlphanumericKeypadInput
 import com.example.ui.components.applyKeypadInput
 import com.example.ui.components.applyKeypadQuickDelta
@@ -384,7 +385,14 @@ fun PosScreen(
             )
         )
     }
-    var sortedProducts by remember(effectiveIndex) { mutableStateOf(products) }
+    var sortedProducts by remember(effectiveIndex) {
+        mutableStateOf(
+            com.example.data.model.sortProductsGroupedByFactoryAndModel(
+                products,
+                effectiveIndex.designationById
+            )
+        )
+    }
 
     LaunchedEffect(
         effectiveIndex, queryTokens, selectedDimension, selectedUsine, selectedFinitionCombined, selectedColor, selectedAccessory, sortMode
@@ -407,7 +415,10 @@ fun PosScreen(
                 selectedAccessory = selectedAccessory
             )
             val sorted = when (sortMode) {
-                PosSortMode.DEFAULT -> filtered
+                PosSortMode.DEFAULT -> com.example.data.model.sortProductsGroupedByFactoryAndModel(
+                    filtered,
+                    effectiveIndex.designationById
+                )
                 PosSortMode.COLOR -> filtered.sortedWith(
                     compareBy<TileProduct> {
                         colorSortRank(it, effectiveIndex.designationById[it.id] ?: it.name)
@@ -415,7 +426,7 @@ fun PosScreen(
                         .thenBy { (effectiveIndex.designationById[it.id] ?: it.name).lowercase(Locale.ROOT) }
                 )
                 PosSortMode.PRICE_ASC -> filtered.sortedBy {
-                    if (it.isSoldByPiece && it.prixPiece > 0.0) it.prixPiece else it.prix
+                    if ((it.isSoldByPiece || com.example.data.model.isTile120x60(it.dimension)) && it.prixPiece > 0.0) it.prixPiece else it.prix
                 }
                 PosSortMode.NAME_AZ -> filtered.sortedBy {
                     (effectiveIndex.designationById[it.id] ?: it.name).lowercase(Locale.ROOT)
@@ -1346,6 +1357,7 @@ private fun CompactPhotoIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hasPhoto = product.image.isNotBlank()
     val swatchHex = remember(product.color, product.name, product.colorName) {
         resolveSemanticSwatchHex(colorHex = product.color, productName = product.name, colorName = product.colorName)
     }
@@ -1354,18 +1366,110 @@ private fun CompactPhotoIconButton(
     Surface(
         onClick = onClick,
         modifier = modifier
-            .size(34.dp)
+            .size(46.dp)
             .testTag("product_photo_${product.id}"),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(10.dp),
         color = swatchColor,
-        border = BorderStroke(1.2.dp, Slate700)
+        border = BorderStroke(1.3.dp, if (hasPhoto) Cyan400.copy(alpha = 0.75f) else Slate700)
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = Icons.Default.PhotoCamera,
+        if (hasPhoto) {
+            TileSwatchImage(
+                imageUrl = product.image,
+                colorHex = swatchHex,
                 contentDescription = "Voir photo : $designation",
-                tint = iconTint.copy(alpha = 0.92f),
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.fillMaxSize(),
+                cornerRadius = 9.dp
+            )
+        } else {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.PhotoCamera,
+                    contentDescription = "Ajouter ou voir photo : $designation",
+                    tint = iconTint.copy(alpha = 0.92f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+private data class FactoryBrandStyle(
+    val bg: Color,
+    val fg: Color,
+    val border: Color,
+    val monogram: String
+)
+
+private fun resolveFactoryBrandStyle(usineRaw: String): FactoryBrandStyle {
+    val u = usineRaw.trim().uppercase(Locale.ROOT)
+    val mono = u.replace(Regex("[^A-Z0-9]"), "").take(2).ifBlank { "US" }
+    return when {
+        u.contains("BCRAM") || u.contains("BCERAM") -> FactoryBrandStyle(Color(0xFF0F2C59), Color(0xFFFDE047), Color(0xFFFACC15), "BC")
+        u.contains("BORDJ") -> FactoryBrandStyle(Color(0xFF7C2D12), Color(0xFFFED7AA), Color(0xFFFB923C), "BJ")
+        u.contains("NOVA") -> FactoryBrandStyle(Color(0xFF064E3B), Color(0xFF6EE7B7), Color(0xFF34D399), "NV")
+        u.contains("BATI") -> FactoryBrandStyle(Color(0xFF4C1D95), Color(0xFFDDD6FE), Color(0xFFA78BFA), "BT")
+        u.contains("FCM") -> FactoryBrandStyle(Color(0xFF831843), Color(0xFFFBCFE8), Color(0xFFF472B6), "FC")
+        u.contains("NCM") -> FactoryBrandStyle(Color(0xFF164E63), Color(0xFFA5F3FC), Color(0xFF22D3EE), "NC")
+        u.contains("CMC") -> FactoryBrandStyle(Color(0xFF713F12), Color(0xFFFEF08A), Color(0xFFEAB308), "CM")
+        u.contains("ALCERAM") -> FactoryBrandStyle(Color(0xFF1E3A8A), Color(0xFFBFDBFE), Color(0xFF60A5FA), "AL")
+        u.contains("CORSO") -> FactoryBrandStyle(Color(0xFF14532D), Color(0xFFBBF7D0), Color(0xFF4ADE80), "CR")
+        u.contains("CBM") -> FactoryBrandStyle(Color(0xFF581C87), Color(0xFFE9D5FF), Color(0xFFC084FC), "CB")
+        u.contains("ROYAL") -> FactoryBrandStyle(Color(0xFF78350F), Color(0xFFFDE68A), Color(0xFFF59E0B), "RY")
+        else -> {
+            val palette = listOf(
+                Triple(Color(0xFF1E293B), Color(0xFF93C5FD), Color(0xFF3B82F6)),
+                Triple(Color(0xFF3B0764), Color(0xFFE9D5FF), Color(0xFFA855F7)),
+                Triple(Color(0xFF042F2E), Color(0xFF99F6E4), Color(0xFF14B8A6)),
+                Triple(Color(0xFF451A03), Color(0xFFFDE68A), Color(0xFFF59E0B)),
+                Triple(Color(0xFF4C0519), Color(0xFFFECDD3), Color(0xFFFB7185))
+            )
+            val idx = (u.hashCode() and 0x7FFFFFFF) % palette.size
+            val (bg, fg, bd) = palette[idx]
+            FactoryBrandStyle(bg, fg, bd, mono)
+        }
+    }
+}
+
+@Composable
+private fun FactoryBrandBadge(
+    usine: String,
+    modifier: Modifier = Modifier
+) {
+    val clean = usine.trim()
+    if (clean.isBlank() || clean.equals("DIVERS", ignoreCase = true) || clean.equals("USINE", ignoreCase = true)) return
+    val style = remember(clean) { resolveFactoryBrandStyle(clean) }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(6.dp),
+        color = style.bg,
+        border = BorderStroke(1.2.dp, style.border)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = style.border
+            ) {
+                Text(
+                    text = style.monogram,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.2.sp),
+                    color = Color(0xFF0A0F1C),
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
+                )
+            }
+            Text(
+                text = clean.uppercase(Locale.ROOT),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, letterSpacing = 0.3.sp),
+                color = style.fg,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -1574,11 +1678,13 @@ private fun ProductTileCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val isPiece120 = product.isSoldByPiece || com.example.data.model.isTile120x60(product.dimension)
                     val primaryPrice = when {
                         isBag && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/sac"
                         isBag -> "${formatDa(product.prix)}/sac"
                         is8x45 -> "${formatDa(product.prix)}/ctn"
-                        product.isSoldByPiece && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/pc"
+                        isPiece120 && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/pc"
+                        isPiece120 -> "${formatDa(product.prix)}/pc"
                         else -> "${formatDa(product.prix)}/m²"
                     }
                     if (isLightCard) {
@@ -1634,14 +1740,14 @@ private fun ProductTileCard(
                                 )
                             }
                         }
-                        product.isSoldByPiece -> {
+                        isPiece120 -> {
                             Surface(
                                 shape = RoundedCornerShape(7.dp),
                                 color = Yellow950,
                                 border = BorderStroke(1.3.dp, Yellow500)
                             ) {
                                 Text(
-                                    text = "1 pc",
+                                    text = "Pièce",
                                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                                     color = Yellow300,
                                     fontWeight = FontWeight.Black,
@@ -1766,15 +1872,15 @@ private fun ProductTileListRow(
             Box(
                 modifier = Modifier
                     .width(5.dp)
-                    .height(48.dp)
+                    .height(58.dp)
                     .clip(RoundedCornerShape(3.dp))
                     .background(visualColor?.accentBorderColor ?: Color(0xFF2B3D5E))
             )
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = if (isNarrow) 8.dp else 10.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = if (isNarrow) 8.dp else 10.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CompactPhotoIconButton(
@@ -1785,26 +1891,36 @@ private fun ProductTileListRow(
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text(
-                        text = colorizedDesignation,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = if (isNarrow) 13.5.sp else 14.5.sp,
-                            lineHeight = 17.5.sp
-                        ),
-                        color = titleBaseColor,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = colorizedDesignation,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = if (isNarrow) 14.sp else 15.sp,
+                                lineHeight = 18.sp
+                            ),
+                            color = titleBaseColor,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
                     ) {
+                        FactoryBrandBadge(usine = product.usine)
+
                         val dimTheme = remember(product.dimension) { dimensionBadgeTheme(product.dimension) }
                         Surface(
                             shape = RoundedCornerShape(5.dp),
@@ -1822,11 +1938,13 @@ private fun ProductTileListRow(
                             )
                         }
 
+                        val isPiece120 = product.isSoldByPiece || com.example.data.model.isTile120x60(product.dimension)
                         val primaryPrice = when {
                             isBag && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/sac"
                             isBag -> "${formatDa(product.prix)}/sac"
                             is8x45 -> "${formatDa(product.prix)}/ctn"
-                            product.isSoldByPiece && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/pc"
+                            isPiece120 && product.prixPiece > 0.0 -> "${formatDa(product.prixPiece)}/pc"
+                            isPiece120 -> "${formatDa(product.prix)}/pc"
                             else -> "${formatDa(product.prix)}/m²"
                         }
                         Surface(
@@ -1882,7 +2000,7 @@ private fun ProductTileListRow(
                                     )
                                 }
                             }
-                            product.isSoldByPiece -> {
+                            isPiece120 -> {
                                 Surface(
                                     shape = RoundedCornerShape(5.dp),
                                     color = Yellow950,
@@ -4023,13 +4141,18 @@ private fun CheckoutModalDialog(
         mutableStateOf(if (initRet > 0.0) kotlin.math.round(initRet).toInt().toString() else "0")
     }
     // Cash-Only (Espèces) or Crédit — No Chèque / Virement
-    val initialMode = if (editingInvoice?.modePaiement == "Crédit") "Crédit" else "Espèces"
-    var modePaiement by remember { mutableStateOf(initialMode) }
+    val initialMode = if (
+        editingInvoice?.modePaiement.equals("Crédit", ignoreCase = true) ||
+        editingInvoice?.modePaiement.equals("À Terme", ignoreCase = true) ||
+        editingInvoice?.statut.equals("Crédit", ignoreCase = true)
+    ) "Crédit" else "Espèces"
+    var modePaiement by remember(editingInvoice?.id) { mutableStateOf(initialMode) }
     val remiseVal = (remiseStr.toDoubleOrNull() ?: 0.0).coerceIn(0.0, totalBrut)
     val retourVal = (retourStr.toDoubleOrNull() ?: 0.0).coerceIn(0.0, (totalBrut - remiseVal).coerceAtLeast(0.0))
     val totalNet = (totalBrut - remiseVal - retourVal).coerceAtLeast(0.0)
-    var payeStr by remember {
-        mutableStateOf(kotlin.math.round(editingInvoice?.montantPaye ?: totalNet).toInt().toString())
+    var payeStr by remember(editingInvoice?.id, totalBrut) {
+        val initPaye = if (initialMode == "Crédit") 0.0 else (editingInvoice?.montantPaye ?: totalNet)
+        mutableStateOf(kotlin.math.round(initPaye).toInt().toString())
     }
     var notes by remember { mutableStateOf(editingInvoice?.notes ?: "") }
     var activeTarget by remember { mutableStateOf(CheckoutNumTarget.PAYE) }

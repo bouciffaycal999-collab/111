@@ -26,6 +26,7 @@ import com.example.data.model.StoreInfo
 import com.example.data.model.Supplier
 import com.example.data.model.SupplierArrivalLine
 import com.example.data.model.SupplierMovement
+import com.example.data.model.SupplierOperationReceipt
 import com.example.data.model.TileCalculatorMath
 import com.example.data.model.TileProduct
 import com.example.data.model.VersementReceipt
@@ -102,6 +103,7 @@ data class PosUiState(
     val freeLines: List<FreeLineItem> = emptyList(),
     val heldCarts: List<HeldCart> = emptyList(),
     val lastVersementReceipt: VersementReceipt? = null,
+    val lastSupplierReceipt: SupplierOperationReceipt? = null,
     val storeInfo: StoreInfo = PosSeeds.DEFAULT_STORE_INFO,
     val settings: AppSettings = PosSeeds.DEFAULT_SETTINGS,
     val currentUser: StaffUser? = null,
@@ -167,6 +169,7 @@ private data class LocalNavState(
     val activeUserIdOverride: String? = null,
     val isPreviewSellerModified: Boolean = false,
     val lastVersementReceipt: VersementReceipt? = null,
+    val lastSupplierReceipt: SupplierOperationReceipt? = null,
     val returnDeductionDa: Double = 0.0,
     val invoiceSqlSearchResults: List<Invoice>? = null
 )
@@ -435,6 +438,7 @@ class PosViewModel(
             freeLines = session.freeLines,
             heldCarts = statusBundle.heldCarts,
             lastVersementReceipt = nav.lastVersementReceipt,
+            lastSupplierReceipt = nav.lastSupplierReceipt,
             storeInfo = session.storeInfo,
             settings = session.settings,
             currentUser = matchedUser,
@@ -1338,8 +1342,10 @@ class PosViewModel(
 
     fun clearCart() {
         viewModelScope.launch {
-            repository.clearCartAndFreeLines()
-            navState.value = navState.value.copy(editingInvoice = null, returnDeductionDa = 0.0)
+            cartMutex.withLock {
+                repository.clearCartAndFreeLines()
+                navState.update { it.copy(editingInvoice = null, returnDeductionDa = 0.0) }
+            }
         }
     }
 
@@ -1443,18 +1449,28 @@ class PosViewModel(
         val cleanRemise = requestedRemise.coerceIn(0.0, totalBrut)
         val cleanDeductionRetour = round2(deductionRetour.coerceIn(0.0, (totalBrut - cleanRemise).coerceAtLeast(0.0)))
         val totalNet = round2((totalBrut - cleanRemise - cleanDeductionRetour).coerceAtLeast(0.0))
+        val isCreditMode = modePaiement.equals("Crédit", ignoreCase = true) ||
+            modePaiement.equals("Credit", ignoreCase = true) ||
+            modePaiement.equals("À Terme", ignoreCase = true) ||
+            modePaiement.equals("A Terme", ignoreCase = true)
         val cleanPaye = when {
             isDevis -> 0.0
-            modePaiement == "Crédit" -> 0.0
-            kotlin.math.abs(totalNet - montantPaye) < 1.0 && montantPaye >= kotlin.math.floor(totalNet) -> totalNet
+            isCreditMode -> 0.0
+            kotlin.math.abs(totalNet - montantPaye) < 1.0 && montantPaye >= kotlin.math.floor(totalNet) && montantPaye > 0.01 -> totalNet
             else -> montantPaye.coerceIn(0.0, totalNet)
         }
         val reste = if (isDevis) totalNet else round2((totalNet - cleanPaye).coerceAtLeast(0.0))
         val statut = when {
             isDevis -> "Devis"
+            isCreditMode && totalNet > 0.01 -> "Crédit"
             reste <= 0.01 -> "Payé"
-            cleanPaye > 0.0 -> "Partiel"
+            cleanPaye > 0.01 -> "Partiel"
             else -> "Crédit"
+        }
+        val resolvedModePaiement = when {
+            isDevis -> "Devis"
+            isCreditMode || statut == "Crédit" -> "Crédit"
+            else -> modePaiement
         }
         val sellerName = state.settings.deviceSellerName.trim().ifBlank { state.currentUser?.name ?: "Vendeur" }
         val sellerPhone = state.settings.deviceSellerPhone.trim().ifBlank { state.currentUser?.phone ?: "" }
@@ -1466,93 +1482,96 @@ class PosViewModel(
         val isSellerRole = state.currentUser?.role != "admin"
         val cleanDest = destination.trim()
 
-        val fallbackById = state.products.associateBy { it.id }
         viewModelScope.launch {
-            val actorName = state.currentUser?.name ?: sellerName
-            val invoice = if (editing != null) {
-                editing.copy(
-                    vendeur = editing.vendeur.ifBlank { sellerName },
-                    vendeurTel = editing.vendeurTel.ifBlank { sellerPhone },
-                    client = client,
-                    articles = articles,
-                    lignesLibres = freeLines,
-                    totalBrut = totalBrut,
-                    remise = cleanRemise,
-                    totalNet = totalNet,
-                    montantPaye = cleanPaye,
-                    resteAPayer = reste,
-                    modePaiement = if (isDevis) "Devis" else modePaiement,
-                    statut = statut,
-                    notes = notes,
-                    destination = cleanDest,
-                    deductionRetour = cleanDeductionRetour,
-                    whatsappSentBeforePrint = if (isSellerRole) false else editing.whatsappSentBeforePrint
-                )
-            } else {
-                val refPrefix = if (isDevis) "DEV" else "CAS"
-                val ref = repository.nextInvoiceReference(refPrefix, sellerName)
-                Invoice(
-                    id = "${if (isDevis) "dev" else "inv"}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
-                    reference = ref,
-                    date = nowIso(),
-                    vendeur = sellerName,
-                    magasin = invoiceMagasin,
-                    client = client,
-                    articles = articles,
-                    lignesLibres = freeLines,
-                    totalBrut = totalBrut,
-                    remise = cleanRemise,
-                    totalNet = totalNet,
-                    montantPaye = cleanPaye,
-                    resteAPayer = reste,
-                    modePaiement = if (isDevis) "Devis" else modePaiement,
-                    statut = statut,
-                    notes = notes,
-                    vendeurTel = sellerPhone,
-                    hidePrices = false,
-                    hideDetails = false,
-                    whatsappSentBeforePrint = false,
-                    destination = cleanDest,
-                    deductionRetour = cleanDeductionRetour
-                )
-            }
+            cartMutex.withLock {
+                val actorName = state.currentUser?.name ?: sellerName
+                val invoice = if (editing != null) {
+                    editing.copy(
+                        vendeur = editing.vendeur.ifBlank { sellerName },
+                        vendeurTel = editing.vendeurTel.ifBlank { sellerPhone },
+                        client = client,
+                        articles = articles,
+                        lignesLibres = freeLines,
+                        totalBrut = totalBrut,
+                        remise = cleanRemise,
+                        totalNet = totalNet,
+                        montantPaye = cleanPaye,
+                        resteAPayer = reste,
+                        modePaiement = resolvedModePaiement,
+                        statut = statut,
+                        notes = notes,
+                        destination = cleanDest,
+                        deductionRetour = cleanDeductionRetour,
+                        whatsappSentBeforePrint = if (isSellerRole) false else editing.whatsappSentBeforePrint
+                    )
+                } else {
+                    val refPrefix = if (isDevis) "DEV" else "CAS"
+                    val ref = repository.nextInvoiceReference(refPrefix, sellerName)
+                    Invoice(
+                        id = "${if (isDevis) "dev" else "inv"}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
+                        reference = ref,
+                        date = nowIso(),
+                        vendeur = sellerName,
+                        magasin = invoiceMagasin,
+                        client = client,
+                        articles = articles,
+                        lignesLibres = freeLines,
+                        totalBrut = totalBrut,
+                        remise = cleanRemise,
+                        totalNet = totalNet,
+                        montantPaye = cleanPaye,
+                        resteAPayer = reste,
+                        modePaiement = resolvedModePaiement,
+                        statut = statut,
+                        notes = notes,
+                        vendeurTel = sellerPhone,
+                        hidePrices = false,
+                        hideDetails = false,
+                        whatsappSentBeforePrint = false,
+                        destination = cleanDest,
+                        deductionRetour = cleanDeductionRetour
+                    )
+                }
 
-            if (isDevis && editing == null) {
-                repository.saveDevis(invoice)
+                if (isDevis && editing == null) {
+                    repository.saveDevis(invoice)
+                    repository.clearCartAndFreeLines()
+                    navState.update {
+                        it.copy(
+                            editingInvoice = null,
+                            returnDeductionDa = 0.0,
+                            previewInvoice = invoice,
+                            isPreviewSellerModified = false,
+                            statusMessage = "Devis #${invoice.reference} enregistré (panier vidé)"
+                        )
+                    }
+                    return@withLock
+                }
+
+                val commit = if (editing != null) {
+                    repository.updateExistingInvoice(editing, invoice, actorName)
+                } else {
+                    repository.saveNewInvoice(invoice)
+                }
+                repository.clearCartAndFreeLines()
+                val createdIds = listOf(commit.notification.id) + commit.extraNotifications.map { it.id }
+                appContext?.let { SaleSystemNotifier.recordLocalNotificationIds(it, createdIds) }
                 navState.update {
                     it.copy(
                         editingInvoice = null,
                         returnDeductionDa = 0.0,
                         previewInvoice = invoice,
-                        isPreviewSellerModified = false,
-                        statusMessage = "Devis #${invoice.reference} enregistré (sans impact stock/caisse)"
+                        isPreviewSellerModified = editing != null && isSellerRole,
+                        statusMessage = when {
+                            editing != null && isSellerRole ->
+                                "Facture #${invoice.reference} modifiée — Envoyez la copie à l'Admin (0676754124)"
+                            editing != null ->
+                                "Facture #${invoice.reference} modifiée (${invoice.statut})"
+                            else ->
+                                "Facture #${invoice.reference} enregistrée (${invoice.statut})"
+                        }
                     )
                 }
-                return@launch
-            }
-
-            val commit = if (editing != null) {
-                repository.updateExistingInvoice(editing, invoice, actorName)
-            } else {
-                repository.saveNewInvoice(invoice)
-            }
-            val createdIds = listOf(commit.notification.id) + commit.extraNotifications.map { it.id }
-            appContext?.let { SaleSystemNotifier.recordLocalNotificationIds(it, createdIds) }
-            navState.update {
-                it.copy(
-                    editingInvoice = null,
-                    returnDeductionDa = 0.0,
-                    previewInvoice = invoice,
-                    isPreviewSellerModified = editing != null && isSellerRole,
-                    statusMessage = when {
-                        editing != null && isSellerRole ->
-                            "Facture #${invoice.reference} modifiée — Envoyez la copie à l'Admin (0676754124)"
-                        editing != null ->
-                            "Facture #${invoice.reference} modifiée"
-                        else ->
-                            "Facture #${invoice.reference} enregistrée"
-                    }
-                )
             }
         }
     }
@@ -1941,18 +1960,44 @@ class PosViewModel(
     fun recordSupplierVersement(supplierId: String, amount: Double, motif: String, ref: String?) {
         val author = uiState.value.currentUser?.name ?: "Gérant"
         viewModelScope.launch {
-            repository.recordSupplierVersement(supplierId, amount, motif, ref, author)
-            showMessage("Versement usine validé & déduit de la caisse")
+            val receipt = repository.recordSupplierVersement(supplierId, amount, motif, ref, author)
+            if (receipt != null) {
+                navState.update {
+                    it.copy(
+                        lastSupplierReceipt = receipt,
+                        statusMessage = "Versement fournisseur enregistré (indépendant caisse) • PDF & Photo prêts"
+                    )
+                }
+            }
         }
     }
 
     fun recordSupplierInvoice(supplierId: String, amount: Double, motif: String, ref: String?, paidNow: Double = 0.0) {
         val author = uiState.value.currentUser?.name ?: "Gérant"
         viewModelScope.launch {
-            repository.recordSupplierInvoice(supplierId, amount, motif, ref, author, paidNow)
-            showMessage(
-                if (paidNow > 0.0) "Chargement + paiement enregistrés" else "Chargement ajouté au compte fournisseur"
-            )
+            val receipt = repository.recordSupplierInvoice(supplierId, amount, motif, ref, author, paidNow)
+            if (receipt != null) {
+                navState.update {
+                    it.copy(
+                        lastSupplierReceipt = receipt,
+                        statusMessage = "Chargement fournisseur enregistré (indépendant caisse) • PDF & Photo prêts"
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissSupplierReceipt() {
+        navState.update { it.copy(lastSupplierReceipt = null) }
+    }
+
+    fun generateCumulativeSuppliersPdf(filterSupplierId: String? = null, onReady: (File?) -> Unit = {}) {
+        viewModelScope.launch {
+            val file = repository.generateCumulativeSuppliersPdfNow(filterSupplierId)
+            if (file != null) {
+                showMessage("PDF Suivi Fournisseurs enregistré : ${file.name}")
+            }
+            onReady(file)
         }
     }
 

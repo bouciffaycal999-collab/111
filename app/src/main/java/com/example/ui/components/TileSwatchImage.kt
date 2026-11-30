@@ -638,8 +638,14 @@ fun ProductPhotoLightboxDialog(
                         }
                     }
 
+                    val isPieceProduct = product.isSoldByPiece || com.example.data.model.isTile120x60(product.dimension)
+                    val is8x45 = com.example.data.model.isPlinthe8x45(product.dimension)
                     Text(
-                        text = "Colisage : ${formatM2(product.m2Carton)} m²/ctn • Couleur : ${product.colorName}",
+                        text = when {
+                            isPieceProduct -> "Vente à la pièce • Couleur : ${product.colorName}"
+                            is8x45 -> "Vente par carton (${product.pcs.coerceAtLeast(1)} pcs/crt) • Couleur : ${product.colorName}"
+                            else -> "Colisage : ${formatM2(product.m2Carton)} m²/ctn • Couleur : ${product.colorName}"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = Slate100,
                         fontWeight = FontWeight.SemiBold
