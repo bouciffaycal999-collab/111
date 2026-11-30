@@ -103,9 +103,9 @@ jobs:
           HAS_FIREBASE: ${{ steps.firebase_cfg.outputs.has_firebase }}
         run: |
           if [ "$HAS_FIREBASE" = "true" ]; then
-            NOTES="Tap Casaceram.apk below to install directly on Android (do NOT install the Actions .zip directly). Google Cloud & Firestore Online Sync: ACTIVE."
+            NOTES="Tap Casaceram.apk below to install directly on Android (do NOT install the Actions .zip directly). Synchronisation Internet Firebase Cloud : ACTIVE."
           else
-            NOTES="Tap Casaceram.apk below to install directly on Android (do NOT install the Actions .zip directly). Mode local actif."
+            NOTES="Tap Casaceram.apk below to install directly on Android (do NOT install the Actions .zip directly). Mode local + Hotspot LAN actif. Pour activer la synchronisation Internet Firebase dans GitHub Actions, ajoutez le secret GOOGLE_SERVICES_JSON dans Settings -> Secrets and variables -> Actions."
           fi
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest Casaceram.apk --clobber
@@ -119,6 +119,12 @@ jobs:
             echo "## Casaceram APK Ready"
             echo ""
             echo "**Direct Android Download:** [Download Casaceram.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram.apk)"
+            echo ""
+            if [ "$HAS_FIREBASE" = "true" ]; then
+              echo "**Firebase Cloud Internet Sync:** ACTIVE"
+            else
+              echo "**Firebase Cloud Internet Sync:** Inactive (ajoutez le secret \`GOOGLE_SERVICES_JSON\` dans GitHub Settings → Secrets → Actions puis relancez le workflow pour activer la synchro Internet)."
+            fi
             echo ""
             echo "Or open **Releases → latest → Assets → Casaceram.apk** in your GitHub repository."
           } >> "$GITHUB_STEP_SUMMARY"

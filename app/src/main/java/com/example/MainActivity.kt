@@ -66,6 +66,7 @@ import com.example.ui.components.GoogleAuthScreen
 import com.example.ui.components.LanSyncDialog
 import com.example.data.remote.GoogleAuthHelper
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -239,6 +240,37 @@ fun KaderCeramicPosApp(
     pendingNotificationTarget: Pair<Boolean, String?> = false to null,
     onConsumeNotificationTarget: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val isFirebaseReady = remember(context) {
+        FirebaseApp.getApps(context).isNotEmpty() ||
+            runCatching { FirebaseApp.initializeApp(context) != null }.getOrDefault(false)
+    }
+
+    if (!isFirebaseReady) {
+        val viewModel: PosViewModel = viewModel(
+            key = "pos_vm_local",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing from CreationExtras"
+                    }
+                    val localRepo = PosRepository(app.applicationContext, AppDatabase.getInstance(app.applicationContext))
+                    PosViewModel(
+                        repository = localRepo,
+                        appContext = app.applicationContext
+                    )
+                }
+            }
+        )
+        KaderPosSignedInContent(
+            viewModel = viewModel,
+            signedInUser = null,
+            pendingNotificationTarget = pendingNotificationTarget,
+            onConsumeNotificationTarget = onConsumeNotificationTarget
+        )
+        return
+    }
+
     val auth = remember { Firebase.auth }
     var currentUser by remember { mutableStateOf<FirebaseUser?>(auth.currentUser) }
 
@@ -290,7 +322,7 @@ fun KaderCeramicPosApp(
 @Composable
 private fun KaderPosSignedInContent(
     viewModel: PosViewModel,
-    signedInUser: FirebaseUser,
+    signedInUser: FirebaseUser?,
     pendingNotificationTarget: Pair<Boolean, String?>,
     onConsumeNotificationTarget: () -> Unit
 ) {
@@ -433,11 +465,15 @@ private fun KaderPosSignedInContent(
                                 val cloudOnline = cloudSyncState.isConnected || state.isCloudSynced
                                 Surface(
                                     onClick = {
-                                        viewModel.startCloudSync(signedInUser)
-                                        viewModel.showMessage(
-                                            if (cloudOnline) "Synchronisation Internet active (${signedInUser.email ?: "Cloud"})"
-                                            else "Reconnexion Cloud en cours..."
-                                        )
+                                        if (signedInUser != null) {
+                                            viewModel.startCloudSync(signedInUser)
+                                            viewModel.showMessage(
+                                                if (cloudOnline) "Synchronisation Internet active (${signedInUser.email ?: "Cloud"})"
+                                                else "Reconnexion Cloud en cours..."
+                                            )
+                                        } else {
+                                            viewModel.showMessage("Cloud non configuré sur cet APK (ajoutez GOOGLE_SERVICES_JSON dans GitHub Secrets ou générez l'APK depuis AI Studio)")
+                                        }
                                     },
                                     shape = RoundedCornerShape(9.dp),
                                     color = if (cloudOnline) Emerald950 else Slate850,
@@ -496,27 +532,29 @@ private fun KaderPosSignedInContent(
                                     }
                                 }
 
-                                // Sign out button
-                                FilledTonalIconButton(
-                                    onClick = {
-                                        scope.launch {
-                                            viewModel.stopCloudSync()
-                                            GoogleAuthHelper.signOut(context)
-                                        }
-                                    },
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = Slate850,
-                                        contentColor = Slate400
-                                    ),
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .testTag("topbar_signout_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Logout,
-                                        contentDescription = "Déconnexion Google",
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                // Sign out button (only when signed into Firebase Cloud)
+                                if (signedInUser != null) {
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            scope.launch {
+                                                viewModel.stopCloudSync()
+                                                GoogleAuthHelper.signOut(context)
+                                            }
+                                        },
+                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                            containerColor = Slate850,
+                                            contentColor = Slate400
+                                        ),
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .testTag("topbar_signout_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = "Déconnexion Google",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
