@@ -191,6 +191,16 @@ class PosViewModel(
     private val _lanSyncState = MutableStateFlow(LanSyncUiState())
     val lanSyncState: StateFlow<LanSyncUiState> = _lanSyncState.asStateFlow()
 
+    data class PosToast(
+        val id: Long,
+        val text: String,
+        val durationMs: Long,
+        val isError: Boolean
+    )
+
+    private val _toastEvent = MutableStateFlow<PosToast?>(null)
+    val toastEvent: StateFlow<PosToast?> = _toastEvent.asStateFlow()
+
     val cloudSyncState: StateFlow<CloudSyncUiState> = repository.cloudSync.state
 
     fun startCloudSync(user: FirebaseUser) {
@@ -723,11 +733,42 @@ class PosViewModel(
     }
 
     fun clearStatusMessage() {
-        navState.value = navState.value.copy(statusMessage = null)
+        if (navState.value.statusMessage != null) {
+            navState.value = navState.value.copy(statusMessage = null)
+        }
     }
 
-    fun showMessage(msg: String) {
-        navState.value = navState.value.copy(statusMessage = msg)
+    fun clearToast(toastId: Long? = null) {
+        if (toastId == null || _toastEvent.value?.id == toastId) {
+            _toastEvent.value = null
+        }
+    }
+
+    fun showMessage(msg: String, durationMs: Long? = null) {
+        val clean = msg.trim()
+        if (clean.isBlank()) return
+        val lower = clean.lowercase()
+        val isError = lower.startsWith("erreur") ||
+            lower.contains("impossible") ||
+            lower.contains("invalide") ||
+            lower.contains("non autorisé") ||
+            lower.contains("incorrect")
+        val isFastCart = lower.contains("ajouté au panier") ||
+            lower.contains("panier (") ||
+            lower.contains("+1 crt") ||
+            lower.contains("+1 pc") ||
+            clean.startsWith("🛒")
+        val resolvedMs = durationMs ?: when {
+            isError -> 3000L
+            isFastCart -> 800L
+            else -> 1600L
+        }
+        _toastEvent.value = PosToast(
+            id = System.nanoTime(),
+            text = clean,
+            durationMs = resolvedMs,
+            isError = isError
+        )
     }
 
     // Cart Operations

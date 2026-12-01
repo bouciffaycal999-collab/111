@@ -100,7 +100,9 @@ import com.example.ui.theme.Rose400
 import com.example.ui.theme.Rose500
 import com.example.ui.theme.Rose950
 import com.example.ui.theme.Slate100
+import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate800
 import com.example.ui.theme.Slate900
 import com.example.ui.theme.Slate950
@@ -189,25 +191,10 @@ fun ClosingReportScreen(
         }
     }
 
-    // Generate live Photo PNG + A4 PDF preview for Admin
-    var previewPhotoFile by remember { mutableStateOf<File?>(null) }
-    var previewPdfFile by remember { mutableStateOf<File?>(null) }
-    LaunchedEffect(isAdmin, summary, activeDateLabel, sellerFilter) {
-        if (isAdmin) {
-            val reportTitle = if (sellerFilter == "Tous") "Clôture Générale — ${storeInfo.nom.ifBlank { "CASACERAM" }}" else "Clôture $sellerFilter — ${storeInfo.nom.ifBlank { "CASACERAM" }}"
-            val generated = withContext(Dispatchers.IO) {
-                runCatching {
-                    val p = DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
-                    val d = DailyReportPdfGenerator.generateClosingPdf(context, reportTitle, activeDateLabel, storeInfo, summary)
-                    p to d
-                }.getOrNull()
-            }
-            if (generated != null) {
-                previewPhotoFile = generated.first
-                previewPdfFile = generated.second
-            }
-        }
-    }
+    // Lazy on-demand Photo PNG + A4 PDF cache (only generated when user requests preview/print/share so opening Clôture is instant!)
+    var previewPhotoFile by remember(activeDateLabel, sellerFilter) { mutableStateOf<File?>(null) }
+    var previewPdfFile by remember(activeDateLabel, sellerFilter) { mutableStateOf<File?>(null) }
+    var showPhotoPreview by remember(activeDateLabel, sellerFilter) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -466,6 +453,33 @@ fun ClosingReportScreen(
                                 }
                             }
                         }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                val pdf = withContext(Dispatchers.IO) {
+                                    com.example.util.DailyArchivePdfManager.generateAllInvoicesForDayPdf(
+                                        context = context,
+                                        day = today,
+                                        invoices = invoices,
+                                        storeInfo = storeInfo
+                                    )
+                                }
+                                if (pdf != null) {
+                                    com.example.util.DailyArchivePdfManager.openOrSharePdf(context, pdf)
+                                    onShowMessage("Copie PDF des factures du $today enregistrée dans Téléchargements/CASACERAM")
+                                } else {
+                                    onShowMessage("Erreur génération PDF des factures du jour")
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(42.dp).testTag("cloture_all_day_invoices_pdf_btn"),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.2.dp, Amber500)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = Amber300, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Télécharger Toutes les Factures du Jour (PDF)", color = Amber300, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -894,29 +908,64 @@ fun ClosingReportScreen(
                             fontWeight = FontWeight.Black
                         )
 
-                        previewPhotoFile?.takeIf { it.exists() }?.let { png ->
-                            val bmp by produceState<android.graphics.Bitmap?>(
-                                initialValue = null,
-                                key1 = png.absolutePath,
-                                key2 = png.lastModified()
-                            ) {
-                                value = withContext(Dispatchers.IO) {
-                                    runCatching { BitmapFactory.decodeFile(png.absolutePath) }.getOrNull()
+                        OutlinedButton(
+                            onClick = {
+                                if (showPhotoPreview && previewPhotoFile?.exists() == true) {
+                                    showPhotoPreview = false
+                                } else {
+                                    coroutineScope.launch {
+                                        val reportTitle = if (sellerFilter == "Tous") "Clôture Générale — ${storeInfo.nom.ifBlank { "CASACERAM" }}" else "Clôture $sellerFilter — ${storeInfo.nom.ifBlank { "CASACERAM" }}"
+                                        val png = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                DailyReportPdfGenerator.generateClosingPhotoPng(context, reportTitle, activeDateLabel, storeInfo, summary)
+                                            }.getOrNull()
+                                        }
+                                        if (png != null) {
+                                            previewPhotoFile = png
+                                            showPhotoPreview = true
+                                        } else {
+                                            onShowMessage("Erreur génération aperçu photo")
+                                        }
+                                    }
                                 }
-                            }
-                            bmp?.let {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Slate100,
-                                    border = BorderStroke(1.2.dp, Slate800),
-                                    shadowElevation = 4.dp,
-                                    modifier = Modifier.fillMaxWidth().testTag("cloture_photo_preview")
+                            },
+                            modifier = Modifier.fillMaxWidth().height(40.dp).testTag("cloture_toggle_photo_preview_btn"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Slate700)
+                        ) {
+                            Text(
+                                text = if (showPhotoPreview) "Masquer l'aperçu photo" else "Afficher l'aperçu photo du rapport",
+                                color = Slate200,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+
+                        if (showPhotoPreview) {
+                            previewPhotoFile?.takeIf { it.exists() }?.let { png ->
+                                val bmp by produceState<android.graphics.Bitmap?>(
+                                    initialValue = null,
+                                    key1 = png.absolutePath,
+                                    key2 = png.lastModified()
                                 ) {
-                                    Image(
-                                        bitmap = it.asImageBitmap(),
-                                        contentDescription = "Aperçu Photo Clôture",
-                                        modifier = Modifier.fillMaxWidth().padding(6.dp)
-                                    )
+                                    value = withContext(Dispatchers.IO) {
+                                        runCatching { BitmapFactory.decodeFile(png.absolutePath) }.getOrNull()
+                                    }
+                                }
+                                bmp?.let {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Slate100,
+                                        border = BorderStroke(1.2.dp, Slate800),
+                                        shadowElevation = 4.dp,
+                                        modifier = Modifier.fillMaxWidth().testTag("cloture_photo_preview")
+                                    ) {
+                                        Image(
+                                            bitmap = it.asImageBitmap(),
+                                            contentDescription = "Aperçu Photo Clôture",
+                                            modifier = Modifier.fillMaxWidth().padding(6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

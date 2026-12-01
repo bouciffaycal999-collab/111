@@ -61,17 +61,69 @@ import {
   buildGuidedFreeDesignation,
 } from "./pos-domain.js";
 import {
-  FirebasePosSyncClient,
-  loadSavedFirebaseConfig,
-  saveFirebaseConfig,
-  clearFirebaseConfig,
-  playAlertChime,
-  showBrowserDesktopNotification,
-} from "./firebase-sync.js";
-import {
   LanSyncClient,
   mergeLanSyncState,
 } from "./lan-sync.js";
+import {
+  DEFAULT_INVOICE_TEMPLATE,
+  normalizeInvoiceTemplate,
+  renderCustomInvoiceSheetHtml,
+  buildCustomPrintableDocumentHtml,
+  SAMPLE_PREVIEW_INVOICE,
+} from "./invoice-template.js";
+import {
+  renderInvoiceStudioCard,
+  bindInvoiceStudioHandlers,
+} from "./invoice-studio-ui.js";
+
+// Offline-safe local audio chime & desktop notification (ZERO external CDN imports so PC launches 100% offline!)
+function playAlertChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.19);
+  } catch {
+    // ignore audio restrictions
+  }
+}
+
+function showBrowserDesktopNotification(notif) {
+  try {
+    if (!notif || !("Notification" in window) || Notification.permission !== "granted") return;
+    new Notification(`CASACERAM — ${notif.reference || "Notification"}`, {
+      body: `${notif.client || ""} ${notif.articlesSummary || ""}`.trim().slice(0, 140),
+    });
+  } catch {
+    // ignore
+  }
+}
+
+function loadSavedFirebaseConfig() { return null; }
+function saveFirebaseConfig() {}
+function clearFirebaseConfig() {}
+
+// Offline-first safe stub (online cloud sync disabled per user preference; LAN IP + Code sync is active)
+const syncClient = {
+  isReady: () => false,
+  init: async () => false,
+  onAuthChange: () => {},
+  stopListeners: () => {},
+  ensureAccountAndSeedIfEmpty: async () => {},
+  startListeners: () => {},
+  awaitPendingSync: async () => true,
+  signInWithGoogle: async () => {},
+  signOutUser: async () => {},
+};
 
 const TAB_META = [
   { id: "pos", label: "Vente & Panier", icon: "🛒" },
@@ -96,7 +148,50 @@ const esc = (s) =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
-const syncClient = new FirebasePosSyncClient();
+/**
+ * Custom non-blocking confirmation dialog.
+ * Replaces native window.confirm() which breaks keyboard input focus in Windows Electron!
+ */
+function showConfirmDialog(message, { title = "Confirmation", confirmLabel = "Confirmer", cancelLabel = "Annuler", danger = false } = {}) {
+  return new Promise((resolve) => {
+    const root = document.getElementById("confirm-root") || document.body;
+    const wrap = document.createElement("div");
+    wrap.className = "confirm-backdrop";
+    wrap.innerHTML = `
+      <div class="confirm-dialog-box" role="dialog" aria-modal="true">
+        <h3 class="confirm-dialog-title">${esc(title)}</h3>
+        <p class="confirm-dialog-msg">${esc(message)}</p>
+        <div class="confirm-dialog-actions">
+          <button type="button" class="btn btn-secondary" data-confirm-no>${esc(cancelLabel)}</button>
+          <button type="button" class="btn ${danger ? "btn-danger" : "btn-primary"}" data-confirm-yes>${esc(confirmLabel)}</button>
+        </div>
+      </div>
+    `;
+    const cleanup = (val) => {
+      window.removeEventListener("keydown", onKey);
+      wrap.remove();
+      resolve(val);
+    };
+    const onKey = (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        cleanup(false);
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        cleanup(true);
+      }
+    };
+    wrap.addEventListener("click", (ev) => {
+      if (ev.target === wrap) cleanup(false);
+    });
+    wrap.querySelector("[data-confirm-no]")?.addEventListener("click", () => cleanup(false));
+    wrap.querySelector("[data-confirm-yes]")?.addEventListener("click", () => cleanup(true));
+    window.addEventListener("keydown", onKey);
+    root.appendChild(wrap);
+    wrap.querySelector("[data-confirm-yes]")?.focus();
+  });
+}
+
 const desktopApi = typeof window !== "undefined" ? window.casaceramDesktop || null : null;
 const isDesktopApp = Boolean(desktopApi?.isDesktop);
 const urlParams = new URLSearchParams(window.location.search);
@@ -104,7 +199,7 @@ const useEmulator = urlParams.get("emulator") === "1";
 
 const state = {
   // Mode & Local/LAN Persistence
-  firebaseConfig: loadSavedFirebaseConfig(),
+  firebaseConfig: null,
   firebaseReady: false,
   mode: "local_preview", // Direct operational dashboard in Desktop & Web/LAN
   desktopInfo: null,
@@ -118,6 +213,8 @@ const state = {
   isSyncing: false,
   cloudError: null,
   statusToast: null,
+  invoiceStudioTab: "logo",
+  invoiceStudioDraft: null,
 
   // Phone Hotspot / LAN Live Sync
   lanSync: {
@@ -231,14 +328,29 @@ const state = {
 };
 
 let toastTimer = null;
-function showToast(msg) {
-  state.statusToast = msg;
+function showToast(msg, durationMs = null) {
+  const clean = String(msg || "").trim();
+  if (!clean) return;
+  const lower = clean.toLowerCase();
+  const isError =
+    lower.startsWith("erreur") ||
+    lower.includes("invalide") ||
+    lower.includes("autorisez") ||
+    lower.includes("impossible") ||
+    lower.includes("obligatoire");
+  const isFastCart =
+    lower.includes("ajouté au panier") ||
+    lower.includes("+1 crt") ||
+    lower.includes("+1 pc") ||
+    clean.startsWith("🛒");
+  const ms = durationMs ?? (isError ? 3000 : isFastCart ? 850 : 1700);
+  state.statusToast = clean;
   renderToast();
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     state.statusToast = null;
     renderToast();
-  }, 3400);
+  }, ms);
 }
 
 function getCurrentUser() {
@@ -589,7 +701,9 @@ function applySnapshotToState(data) {
       activeStore: validSite,
       hideBainTeinteFacture: true,
       deviceSellerName: "Kader",
+      invoiceTemplate: normalizeInvoiceTemplate(data.settings.invoiceTemplate || state.settings?.invoiceTemplate),
     };
+    state.invoiceOrientation = state.settings.invoiceTemplate.orientation || "portrait";
   }
   ensureValidActiveTab();
   return true;
@@ -796,12 +910,29 @@ async function bootUniversalApp() {
     state.suppliers = [];
   }
 
+  // Load saved custom invoice template (fallback to desktop config file if present)
+  if (!state.settings.invoiceTemplate && isDesktopApp && typeof desktopApi?.loadInvoiceTemplate === "function") {
+    try {
+      const diskTpl = await desktopApi.loadInvoiceTemplate();
+      if (diskTpl && typeof diskTpl === "object") {
+        state.settings.invoiceTemplate = normalizeInvoiceTemplate(diskTpl);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  state.settings.invoiceTemplate = normalizeInvoiceTemplate(state.settings.invoiceTemplate);
+  state.invoiceOrientation = state.settings.invoiceTemplate.orientation || "portrait";
+
   runOneTimeDataMigrations();
   state.desktopBooted = true;
   scheduleDesktopSave(true, { skipLanPush: true });
   render();
+  if (typeof window.__casaceramHideSplash === "function") {
+    window.__casaceramHideSplash();
+  }
 
-  // Global numeric input auto-clear on focus (restores previous value if left blank on blur)
+  // Clean numeric input select-all on focus (never erases value so typing stays smooth and reliable!)
   if (!window.__casaceramAutoClearInstalled) {
     window.__casaceramAutoClearInstalled = true;
     const isNumericInput = (el) => {
@@ -814,16 +945,13 @@ async function bootUniversalApp() {
       const el = e.target;
       if (!isNumericInput(el)) return;
       if (el.value !== "") {
-        el.dataset.prevNumericVal = el.value;
-        el.value = "";
-      }
-    });
-    document.addEventListener("focusout", (e) => {
-      const el = e.target;
-      if (!isNumericInput(el)) return;
-      if (el.value.trim() === "" && el.dataset.prevNumericVal !== undefined) {
-        el.value = el.dataset.prevNumericVal;
-        delete el.dataset.prevNumericVal;
+        requestAnimationFrame(() => {
+          try {
+            el.select();
+          } catch {
+            // ignore
+          }
+        });
       }
     });
   }
@@ -842,7 +970,12 @@ async function importJsonBackupDesktop() {
       showToast(res.error || "Fichier de sauvegarde invalide.");
       return;
     }
-    if (!confirm("Remplacer les données locales par cette sauvegarde JSON ?")) return;
+    const ok = await showConfirmDialog("Remplacer les données locales par cette sauvegarde JSON ?", {
+      title: "Importer sauvegarde",
+      confirmLabel: "Remplacer",
+      danger: true,
+    });
+    if (!ok) return;
     applySnapshotToState(res.data);
     scheduleDesktopSave(true);
     try {
@@ -864,7 +997,11 @@ async function importJsonBackupDesktop() {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      if (!confirm("Importer cette sauvegarde JSON dans la session actuelle ?")) return;
+      const ok = await showConfirmDialog("Importer cette sauvegarde JSON dans la session actuelle ?", {
+        title: "Importer sauvegarde",
+        confirmLabel: "Importer",
+      });
+      if (!ok) return;
       applySnapshotToState(parsed);
       showToast("Sauvegarde JSON importée !");
       render();
@@ -1121,6 +1258,8 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
   }
 
   for (const n of plan.notifications) state.knownNotifIds.add(n.id);
+  // Automatically archive a permanent printable/PDF copy of every issued invoice on PC disk
+  archiveInvoiceCopyInBackground(plan.invoice);
   state.modal = {
     type: "invoice_preview",
     invoiceId: plan.invoice.id,
@@ -1132,17 +1271,195 @@ async function submitSaleCheckout({ clientId, clientNom, clientTel, clientAdress
     plan.invoice.isAutonomousFreeOnly
       ? `Bon Article Libre #${plan.invoice.reference} émis (hors stock & hors caisse)`
       : plan.invoice.resteAPayer > 0.01
-      ? `Facture #${plan.invoice.reference} (${magasin}) • Solde client +${formatDa(plan.invoice.resteAPayer)}`
-      : `Facture #${plan.invoice.reference} (${magasin}) enregistrée`
+      ? `Facture #${plan.invoice.reference} (${magasin}) • Reste ${formatDa(plan.invoice.resteAPayer)}`
+      : `Facture #${plan.invoice.reference} (${magasin}) enregistrée & archivée`
   );
   render();
+}
+
+function getInvoiceRenderHelpers() {
+  return {
+    formatDa,
+    formatM2,
+    formatDateTimeFr,
+    isPlintheCartonDimension,
+    formatCleanInvoiceDesignation,
+    resolveArticleFinancials,
+  };
+}
+
+function getActiveInvoiceTemplate(overrideTpl = null) {
+  return normalizeInvoiceTemplate(overrideTpl || state.settings?.invoiceTemplate || DEFAULT_INVOICE_TEMPLATE);
+}
+
+function buildPrintableInvoiceHtml(inv, autoPrint = true, opts = {}) {
+  const tpl = getActiveInvoiceTemplate(opts.template);
+  const effTpl = opts.orientation ? normalizeInvoiceTemplate({ ...tpl, orientation: opts.orientation }) : tpl;
+  return buildCustomPrintableDocumentHtml({
+    invoice: inv,
+    storeInfo: state.storeInfo,
+    template: effTpl,
+    printMode: opts.printMode || (inv?.hidePrices ? "bon_depot" : "complet"),
+    prePrintNote: opts.prePrintNote || "",
+    autoPrint,
+    helpers: getInvoiceRenderHelpers(),
+  });
+}
+
+function archiveInvoiceCopyInBackground(inv) {
+  if (!inv) return;
+  try {
+    const day = String(inv.date || new Date().toISOString()).slice(0, 10);
+    const safeRef = String(inv.reference || inv.id || "Facture").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const tpl = getActiveInvoiceTemplate();
+    const html = buildPrintableInvoiceHtml(inv, false, { template: tpl });
+
+    // In installed Windows Desktop logiciel: silently generate a REAL native PDF in Documents\Casaceram\Factures\YYYY-MM-DD\
+    if (isDesktopApp && typeof desktopApi?.saveHtmlPdf === "function") {
+      desktopApi
+        .saveHtmlPdf(html, `Facture_${safeRef}.pdf`, {
+          landscape: tpl.orientation === "landscape",
+          pageSize: tpl.paperSize,
+          subFolder: day,
+          silent: true,
+          openAfterSave: false,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    if (state.webServerAvailable) {
+      fetch("/api/archive-invoice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ day, fileName: `Facture_${safeRef}.html`, html }),
+      }).catch(() => {});
+    }
+  } catch {
+    // Non-blocking archival
+  }
+}
+
+async function openSingleInvoicePdf(inv, opts = {}) {
+  if (!inv) return;
+  const tpl = getActiveInvoiceTemplate(opts.template);
+  const effOrient = opts.orientation || tpl.orientation;
+  const html = buildPrintableInvoiceHtml(inv, !isDesktopApp, { ...opts, template: tpl, orientation: effOrient });
+  const safeRef = String(inv.reference || inv.id || "Facture").replace(/[^a-zA-Z0-9_-]/g, "_");
+
+  if (isDesktopApp && typeof desktopApi?.saveHtmlPdf === "function") {
+    const day = String(inv.date || new Date().toISOString()).slice(0, 10);
+    const res = await desktopApi.saveHtmlPdf(html, `Facture_${safeRef}.pdf`, {
+      landscape: effOrient === "landscape",
+      pageSize: tpl.paperSize,
+      subFolder: day,
+      silent: false,
+      openAfterSave: true,
+    });
+    if (res?.ok) showToast(`PDF Facture #${inv.reference} enregistré !`);
+    return;
+  }
+
+  const win = window.open("", "_blank");
+  if (!win) return showToast("Autorisez les pop-ups pour télécharger le PDF.");
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+}
+
+async function openAllDailyInvoicesPdf(dayStr) {
+  const targetDay = dayStr || new Date().toISOString().slice(0, 10);
+  const dayInvs = state.invoices
+    .filter((i) => String(i.date || "").startsWith(targetDay) && i.statut !== "Annulée")
+    .sort((a, b) => new Date(a.date || 0) - new Date(b.date || 0));
+  const storeName = state.storeInfo?.nom || "CASACERAM";
+  const totalCa = round2(dayInvs.reduce((s, i) => s + (Number(i.totalNet) || 0), 0));
+  const totalRecu = round2(dayInvs.reduce((s, i) => s + (Number(i.montantPaye) || 0), 0));
+  const blocks =
+    dayInvs.length === 0
+      ? `<div style="border:1px dashed #999;padding:24px;text-align:center;color:#555">Aucune facture émise pour le ${esc(targetDay)}.</div>`
+      : dayInvs
+          .map((inv, idx) => {
+            const rows = [
+              ...(inv.articles || []).map((a) => {
+                const isP = a.isSoldByPiece || a.pricingUnit === "piece" || a.pricingUnit === "m2_piece";
+                const qty = isPlintheCartonDimension(a.dimension)
+                  ? `${a.cartons || 0} crt`
+                  : isP
+                  ? `${a.pieces || 0} pcs`
+                  : `${a.cartons || 0} crt (${formatM2(a.m2Total)} m²)`;
+                return `<tr><td>${esc(a.name)} ${a.dimension ? `(${esc(a.dimension)})` : ""}</td><td style="text-align:center">${esc(qty)}</td><td style="text-align:right;font-weight:700">${formatDa(a.sousTotal)}</td></tr>`;
+              }),
+              ...(inv.lignesLibres || []).map(
+                (l) => `<tr><td>${esc(l.designation)}</td><td style="text-align:center">${esc(l.quantite)} ${esc(l.unite || "u")}</td><td style="text-align:right;font-weight:700">${formatDa(l.sousTotal)}</td></tr>`
+              ),
+            ].join("");
+            return `<div class="inv-blk">
+              <div class="inv-hdr"><span><strong>${idx + 1}. Facture #${esc(inv.reference)}</strong> • ${esc(inv.client?.nom || "Client Comptoir")}</span><span>${esc(formatDateTimeFr(inv.date))} • ${esc(inv.statut)}</span></div>
+              <table><thead><tr><th>Article</th><th style="width:120px;text-align:center">Qté</th><th style="width:110px;text-align:right">Total</th></tr></thead><tbody>${rows}</tbody></table>
+              <div class="inv-ftr"><span>Total Net : <strong>${formatDa(inv.totalNet)}</strong></span><span>Payé : <strong>${formatDa(inv.montantPaye)}</strong>${Number(inv.resteAPayer) > 0.01 ? ` | Reste : <strong>${formatDa(inv.resteAPayer)}</strong>` : ""}</span></div>
+            </div>`;
+          })
+          .join("");
+
+  const docHtml = `<!doctype html><html lang="fr"><head><meta charset="utf-8" /><title>Factures_Jour_${esc(targetDay)}</title>
+<style>
+  @page { size: A4 portrait; margin: 12mm; }
+  * { box-sizing:border-box; }
+  body { font-family: 'Segoe UI', Arial, Helvetica, sans-serif; color:#111; background:#fff; margin:0; padding:18px; font-size:12px; }
+  .toolbar { display:flex; justify-content:space-between; align-items:center; padding:10px 14px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:8px; margin-bottom:14px; }
+  .toolbar button { padding:8px 14px; background:#0f172a; color:#fff; border:none; border-radius:6px; font-weight:700; cursor:pointer; }
+  .hdr { display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #111; padding-bottom:8px; margin-bottom:12px; }
+  .inv-blk { border:1px solid #222; margin-bottom:10px; page-break-inside:avoid; }
+  .inv-hdr { display:flex; justify-content:space-between; background:#f4f4f5; border-bottom:1px solid #222; padding:5px 9px; font-size:11.5px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { border-bottom:1px solid #e2e8f0; padding:4px 8px; font-size:11px; text-align:left; }
+  th { font-size:10px; text-transform:uppercase; background:#fafafa; border-bottom:1px solid #999; }
+  .inv-ftr { display:flex; justify-content:space-between; padding:5px 9px; background:#fafafa; border-top:1px solid #999; font-size:11.5px; }
+  .grand { border:2px solid #111; padding:10px 12px; margin-top:12px; display:flex; justify-content:space-between; font-weight:900; font-size:14px; }
+  @media print { .no-print { display:none !important; } body { padding:0; } }
+</style></head><body>
+  <div class="toolbar no-print">
+    <span><strong>Factures_Jour_${esc(targetDay)}.pdf</strong> (${dayInvs.length} facture(s))</span>
+    <button onclick="window.print()">🖨️ Enregistrer toutes les factures en PDF</button>
+  </div>
+  <div class="hdr">
+    <div style="display:flex;align-items:center;gap:10px"><img src="./assets/casaceram-logo-wide.png" alt="CASACERAM" style="height:46px" onerror="this.style.display='none'" /><div><h2 style="margin:0">${esc(storeName)} — FACTURES DU ${esc(targetDay)}</h2><div style="font-size:11px;color:#555">Copie journalière complète des factures émises</div></div></div>
+    <div style="text-align:right"><strong>${dayInvs.length} facture(s)</strong></div>
+  </div>
+  ${blocks}
+  <div class="grand"><span>TOTAL JOURNÉE (${esc(targetDay)})</span><span>CA : ${formatDa(totalCa)} &nbsp;|&nbsp; Reçu : ${formatDa(totalRecu)}</span></div>
+  ${isDesktopApp ? "" : `<script>window.onload=function(){setTimeout(function(){window.print();},180);};</script>`}
+</body></html>`;
+
+  if (isDesktopApp && typeof desktopApi?.saveHtmlPdf === "function") {
+    const res = await desktopApi.saveHtmlPdf(docHtml, `Factures_Jour_${targetDay}.pdf`, {
+      landscape: false,
+      pageSize: "A4",
+      subFolder: targetDay,
+      silent: false,
+      openAfterSave: true,
+    });
+    if (res?.ok) showToast(`PDF Factures du ${targetDay} enregistré !`);
+    return;
+  }
+
+  const win = window.open("", "_blank");
+  if (!win) return showToast("Autorisez les pop-ups pour télécharger le PDF du jour.");
+  win.document.open();
+  win.document.write(docHtml);
+  win.document.close();
 }
 
 async function cancelInvoice(invoice) {
   const perms = getEffectivePermissions();
   if (!perms.canDeleteInvoices && !perms.canEditInvoices) return showToast("Permission requise pour annuler une facture.");
   if (invoice.statut === "Annulée") return showToast("Cette facture est déjà annulée.");
-  if (!confirm(`Annuler la facture #${invoice.reference} ?\nLe stock sera restitué, le solde client et la caisse seront ajustés, et la facture restera archivée comme « Annulée ».`)) {
+  const ok = await showConfirmDialog(
+    `Annuler la facture #${invoice.reference} ?\nLe stock sera restitué, le solde client et la caisse seront ajustés, et la facture restera archivée comme « Annulée ».`,
+    { title: "Annuler facture", confirmLabel: "Oui, annuler", danger: true }
+  );
+  if (!ok) {
     return;
   }
 
@@ -1222,7 +1539,8 @@ async function deleteInvoice(invoice) {
   const promptMsg = isAlreadyCancelled
     ? `Supprimer définitivement la facture annulée #${invoice.reference} de l'historique ?`
     : `Supprimer définitivement la facture #${invoice.reference} et restituer le stock & la caisse ?`;
-  if (!confirm(promptMsg)) return;
+  const ok = await showConfirmDialog(promptMsg, { title: "Supprimer facture", confirmLabel: "Supprimer", danger: true });
+  if (!ok) return;
 
   const user = getCurrentUser();
   const plan = computeDeleteInvoicePlan({
@@ -1694,10 +2012,10 @@ function render() {
         <div class="topbar-brand">
           <button id="toggle-sidebar-btn" class="btn btn-secondary btn-sm" title="Réduire / Agrandir le menu" style="min-width:34px;padding:0 8px">☰</button>
           <div class="brand-mark">
-            <img src="./assets/casaceram-logo.png" alt="Casaceram" style="width:100%;height:100%;object-fit:contain;border-radius:8px" onerror="this.remove();this.parentElement.textContent='CC'" />
+            <img src="./assets/casaceram-logo.png" alt="Casaceram" style="width:100%;height:100%;object-fit:contain;border-radius:7px" onerror="this.remove();this.parentElement.textContent='CC'" />
           </div>
           <div>
-            <div class="brand-title">${esc(state.storeInfo.nom || "CASACERAM")} <span style="font-weight:700;color:#00d29a;font-size:11.5px">POS PRO</span></div>
+            <div class="brand-title">${esc(state.storeInfo.nom || "CASACERAM")} <span style="font-weight:800;color:#10b981;font-size:11px;letter-spacing:0.6px">POS PRO</span></div>
             <div class="brand-sub">Synchro Locale IP + Code • Téléphone ↔ PC (Toutes Sections)</div>
           </div>
         </div>
@@ -1767,6 +2085,9 @@ function render() {
   renderModal();
   renderDrawer();
   renderToast();
+  if (typeof window.__casaceramHideSplash === "function") {
+    window.__casaceramHideSplash();
+  }
   scheduleDesktopSave(false, { skipLanPush: true });
 }
 
@@ -2620,10 +2941,11 @@ function renderStockTab() {
                     const accessory = isAccessoryProduct(p);
                     const usineBadge = accessory ? "" : canonicalDesktopUsine(p.usine) || p.usine || "";
                     const finList = parseProductFinitions(p);
-                    const pieceOnly = isPieceOnlyProduct(p);
+                    const isPlCrt = isPlintheCartonDimension(p.dimension);
+                    const pieceOnly = !isPlCrt && isPieceOnlyProduct(p);
                     const noStock = isNoStockTrackedProduct(p);
                     const dispPrice = pieceOnly ? Number(p.prixPiece) || Number(p.prix) || 0 : Number(p.prix) || 0;
-                    const unitLbl = pieceOnly ? "/pc" : "/m²";
+                    const unitLbl = isPlCrt ? "/crt" : pieceOnly ? "/pc" : "/m²";
                     const stockVal = Math.max(0, Math.trunc(Number(p.stock) || 0));
                     const hasPhoto = isSafeImageDataUrl(p.image);
                     return `
@@ -2642,7 +2964,9 @@ function renderStockTab() {
                 <div class="product-name">${esc(p.name)}</div>
                 <div class="product-meta">
                   ${esc(p.dimension || "")}${
-                      pieceOnly
+                      isPlCrt
+                        ? ` • Par carton (${p.pcs || 20} pc/crt)`
+                        : pieceOnly
                         ? ` • Pièce (pc)${p.m2Carton > 0 && isLargeFormatPieceDimension(p.dimension) ? ` • ${formatM2(p.m2Carton)} m²/crt` : ""}`
                         : ` • ${formatM2(p.m2Carton)} m²/crt • ${p.pcs} pc/crt`
                     }
@@ -3133,6 +3457,7 @@ function renderInvoicesTab() {
         </div>
         <div style="display:flex;gap:5px;margin-top:auto;padding-top:4px">
           <button class="btn btn-primary btn-sm" style="flex:1" data-view-inv="${esc(inv.id)}">Voir</button>
+          <button class="btn btn-emerald btn-sm" data-pdf-inv="${esc(inv.id)}" title="Télécharger copie PDF de cette facture">📄</button>
           ${perms.canEditInvoices && !isCancelled ? `<button class="btn btn-secondary btn-sm" data-edit-inv="${esc(inv.id)}" title="Modifier">✏️</button>` : ""}
           ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelled ? `<button class="btn btn-secondary btn-sm" style="border-color:rgba(245,158,11,0.65);color:#fde68a" data-cancel-inv="${esc(inv.id)}" title="Annuler la facture (garde trace)">🚫</button>` : ""}
           ${perms.canDeleteInvoices ? `<button class="btn btn-danger btn-sm" data-del-inv="${esc(inv.id)}" title="Supprimer définitivement">🗑️</button>` : ""}
@@ -3183,9 +3508,10 @@ function renderInvoicesTab() {
           <div style="font-size:12px;color:#67e8f9" class="mono">Total affiché : ${formatDa(totalFilteredDa)}</div>
         </div>
         <div class="filter-bar">
+          <button id="inv-pdf-day-all-btn" class="btn btn-emerald btn-sm" title="Télécharger toutes les factures du jour en un PDF">📥 Factures du Jour (PDF)</button>
           <button id="inv-pdf-ihab-btn" class="btn btn-primary btn-sm" title="Compte Rendu PDF Minimaliste — Ihab">📄 PDF Ihab</button>
           <button id="inv-pdf-zohir-btn" class="btn btn-primary btn-sm" title="Compte Rendu PDF Minimaliste — Zohir">📄 PDF Zohir</button>
-          <button id="open-daily-archive-btn" class="btn btn-emerald btn-sm">📦 Sauvegarde PDF du Jour</button>
+          <button id="open-daily-archive-btn" class="btn btn-secondary btn-sm">📦 Archives PDF</button>
           ${[
             ["day", "📅 Par Jour"],
             ["month", "📆 Par Mois"],
@@ -3695,10 +4021,8 @@ function openCumulativeSuppliersPdfPrint(filterSupplierId = null) {
       </tr>`
     )
     .join("");
-  const win = window.open("", "_blank");
-  if (!win) return showToast("Autorisez les pop-ups pour télécharger/imprimer le PDF.");
-  win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Suivi Cumulatif Fournisseurs — ${esc(state.storeInfo.nom || "CASACERAM")}</title>
-  <style>body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}h1{margin:0 0 4px}table{width:100%;border-collapse:collapse;margin:12px 0 22px}th,td{border:1px solid #cbd5e1;padding:7px 9px;font-size:12px}th{background:#0f172a;color:#fff;text-align:left}.note{font-size:12px;color:#475569;margin-bottom:14px}</style></head>
+  const buildSupDoc = (autoPrint) => `<!doctype html><html><head><meta charset="utf-8"><title>Suivi Cumulatif Fournisseurs — ${esc(state.storeInfo.nom || "CASACERAM")}</title>
+  <style>@page{size:A4 portrait;margin:12mm}body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}h1{margin:0 0 4px}table{width:100%;border-collapse:collapse;margin:12px 0 22px}th,td{border:1px solid #cbd5e1;padding:7px 9px;font-size:12px}th{background:#0f172a;color:#fff;text-align:left}.note{font-size:12px;color:#475569;margin-bottom:14px}</style></head>
   <body>
     <h1>${esc(state.storeInfo.nom || "CASACERAM")} — SUIVI CUMULATIF FOURNISSEURS</h1>
     <div class="note">Édité le ${esc(new Date().toLocaleString("fr-FR"))} • Compte indépendant de la caisse journalière • Suivi continu (solde négatif = somme due)</div>
@@ -3706,8 +4030,28 @@ function openCumulativeSuppliersPdfPrint(filterSupplierId = null) {
     <table><thead><tr><th>Fournisseur</th><th>Usine</th><th style="text-align:right">Total Chargements</th><th style="text-align:right">Solde Actuel</th></tr></thead><tbody>${summaryHtml}</tbody></table>
     <h3>2. Journal Cumulatif Complet des Transactions (${movs.length})</h3>
     <table><thead><tr><th>Date</th><th>Fournisseur</th><th>Opération</th><th>Note / BL</th><th style="text-align:right">Montant</th><th style="text-align:right">Solde Après</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="6">Aucune transaction.</td></tr>'}</tbody></table>
-    <script>window.onload=function(){window.print();}</script>
-  </body></html>`);
+    ${autoPrint ? "<script>window.onload=function(){window.print();}</script>" : ""}
+  </body></html>`;
+
+  if (isDesktopApp && typeof desktopApi?.saveHtmlPdf === "function") {
+    const slug = filterSupplierId ? (supMap.get(filterSupplierId)?.nom || "Fournisseur").replace(/[^a-zA-Z0-9_-]/g, "_") : "Tous";
+    desktopApi
+      .saveHtmlPdf(buildSupDoc(false), {
+        filename: `Suivi_Fournisseurs_${slug}_${todayIso()}.pdf`,
+        silent: false,
+        openAfterSave: true,
+        landscape: false,
+        pageSize: "A4",
+      })
+      .then((res) => {
+        if (res?.ok) showToast("📄 PDF Suivi Fournisseurs enregistré.");
+      })
+      .catch(() => showToast("Erreur lors de la création du PDF fournisseurs."));
+    return;
+  }
+  const win = window.open("", "_blank");
+  if (!win) return showToast("Autorisez les pop-ups pour télécharger/imprimer le PDF.");
+  win.document.write(buildSupDoc(true));
   win.document.close();
 }
 
@@ -4085,6 +4429,25 @@ function openPartnerStoreDailyPdf(partnerName, dateStr) {
 </body>
 </html>`;
 
+  if (isDesktopApp && typeof desktopApi?.saveHtmlPdf === "function") {
+    const cleanPdfHtml = docHtml
+      .replace(/<div class="toolbar">[\s\S]*?<\/div>/, "")
+      .replace(/<script>[\s\S]*?<\/script>/, "");
+    desktopApi
+      .saveHtmlPdf(cleanPdfHtml, {
+        filename: `${fileSlug}.pdf`,
+        silent: false,
+        openAfterSave: true,
+        landscape: false,
+        pageSize: "A4",
+      })
+      .then((res) => {
+        if (res?.ok) showToast(`📄 Compte rendu ${partnerName} enregistré en PDF.`);
+      })
+      .catch(() => showToast("Erreur lors de la création du PDF Showroom."));
+    return;
+  }
+
   const win = window.open("", "_blank");
   if (!win) return showToast("Autorisez les pop-ups pour imprimer/enregistrer le PDF.");
   win.document.open();
@@ -4325,7 +4688,18 @@ function renderUsersTab() {
 function renderSettingsTab() {
   const s = state.settings;
   const info = state.storeInfo;
+  if (!state.invoiceStudioDraft) {
+    state.invoiceStudioDraft = getActiveInvoiceTemplate();
+  }
+  const studioHtml = renderInvoiceStudioCard({
+    draftTemplate: state.invoiceStudioDraft,
+    activeTab: state.invoiceStudioTab || "logo",
+    storeInfo: info,
+    helpers: getInvoiceRenderHelpers(),
+  });
   return `
+    ${studioHtml}
+
     <div class="card">
       <div class="card-header">
         <h2 class="card-title">Informations Dépôt &amp; En-tête Facture</h2>
@@ -4376,9 +4750,9 @@ function renderSettingsTab() {
     <div class="card">
       <div class="card-header" style="flex-wrap:wrap">
         <div>
-          <h2 class="card-title">📡 Synchronisation Téléphone ↔ PC (Hotspot / Réseau Local)</h2>
+          <h2 class="card-title">📡 Synchronisation Téléphone ↔ PC (IP + Code Local)</h2>
           <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">
-            Modifiez un stock sur votre téléphone Android : votre PC se met à jour automatiquement via votre partage de connexion (Hotspot) ou Wi-Fi local.
+            Synchronisation 100% locale entre votre téléphone Android et ce PC via Hotspot ou Wi-Fi (Catalogue, Stock, Factures, Clients, Fournisseurs, Caisse et Articles Zéro).
           </div>
         </div>
         <button id="open-lan-sync-modal-btn" class="btn btn-primary">📡 Configurer / Synchroniser</button>
@@ -4403,15 +4777,15 @@ function renderSettingsTab() {
     </div>
 
     <div class="card">
-      <h2 class="card-title" style="margin-bottom:10px">Stockage Local &amp; Sauvegardes Automatiques</h2>
+      <h2 class="card-title" style="margin-bottom:10px">💾 Logiciel, Stockage Local &amp; Sauvegardes Automatiques</h2>
       ${
         isDesktopApp && state.desktopInfo
           ? `<div class="alert-banner info" style="margin-bottom:12px">
-              <span>💾 Base active : <strong class="mono">${esc(state.desktopInfo.dbFile)}</strong> • ${state.desktopInfo.backupCount} sauvegardes journalières auto</span>
+              <span>💾 Logiciel v${esc(state.desktopInfo.version || "2.0.0")} • Base : <strong class="mono">${esc(state.desktopInfo.dbFile)}</strong> • ${state.desktopInfo.backupCount || 0} sauvegardes auto • ${state.desktopInfo.pdfCount || 0} PDF factures archivés</span>
             </div>`
           : state.webServerAvailable
           ? `<div class="alert-banner info" style="margin-bottom:12px">
-              <span>🌐 Mode Serveur Local Universel actif — base enregistrée sur le disque du serveur (compatible Windows, Linux, macOS, tablette &amp; navigateur).</span>
+              <span>🌐 Mode Serveur Local Universel actif — base et archives factures enregistrées sur le disque local.</span>
             </div>`
           : ""
       }
@@ -4420,11 +4794,11 @@ function renderSettingsTab() {
         <button id="import-json-btn" class="btn btn-secondary">📂 Importer Sauvegarde PC/Android (.json)</button>
         ${
           isDesktopApp
-            ? `<button id="open-data-folder-btn" class="btn btn-secondary">📁 Ouvrir Dossier Casaceram</button>
-               <button id="desktop-pdf-btn" class="btn btn-secondary">📄 Enregistrer Écran en PDF A4</button>`
+            ? `<button id="desktop-manual-backup-btn" class="btn btn-secondary">🛡️ Sauvegarde Immédiate</button>
+               <button id="open-invoices-folder-btn" class="btn btn-secondary">🧾 Dossier Factures PDF</button>
+               <button id="open-data-folder-btn" class="btn btn-secondary">📁 Dossier Données Casaceram</button>`
             : `<button id="req-browser-notif-btn" class="btn btn-secondary">🔔 Activer Notifications Navigateur</button>`
         }
-        <button id="reset-fb-config-btn" class="btn btn-secondary">☁️ Synchro Cloud Optionnelle</button>
       </div>
     </div>
   `;
@@ -5146,11 +5520,21 @@ function renderModal() {
     const perms = getEffectivePermissions();
     const isCancelledInv = inv.statut === "Annulée";
     const printMode = m.printMode || (inv.hidePrices ? "bon_depot" : "complet");
-    const orientation = m.orientation || state.invoiceOrientation || "portrait";
+    const savedTpl = getActiveInvoiceTemplate();
+    const orientation = m.orientation || savedTpl.orientation || "portrait";
+    const prePrintNote = m.prePrintNote ?? "";
     document.body.classList.toggle("print-landscape", orientation === "landscape");
-    const hidePrices = printMode === "bon_depot";
-    const simpleClient = printMode === "client_simple";
-    const showLinePrices = !hidePrices && !simpleClient;
+
+    const effTpl = normalizeInvoiceTemplate({ ...savedTpl, orientation });
+    const renderedSheetHtml = renderCustomInvoiceSheetHtml({
+      invoice: inv,
+      storeInfo: store,
+      template: effTpl,
+      printMode,
+      prePrintNote,
+      interactive: false,
+      helpers: getInvoiceRenderHelpers(),
+    });
 
     html = `
       <div class="modal-backdrop" id="modal-backdrop">
@@ -5161,8 +5545,9 @@ function renderModal() {
               ${isCancelledInv ? `<span class="chip chip-bad">🚫 ANNULÉE</span>` : ""}
             </div>
             <div style="display:flex;gap:7px;flex-wrap:wrap">
+              <button id="inv-edit-tpl-btn" class="btn btn-secondary btn-sm" title="Personnaliser le modèle dans Réglages">🎨 Modèle</button>
               <button id="inv-png-btn" class="btn btn-secondary btn-sm">🖼️ Photo PNG</button>
-              ${isDesktopApp ? `<button id="inv-pdf-btn" class="btn btn-secondary btn-sm">📄 PDF A4</button>` : ""}
+              <button id="inv-pdf-btn" class="btn btn-secondary btn-sm">📄 PDF ${effTpl.paperSize}</button>
               <button id="inv-wa-btn" class="btn btn-accent btn-sm">📸 WhatsApp</button>
               <button id="inv-print-btn" class="btn btn-emerald btn-sm">🖨️ Imprimer (${orientation === "landscape" ? "Paysage" : "Portrait"})</button>
               ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelledInv ? `<button id="inv-cancel-btn" class="btn btn-secondary btn-sm" style="border-color:rgba(245,158,11,0.7);color:#fde68a">🚫 Annuler</button>` : ""}
@@ -5171,148 +5556,24 @@ function renderModal() {
             </div>
           </div>
 
-          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;padding:10px 12px;background:#162440;border:1px solid var(--border-strong);border-radius:12px">
-            <span style="font-size:12px;font-weight:800;color:#67e8f9">MODE :</span>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding:10px 12px;background:#121722;border:1px solid var(--border-strong);border-radius:12px">
+            <span style="font-size:12px;font-weight:800;color:#f7ca5c">MODE :</span>
             <button class="pill-tab ${printMode === "complet" ? "active" : ""}" data-inv-print-mode="complet">📄 Complet</button>
             <button class="pill-tab ${printMode === "bon_depot" ? "active" : ""}" data-inv-print-mode="bon_depot">📦 Masquer Prix (Dépôt)</button>
             <button class="pill-tab ${printMode === "client_simple" ? "active" : ""}" data-inv-print-mode="client_simple">🧾 Sans crt / m²/crt / P.U</button>
             <span style="width:1px;height:20px;background:rgba(255,255,255,0.18);margin:0 4px"></span>
             <span style="font-size:12px;font-weight:800;color:#fde68a">ORIENTATION :</span>
-            <button class="pill-tab ${orientation === "portrait" ? "active" : ""}" data-inv-orient="portrait">📄 Portrait (Vertical)</button>
-            <button class="pill-tab ${orientation === "landscape" ? "active" : ""}" data-inv-orient="landscape">🖼️ Paysage (Horizontal)</button>
+            <button class="pill-tab ${orientation === "portrait" ? "active" : ""}" data-inv-orient="portrait">📄 Portrait</button>
+            <button class="pill-tab ${orientation === "landscape" ? "active" : ""}" data-inv-orient="landscape">🖼️ Paysage</button>
           </div>
 
-          <div class="invoice-sheet">
-            <div class="invoice-sheet-header" style="align-items:flex-start;gap:12px">
-              <div style="flex:1">
-                <h1 style="margin:0;font-size:24px;font-weight:900;color:#000000;letter-spacing:0.5px">${esc(store.nom || "CASACERAM")}</h1>
-                ${store.nomArabe ? `<div style="font-size:13.5px;font-weight:800;color:#1e293b">${esc(store.nomArabe)}</div>` : ""}
-                <div style="font-size:12.5px;font-weight:700;color:#1e293b;margin-top:3px">${esc(store.adresse)}</div>
-                <div style="font-size:13px;font-weight:900;color:#000000" class="mono">Tél: ${esc(store.tel)}${store.tel2 && store.tel2 !== store.tel ? ` / ${esc(store.tel2)}` : ""}</div>
-              </div>
-              <div style="text-align:right">
-                <div style="font-size:18px;font-weight:900;color:#000000" class="mono">${hidePrices ? "BON DÉPÔT" : inv.isAutonomousFreeOnly ? "BON AUTONOME" : "FACTURE"} #${esc(inv.reference)}</div>
-                <div style="font-size:12.5px;font-weight:800;color:#0f172a">Date : ${esc(formatDateTimeFr(inv.date))}</div>
-                <div style="font-size:12.5px;font-weight:800;color:#0f172a">Site : <strong>${esc(inv.magasin || "Depot")}</strong> • ${esc(inv.vendeur || "Kader")}</div>
-              </div>
-              <div style="display:flex;gap:6px;align-items:flex-start;flex-shrink:0">
-                <div style="text-align:center;border:1.5px solid #0f172a;border-radius:6px;padding:3px;background:#ffffff">
-                  <img src="https://api.qrserver.com/v1/create-qr-code/?size=64x64&data=${encodeURIComponent(`https://wa.me/213${String(store.tel || "0676754124").replace(/\D/g, "").replace(/^0/, "")}`)}" alt="WA" style="width:52px;height:52px;display:block" />
-                  <div style="font-size:9px;font-weight:900;color:#000">WA</div>
-                </div>
-                <div style="text-align:center;border:1.5px solid #0f172a;border-radius:6px;padding:3px;background:#ffffff">
-                  <img src="https://api.qrserver.com/v1/create-qr-code/?size=64x64&data=${encodeURIComponent(store.depotMapsUrl || "https://maps.app.goo.gl/55K3V17V8k2s5T4V7")}" alt="GPS" style="width:52px;height:52px;display:block" />
-                  <div style="font-size:9px;font-weight:900;color:#000">GPS</div>
-                </div>
-              </div>
-            </div>
+          <div class="no-print" style="margin-bottom:12px;padding:9px 12px;background:#0f141e;border:1px solid var(--border);border-radius:10px">
+            <label class="field-label" style="margin-bottom:4px;color:#f7ca5c">📝 Note rapide avant impression (s'affiche sur cette facture imprimée / PDF)</label>
+            <input id="inv-preprint-note-input" class="input" placeholder="Tapez une note avant d'imprimer (ex : Livraison chauffeur Ali, reste 2 cartons demain)..." value="${esc(prePrintNote)}" />
+          </div>
 
-            <div style="background:#f1f5f9;border:2px solid #0f172a;padding:10px 14px;border-radius:8px;margin-bottom:14px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:14.5px;font-weight:900;color:#000000">
-              <div>Client : ${esc(inv.client?.nom || "Client Comptoir")} ${inv.client?.tel ? `(${esc(inv.client.tel)})` : ""}</div>
-              <div>Statut : ${esc(inv.statut)} (${esc(inv.modePaiement)})</div>
-            </div>
-
-            <table>
-              <thead>
-                <tr>
-                  <th>DÉSIGNATION</th>
-                  ${simpleClient ? "" : `<th style="text-align:center">m²/crt</th><th style="text-align:center">QTÉ</th>`}
-                  <th style="text-align:${simpleClient ? "right" : "center"}">${simpleClient ? "QTÉ VENDUE (m² / pc)" : "SURFACE"}</th>
-                  ${showLinePrices ? `<th style="text-align:right">P.U</th><th style="text-align:right">SOUS-TOTAL</th>` : ""}
-                </tr>
-              </thead>
-              <tbody>
-                ${(inv.articles || [])
-                  .map((a) => {
-                    const f = resolveArticleFinancials(a);
-                    const desig = formatCleanInvoiceDesignation(a);
-                    const mainRow = `
-                      <tr>
-                        <td class="inv-desig">${esc(desig)}</td>
-                        ${
-                          simpleClient
-                            ? ""
-                            : `<td class="mono" style="text-align:center">${f.pieceOnly ? "" : formatM2(f.m2Ctn)}</td>
-                               <td class="mono" style="text-align:center;font-size:15.5px">${f.pieceOnly ? `${f.pieces} pc` : `${f.cartons} crt`}</td>`
-                        }
-                        <td class="mono" style="text-align:${simpleClient ? "right" : "center"};font-size:15.5px">${
-                          simpleClient
-                            ? f.pieceOnly
-                              ? `${f.pieces} pc`
-                              : `${formatM2(f.m2Main)} m²`
-                            : f.pieceOnly
-                            ? ""
-                            : `${formatM2(f.m2Main)} m²`
-                        }</td>
-                        ${
-                          showLinePrices
-                            ? `<td class="mono" style="text-align:right">${f.pieceOnly ? `${formatDa(f.prixPc)}/pc` : `${formatDa(f.prixM2)}`}</td>
-                               <td class="mono" style="text-align:right;font-size:15.5px">${formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa)}</td>`
-                            : ""
-                        }
-                      </tr>`;
-                    const branchRow = f.hasPieceBranch
-                      ? `<tr class="inv-branch-row">
-                          <td class="inv-branch-label">↳ + ${f.pieces} pc (pièces détachées)</td>
-                          ${simpleClient ? "" : `<td></td><td class="mono" style="text-align:center">${f.pieces} pc</td>`}
-                          <td class="mono" style="text-align:${simpleClient ? "right" : "center"}">${simpleClient ? `${f.pieces} pc` : ""}</td>
-                          ${
-                            showLinePrices
-                              ? `<td class="mono" style="text-align:right">${formatDa(f.prixPc)}/pc</td>
-                                 <td class="mono" style="text-align:right">${formatDa(f.piecesTotalDa)}</td>`
-                              : ""
-                          }
-                        </tr>`
-                      : "";
-                    return mainRow + branchRow;
-                  })
-                  .join("")}
-                ${(inv.lignesLibres || [])
-                  .map((l) => {
-                    const hasCartons = Number(l.cartons) > 0 && Number(l.m2Carton) > 0;
-                    return `
-                  <tr>
-                    <td class="inv-desig">${esc(l.designation)}</td>
-                    ${
-                      simpleClient
-                        ? ""
-                        : hasCartons
-                        ? `<td class="mono" style="text-align:center">${formatM2(l.m2Carton)}</td><td class="mono" style="text-align:center;font-size:15.5px">${l.cartons} crt</td>`
-                        : `<td></td><td class="mono" style="text-align:center">${l.quantite} ${esc(l.unite)}</td>`
-                    }
-                    <td class="mono" style="text-align:${simpleClient ? "right" : "center"}">${
-                      simpleClient
-                        ? hasCartons
-                          ? `${formatM2(l.quantite)} m²`
-                          : `${l.quantite} ${esc(l.unite)}`
-                        : hasCartons
-                        ? `${formatM2(l.quantite)} m²`
-                        : ""
-                    }</td>
-                    ${showLinePrices ? `<td class="mono" style="text-align:right">${formatDa(l.prixUnitaire)}</td><td class="mono" style="text-align:right">${formatDa(l.sousTotal)}</td>` : ""}
-                  </tr>`;
-                  })
-                  .join("")}
-              </tbody>
-            </table>
-
-            ${
-              hidePrices
-                ? `<div style="margin-top:16px;padding:10px 14px;border:2px solid #0f172a;border-radius:8px;font-size:14px;font-weight:900;color:#000000;display:flex;justify-content:space-between">
-                    <span>BON DÉPÔT — QUANTITÉS UNIQUEMENT (SANS PRIX)</span>
-                    <span>☐ Livraison Complète &nbsp;&nbsp; ☐ Partielle</span>
-                  </div>`
-                : `
-              <div style="margin-top:16px;display:flex;justify-content:flex-end">
-                <div style="min-width:300px;display:flex;flex-direction:column;gap:6px;font-size:15px;font-weight:800;color:#000000">
-                  <div style="display:flex;justify-content:space-between"><span>Total Brut :</span><strong class="mono">${formatDa(inv.totalBrut)}</strong></div>
-                  ${inv.remise > 0 ? `<div style="display:flex;justify-content:space-between"><span>Remise :</span><strong class="mono">−${formatDa(inv.remise)}</strong></div>` : ""}
-                  <div style="display:flex;justify-content:space-between;font-size:20px;font-weight:900;border-top:3px solid #000000;padding-top:8px"><span>TOTAL À PAYER :</span><strong class="mono">${formatDa(inv.totalNet)}</strong></div>
-                  <div style="display:flex;justify-content:space-between;color:#047857"><span>Payé (${esc(inv.modePaiement)}) :</span><strong class="mono">${formatDa(inv.montantPaye)}</strong></div>
-                  ${inv.resteAPayer > 0 ? `<div style="display:flex;justify-content:space-between;color:#DC2626;font-size:16px"><span>Reste (Ajouté au Solde) :</span><strong class="mono">${formatDa(inv.resteAPayer)}</strong></div>` : ""}
-                </div>
-              </div>`
-            }
+          <div id="inv-preview-sheet-wrap" class="invoice-sheet" style="padding:0;overflow:hidden">
+            ${renderedSheetHtml}
           </div>
         </div>
       </div>`;
@@ -6194,8 +6455,9 @@ function bindSetupHandlers() {
       return;
     }
     if (parsed.projectMismatch) {
-      const ok = confirm(
-        `Attention : projectId est "${parsed.config.projectId}" alors que l'app Android utilise "${FIREBASE_PROJECT_ID}". Continuer quand même ?`
+      const ok = await showConfirmDialog(
+        `Attention : projectId est "${parsed.config.projectId}" alors que l'app Android utilise "${FIREBASE_PROJECT_ID}". Continuer quand même ?`,
+        { title: "Projet différent", confirmLabel: "Continuer" }
       );
       if (!ok) return;
     }
@@ -6786,8 +7048,13 @@ function bindActiveTabHandlers() {
       state.modal = { type: "eco_inventory", usine: state.stockSelectedFactory || state.stockUsine || "Toutes" };
       renderModal();
     });
-    document.getElementById("reset-all-stock-zero-btn")?.addEventListener("click", () => {
-      if (!confirm("Remettre toutes les quantités de stock à 0 pour repartir sur un inventaire propre ?")) return;
+    document.getElementById("reset-all-stock-zero-btn")?.addEventListener("click", async () => {
+      const ok = await showConfirmDialog("Remettre toutes les quantités de stock à 0 pour repartir sur un inventaire propre ?", {
+        title: "Remise à zéro du stock",
+        confirmLabel: "Remettre à 0",
+        danger: true,
+      });
+      if (!ok) return;
       const stamp = nowIso();
       state.products = state.products.map((p) => {
         if (!isNoStockTrackedProduct(p) && (Number(p.stock) || 0) !== 0) {
@@ -6897,7 +7164,12 @@ function bindActiveTabHandlers() {
       btn.addEventListener("click", async () => {
         const p = state.products.find((x) => x.id === btn.dataset.deleteProduct);
         if (!p) return;
-        if (!confirm(`Supprimer définitivement « ${p.name} » du catalogue ?`)) return;
+        const ok = await showConfirmDialog(`Supprimer définitivement « ${p.name} » du catalogue ?`, {
+          title: "Supprimer article",
+          confirmLabel: "Supprimer",
+          danger: true,
+        });
+        if (!ok) return;
         state.products = state.products.filter((x) => x.id !== p.id);
         state.zeroStockProductIds = (state.zeroStockProductIds || []).filter((id) => id !== p.id);
         lanSyncClient.markProductDeleted(p.id);
@@ -6934,8 +7206,13 @@ function bindActiveTabHandlers() {
     document.querySelectorAll("[data-toggle-zero-stock]").forEach((btn) => {
       btn.addEventListener("click", () => toggleZeroStockProductId(btn.dataset.toggleZeroStock));
     });
-    document.getElementById("zero-stock-clear-all-btn")?.addEventListener("click", () => {
-      if (!confirm("Vider la liste Articles Zéro ? (Vos articles restent intacts dans Stock et Vente)")) return;
+    document.getElementById("zero-stock-clear-all-btn")?.addEventListener("click", async () => {
+      const ok = await showConfirmDialog("Vider la liste Articles Zéro ? (Vos articles restent intacts dans Stock et Vente)", {
+        title: "Vider Articles Zéro",
+        confirmLabel: "Vider",
+        danger: true,
+      });
+      if (!ok) return;
       state.zeroStockProductIds = [];
       scheduleDesktopSave(true);
       showToast("Liste Articles Zéro vidée");
@@ -7018,6 +7295,15 @@ function bindActiveTabHandlers() {
           render();
         }
       });
+    });
+    document.querySelectorAll("[data-pdf-inv]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const inv = state.invoices.find((i) => i.id === btn.dataset.pdfInv);
+        if (inv) openSingleInvoicePdf(inv);
+      });
+    });
+    document.getElementById("inv-pdf-day-all-btn")?.addEventListener("click", () => {
+      openAllDailyInvoicesPdf(state.invoiceDateFilter || new Date().toISOString().slice(0, 10));
     });
     document.getElementById("inv-pdf-ihab-btn")?.addEventListener("click", () => {
       openPartnerStoreDailyPdf("Ihab", state.invoiceDateFilter || state.partnerReportDate || new Date().toISOString().slice(0, 10));
@@ -7104,13 +7390,18 @@ function bindActiveTabHandlers() {
       });
     });
     document.querySelectorAll("[data-delete-cust]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
+      btn.addEventListener("click", async (e) => {
         e.stopPropagation();
         const cid = btn.dataset.deleteCust;
         const c = state.customers.find((x) => x.id === cid);
         if (!c) return;
         const debtWarn = Number(c.dette) > 0.01 ? `\nAttention : ce client a un solde de ${formatDa(c.dette)}.` : "";
-        if (!confirm(`Supprimer définitivement le client « ${c.nom} » ?${debtWarn}`)) return;
+        const ok = await showConfirmDialog(`Supprimer définitivement le client « ${c.nom} » ?${debtWarn}`, {
+          title: "Supprimer client",
+          confirmLabel: "Supprimer",
+          danger: true,
+        });
+        if (!ok) return;
         state.customers = state.customers.filter((x) => x.id !== cid);
         if (state.selectedCustomerId === cid) state.selectedCustomerId = state.customers[0]?.id || null;
         if (state.selectedCartClientId === cid) state.selectedCartClientId = null;
@@ -7157,12 +7448,17 @@ function bindActiveTabHandlers() {
       });
     });
     document.querySelectorAll("[data-delete-sup]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
+      btn.addEventListener("click", async (e) => {
         e.stopPropagation();
         const sid = btn.dataset.deleteSup;
         const sup = state.suppliers.find((s) => s.id === sid);
         if (!sup) return;
-        if (!confirm(`Supprimer le fournisseur « ${sup.nom} » et son historique ?`)) return;
+        const ok = await showConfirmDialog(`Supprimer le fournisseur « ${sup.nom} » et son historique ?`, {
+          title: "Supprimer fournisseur",
+          confirmLabel: "Supprimer",
+          danger: true,
+        });
+        if (!ok) return;
         state.suppliers = state.suppliers.filter((s) => s.id !== sid);
         state.supplierMovements = state.supplierMovements.filter((m) => m.supplierId !== sid);
         if (state.selectedSupplierId === sid) state.selectedSupplierId = state.suppliers[0]?.id || null;
@@ -7172,8 +7468,13 @@ function bindActiveTabHandlers() {
         render();
       });
     });
-    document.getElementById("clear-all-suppliers-btn")?.addEventListener("click", () => {
-      if (!confirm("Supprimer TOUS les fournisseurs existants pour repartir à zéro ?")) return;
+    document.getElementById("clear-all-suppliers-btn")?.addEventListener("click", async () => {
+      const ok = await showConfirmDialog("Supprimer TOUS les fournisseurs existants pour repartir à zéro ?", {
+        title: "Vider fournisseurs",
+        confirmLabel: "Tout supprimer",
+        danger: true,
+      });
+      if (!ok) return;
       state.suppliers = [];
       state.supplierMovements = [];
       state.selectedSupplierId = null;
@@ -7294,6 +7595,41 @@ function bindActiveTabHandlers() {
       renderModal();
     });
   } else if (state.activeTab === "settings") {
+    bindInvoiceStudioHandlers({
+      getDraft: () => state.invoiceStudioDraft || getActiveInvoiceTemplate(),
+      setDraft: (next) => {
+        state.invoiceStudioDraft = next;
+      },
+      getActiveTab: () => state.invoiceStudioTab || "logo",
+      setActiveTab: (tab) => {
+        state.invoiceStudioTab = tab;
+      },
+      storeInfo: state.storeInfo,
+      helpers: getInvoiceRenderHelpers(),
+      onSaveTemplate: async (savedTpl) => {
+        state.invoiceStudioDraft = savedTpl;
+        state.settings = {
+          ...state.settings,
+          printFormat: savedTpl.paperSize,
+          invoiceTemplate: savedTpl,
+        };
+        state.invoiceOrientation = savedTpl.orientation;
+        scheduleDesktopSave(true);
+        if (isDesktopApp && typeof desktopApi?.saveInvoiceTemplate === "function") {
+          desktopApi.saveInvoiceTemplate(savedTpl).catch(() => {});
+        }
+        showToast("🎨 Modèle de facture enregistré ! Toutes les prochaines factures l'utiliseront.");
+      },
+      onTestPrint: (draftTpl) => {
+        openSingleInvoicePdf(SAMPLE_PREVIEW_INVOICE, { template: draftTpl, orientation: draftTpl.orientation });
+      },
+      onConfirmReset: () =>
+        showConfirmDialog("Réinitialiser tout le modèle de facture aux réglages par défaut ?", {
+          title: "Réinitialiser le modèle",
+          confirmLabel: "Réinitialiser",
+          danger: true,
+        }),
+    });
     document.getElementById("save-store-info-btn")?.addEventListener("click", async () => {
       const next = {
         ...state.storeInfo,
@@ -7310,16 +7646,19 @@ function bindActiveTabHandlers() {
       };
       state.storeInfo = next;
       lanSyncClient.markStoreInfoDirty();
-      if (state.mode === "local_preview") {
-        scheduleDesktopSave(true);
-        return showToast(isDesktopApp ? "Magasin enregistré sur le PC !" : "Enregistré localement");
-      }
-      await runCloudWrite(() => syncClient.saveStoreInfo(next), "Informations magasin synchronisées");
+      scheduleDesktopSave(true);
+      showToast(isDesktopApp ? "Magasin enregistré sur le PC !" : "Enregistré localement");
+      render();
     });
     document.getElementById("save-settings-btn")?.addEventListener("click", async () => {
+      const chosenPrint = document.getElementById("st-print")?.value || "A4";
+      const curTpl = getActiveInvoiceTemplate();
+      const nextTpl = normalizeInvoiceTemplate({ ...curTpl, paperSize: chosenPrint });
+      state.invoiceStudioDraft = nextTpl;
       const next = {
         ...state.settings,
-        printFormat: document.getElementById("st-print")?.value || "A4",
+        printFormat: chosenPrint,
+        invoiceTemplate: nextTpl,
         activeStore: "Depot",
         deviceSellerName: document.getElementById("st-seller-name")?.value || "Kader",
         deviceSellerPhone: document.getElementById("st-seller-phone")?.value || "",
@@ -7327,11 +7666,8 @@ function bindActiveTabHandlers() {
         hideBainTeinteFacture: true,
       };
       state.settings = next;
-      if (state.mode === "local_preview") {
-        scheduleDesktopSave(true);
-        return showToast("Préférences enregistrées");
-      }
-      await runCloudWrite(() => syncClient.saveAppSettings(next), "Préférences enregistrées");
+      scheduleDesktopSave(true);
+      showToast("Préférences enregistrées");
     });
     document.getElementById("open-lan-sync-modal-btn")?.addEventListener("click", () => {
       state.modal = { type: "lan_sync" };
@@ -7344,20 +7680,25 @@ function bindActiveTabHandlers() {
     });
     document.getElementById("export-json-btn")?.addEventListener("click", exportJsonBackup);
     document.getElementById("import-json-btn")?.addEventListener("click", importJsonBackupDesktop);
+    document.getElementById("desktop-manual-backup-btn")?.addEventListener("click", async () => {
+      if (!isDesktopApp || typeof desktopApi?.createManualBackup !== "function") return;
+      scheduleDesktopSave(true, { skipLanPush: true });
+      const res = await desktopApi.createManualBackup();
+      if (res?.ok) {
+        state.desktopInfo = await desktopApi.getInfo().catch(() => state.desktopInfo);
+        showToast("🛡️ Sauvegarde immédiate créée !");
+        render();
+      } else {
+        showToast(res?.error || "Échec de la sauvegarde.");
+      }
+    });
+    document.getElementById("open-invoices-folder-btn")?.addEventListener("click", async () => {
+      if (isDesktopApp && typeof desktopApi?.openInvoicesFolder === "function") {
+        await desktopApi.openInvoicesFolder();
+      }
+    });
     document.getElementById("open-data-folder-btn")?.addEventListener("click", async () => {
       if (isDesktopApp) await desktopApi.openDataFolder();
-    });
-    document.getElementById("desktop-pdf-btn")?.addEventListener("click", async () => {
-      if (!isDesktopApp) return;
-      const res = await desktopApi.savePdf(`Casaceram_Rapport_${new Date().toISOString().slice(0, 10)}.pdf`);
-      if (res?.ok) showToast("Document PDF A4 enregistré !");
-    });
-    document.getElementById("reset-fb-config-btn")?.addEventListener("click", () => {
-      if (confirm("Modifier / réinitialiser la configuration Cloud optionnelle ?")) {
-        clearFirebaseConfig();
-        state.mode = "setup";
-        render();
-      }
     });
   } else if (state.activeTab === "calculator") {
     document.querySelectorAll("[data-calc-tab]").forEach((btn) => {
@@ -8209,7 +8550,36 @@ function bindModalHandlers() {
   } else if (m.type === "invoice_preview") {
     const inv = state.invoices.find((i) => i.id === m.invoiceId) || m.snapshot;
     const activePrintMode = m.printMode || (inv.hidePrices ? "bon_depot" : "complet");
-    const activeOrient = m.orientation || state.invoiceOrientation || "portrait";
+    const savedTpl = getActiveInvoiceTemplate();
+    const activeOrient = m.orientation || savedTpl.orientation || "portrait";
+
+    document.getElementById("inv-edit-tpl-btn")?.addEventListener("click", () => {
+      state.modal = null;
+      state.activeTab = "settings";
+      state.invoiceStudioDraft = getActiveInvoiceTemplate();
+      render();
+    });
+
+    document.getElementById("inv-preprint-note-input")?.addEventListener("input", (e) => {
+      m.prePrintNote = e.target.value;
+      const wrap = document.getElementById("inv-preview-sheet-wrap");
+      if (wrap) {
+        const effTpl = normalizeInvoiceTemplate({
+          ...getActiveInvoiceTemplate(),
+          orientation: m.orientation || activeOrient,
+        });
+        wrap.innerHTML = renderCustomInvoiceSheetHtml({
+          invoice: inv,
+          storeInfo: state.storeInfo,
+          template: effTpl,
+          printMode: m.printMode || activePrintMode,
+          prePrintNote: m.prePrintNote || "",
+          interactive: false,
+          helpers: getInvoiceRenderHelpers(),
+        });
+      }
+    });
+
     document.querySelectorAll("[data-inv-print-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const nextMode = btn.dataset.invPrintMode;
@@ -8233,20 +8603,34 @@ function bindModalHandlers() {
       });
     });
     document.getElementById("inv-print-btn")?.addEventListener("click", async () => {
-      const isLandscape = (m.orientation || state.invoiceOrientation || "portrait") === "landscape";
-      document.body.classList.toggle("print-landscape", isLandscape);
-      if (isDesktopApp) {
-        await desktopApi.printPage({ landscape: isLandscape });
+      const curOrient = m.orientation || activeOrient;
+      const curMode = m.printMode || activePrintMode;
+      const curNote = m.prePrintNote || "";
+      const tpl = getActiveInvoiceTemplate();
+      const htmlDoc = buildPrintableInvoiceHtml(inv, false, {
+        template: tpl,
+        orientation: curOrient,
+        printMode: curMode,
+        prePrintNote: curNote,
+      });
+      if (isDesktopApp && typeof desktopApi?.printHtml === "function") {
+        await desktopApi.printHtml(htmlDoc, { landscape: curOrient === "landscape", pageSize: tpl.paperSize });
       } else {
-        window.print();
+        const win = window.open("", "_blank");
+        if (win) {
+          win.document.open();
+          win.document.write(buildPrintableInvoiceHtml(inv, true, { template: tpl, orientation: curOrient, printMode: curMode, prePrintNote: curNote }));
+          win.document.close();
+        } else {
+          window.print();
+        }
       }
     });
     document.getElementById("inv-pdf-btn")?.addEventListener("click", async () => {
-      if (!isDesktopApp) return;
-      const isLandscape = (m.orientation || state.invoiceOrientation || "portrait") === "landscape";
-      document.body.classList.toggle("print-landscape", isLandscape);
-      const res = await desktopApi.savePdf(`Casaceram_Facture_${inv.reference}.pdf`, { landscape: isLandscape });
-      if (res?.ok) showToast(`PDF Facture #${inv.reference} enregistré !`);
+      const curOrient = m.orientation || activeOrient;
+      const curMode = m.printMode || activePrintMode;
+      const curNote = m.prePrintNote || "";
+      await openSingleInvoicePdf(inv, { orientation: curOrient, printMode: curMode, prePrintNote: curNote });
     });
     document.getElementById("inv-png-btn")?.addEventListener("click", () => {
       sendInvoicePhotoToBureauWhatsApp(inv, null, { downloadOnly: true, printMode: activePrintMode });
@@ -8686,10 +9070,13 @@ function bindModalHandlers() {
       }
     });
     document.getElementById("archive-pdf-btn")?.addEventListener("click", async () => {
-      if (!isDesktopApp) return;
       const d = m.date || new Date().toISOString().slice(0, 10);
-      const res = await desktopApi.savePdf(`Casaceram_Sauvegarde_${d}.pdf`, { landscape: false });
-      if (res?.ok) showToast(`Sauvegarde PDF du ${d} enregistrée !`);
+      if (isDesktopApp) {
+        const res = await desktopApi.savePdf(`Casaceram_Sauvegarde_${d}.pdf`, { landscape: false });
+        if (res?.ok) showToast(`Sauvegarde PDF du ${d} enregistrée !`);
+      } else {
+        openAllDailyInvoicesPdf(d);
+      }
     });
   } else if (m.type === "customer_edit") {
     document.getElementById("ce-save-btn")?.addEventListener("click", async () => {

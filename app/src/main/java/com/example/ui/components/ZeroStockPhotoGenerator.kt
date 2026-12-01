@@ -66,35 +66,54 @@ object ZeroStockPhotoGenerator {
         val bitmap = Bitmap.createBitmap(width, bitmapHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // Crisp dark slate background
-        canvas.drawColor(Color.parseColor("#0B1120"))
+        // Crisp obsidian marble background
+        canvas.drawColor(Color.parseColor("#0A0D12"))
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
         // Header banner
-        bgPaint.color = Color.parseColor("#1E293B")
+        bgPaint.color = Color.parseColor("#131822")
         canvas.drawRect(0f, 0f, width.toFloat(), headerHeight, bgPaint)
 
-        // Top red accent bar
-        bgPaint.color = Color.parseColor("#E11D48")
+        // Top ruby-rose accent bar
+        bgPaint.color = Color.parseColor("#F43F5E")
         canvas.drawRect(0f, 0f, width.toFloat(), 14f, bgPaint)
 
+        // Official CASACERAM logo badge in top-right of header
+        runCatching {
+            val logoBmp = android.graphics.BitmapFactory.decodeResource(
+                context.resources,
+                com.example.R.drawable.img_casaceram_minimal_logo
+            )
+            if (logoBmp != null) {
+                val badgeRect = RectF(width - margin - 108f, 24f, width - margin, 94f)
+                bgPaint.color = Color.WHITE
+                canvas.drawRoundRect(badgeRect, 12f, 12f, bgPaint)
+                strokePaint.color = Color.parseColor("#F0B429")
+                strokePaint.strokeWidth = 2f
+                canvas.drawRoundRect(badgeRect, 12f, 12f, strokePaint)
+                val destRect = RectF(badgeRect.left + 6f, badgeRect.top + 4f, badgeRect.right - 6f, badgeRect.bottom - 4f)
+                canvas.drawBitmap(logoBmp, null, destRect, Paint(Paint.FILTER_BITMAP_FLAG))
+                logoBmp.recycle()
+            }
+        }
+
         // Store title
-        textPaint.color = Color.parseColor("#F8FAFC")
-        textPaint.textSize = 42f
+        textPaint.color = Color.parseColor("#F7CA5C")
+        textPaint.textSize = 40f
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         canvas.drawText(
             "${storeInfo.nom.ifBlank { "CASACERAM" }.uppercase(Locale.ROOT)}  •  ARTICLES ZÉRO",
             margin,
-            78f,
+            74f,
             textPaint
         )
 
         // Alert badge
-        val alertRect = RectF(margin, 102f, width - margin, 166f)
-        bgPaint.color = Color.parseColor("#4C0519")
+        val alertRect = RectF(margin, 106f, width - margin, 168f)
+        bgPaint.color = Color.parseColor("#3B0A16")
         canvas.drawRoundRect(alertRect, 14f, 14f, bgPaint)
         strokePaint.color = Color.parseColor("#FB7185")
         strokePaint.strokeWidth = 2.5f
@@ -222,7 +241,7 @@ object ZeroStockPhotoGenerator {
         val dateSlug = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
         val fileName = "Articles_Zero_$dateSlug.png"
 
-        val shareDir = File(context.cacheDir, "share_exports").apply { mkdirs() }
+        val shareDir = File(context.cacheDir, "shared_photos").apply { mkdirs() }
         val shareFile = File(shareDir, fileName)
         FileOutputStream(shareFile).use { fos ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)

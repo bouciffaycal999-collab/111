@@ -2206,12 +2206,14 @@ val POS_COLOR_OPTIONS = listOf(
     ColorFilterOption("Gris", "#8A97A8"),
     ColorFilterOption("Gris Foncé", "#3E4A5C"),
     ColorFilterOption("Jaune", "#FACC15"),
+    ColorFilterOption("Doré", "#D4AF37"),
     ColorFilterOption("Vert", "#22C55E"),
     ColorFilterOption("Bleu", "#2563EB"),
     ColorFilterOption("Rouge", "#DC2626"),
     ColorFilterOption("Mauve", "#9333EA"),
     ColorFilterOption("Rose", "#EC4899"),
-    ColorFilterOption("Colorado", "#B45339")
+    ColorFilterOption("Colorado", "#B45339"),
+    ColorFilterOption("Moucheté", "#94A3B8")
 )
 
 fun compileDimensionMatchRegex(normDim: String): Regex? {

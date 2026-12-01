@@ -384,25 +384,19 @@ fun PosScreen(
         normalizeSearchText(debouncedQuery).split(' ').filter { it.isNotBlank() }
     }
 
-    var facets by remember(effectiveIndex) {
+    var facets by remember {
         mutableStateOf(
-            effectiveIndex.computeAvailableFacets(
-                queryTokens = emptyList(),
-                selectedDimension = "Toutes",
-                selectedUsine = "Toutes",
-                selectedFinition = "Toutes",
-                selectedColor = "Toutes",
-                selectedAccessory = "Tous"
+            com.example.data.model.CatalogFilterFacets(
+                dimensions = emptyList(),
+                usines = emptyList(),
+                finitions = emptyList(),
+                colors = emptyList(),
+                accessories = emptyList()
             )
         )
     }
-    var sortedProducts by remember(effectiveIndex) {
-        mutableStateOf(
-            com.example.data.model.sortProductsGroupedByFactoryAndModel(
-                products,
-                effectiveIndex.designationById
-            )
-        )
+    var sortedProducts by remember {
+        mutableStateOf(products)
     }
 
     LaunchedEffect(

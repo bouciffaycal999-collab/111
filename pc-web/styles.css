@@ -1,40 +1,40 @@
-/* Casaceram POS Pro — Obsidian-Graphite + Emerald-Teal + Warm Amber Fullscreen Executive Dashboard */
+/* Casaceram POS Pro — Final Edition: Obsidian Marble Charcoal & Champagne Architectural Gold */
 
 :root {
-  /* Crisp Dark Obsidian-Graphite Surfaces (High contrast, NOT dull blue-slate, NOT white/yellow/beige) */
-  --bg-canvas: #0c1015;
-  --bg-shell: #121820;
-  --bg-card: #17202b;
-  --bg-card-hover: #1e2a38;
-  --bg-elevated: #223040;
-  --bg-sidebar: #0e141b;
-  --bg-topbar: #111821;
-  --bg-input: #0e151d;
+  /* Crisp Obsidian Marble Surfaces (Harmonized 1:1 with Android Final Edition & Official Logo) */
+  --bg-canvas: #080a0f;
+  --bg-shell: #0e121a;
+  --bg-card: #12161f;
+  --bg-card-hover: #181e2b;
+  --bg-elevated: #1c2433;
+  --bg-sidebar: #0c0f16;
+  --bg-topbar: #0c0f16;
+  --bg-input: #141a25;
 
   /* Crisp Readable Typography */
   --ink-primary: #f8fafc;
-  --ink-secondary: #d5e0ec;
-  --ink-muted: #93a6bc;
+  --ink-secondary: #e2e8f0;
+  --ink-muted: #9aa8be;
 
-  /* Vibrant Modern Accents: Emerald-Teal + Warm Amber + Electric Sky + Coral Red */
-  --primary: #00d29a;
-  --primary-deep: #00a87a;
-  --primary-soft: rgba(0, 210, 154, 0.16);
+  /* Signature Luxury Showroom Accents: Champagne Gold + Emerald + Sky + Ruby Rose */
+  --primary: #f0b429;
+  --primary-deep: #d99b16;
+  --primary-soft: rgba(240, 180, 41, 0.16);
   --teal: #38bdf8;
   --teal-deep: #0ea5e9;
-  --amber: #ff9f43;
-  --amber-deep: #f97316;
+  --amber: #f7ca5c;
+  --amber-deep: #f0b429;
   --violet: #a78bfa;
-  --jade: #10e09f;
-  --rose: #ff5c77;
+  --jade: #10b981;
+  --rose: #f43f5e;
   --rose-deep: #e11d48;
 
-  /* Clean Borders & Shadows */
-  --border: rgba(148, 163, 184, 0.2);
-  --border-strong: rgba(148, 163, 184, 0.34);
-  --shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.32);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.65);
+  /* Clean Hairline Onyx Borders & Shadows */
+  --border: rgba(148, 163, 184, 0.18);
+  --border-strong: rgba(240, 180, 41, 0.34);
+  --shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.36);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.7);
 
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -133,15 +133,15 @@ input[type="number"] {
 
 .topbar {
   grid-column: 1 / -1;
-  background: linear-gradient(90deg, #0d131a 0%, #131c26 55%, #111c26 100%);
+  background: linear-gradient(90deg, #0a0d12 0%, #12161f 55%, #0f141e 100%);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 16px;
   gap: 12px;
-  border-bottom: 1.5px solid rgba(0, 210, 154, 0.35);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  border-bottom: 1.5px solid rgba(240, 180, 41, 0.45);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
   z-index: 40;
 }
 
@@ -153,18 +153,20 @@ input[type="number"] {
 }
 
 .brand-mark {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #00d29a, #0ea5e9);
-  color: #06120e;
+  background: #ffffff;
+  border: 1.5px solid rgba(240, 180, 41, 0.85);
+  padding: 2px;
+  color: #0b0d12;
   display: grid;
   place-items: center;
   font-weight: 900;
   font-size: 16px;
   letter-spacing: 0.5px;
   flex-shrink: 0;
-  box-shadow: 0 0 18px rgba(0, 210, 154, 0.4);
+  box-shadow: 0 0 14px rgba(240, 180, 41, 0.28);
 }
 
 .brand-title {
@@ -172,12 +174,12 @@ input[type="number"] {
   font-size: 15.5px;
   letter-spacing: 0.4px;
   white-space: nowrap;
-  color: #ffffff;
+  color: #f7ca5c;
 }
 
 .brand-sub {
   font-size: 11px;
-  color: #7ee8c9;
+  color: #9aa8be;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -1354,16 +1356,23 @@ tr.group-header-row td {
 
 .toast {
   position: fixed;
-  bottom: 22px;
-  right: 22px;
-  background: linear-gradient(135deg, #00d29a, #0ea5e9);
-  color: #041711;
-  padding: 12px 18px;
-  border-radius: 12px;
-  font-weight: 900;
-  font-size: 13.5px;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(18, 22, 31, 0.96);
+  color: #f8fafc;
+  border: 1.5px solid rgba(240, 180, 41, 0.85);
+  padding: 9px 18px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 13px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
   z-index: 200;
+  pointer-events: none;
+  max-width: 90vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* --- Print-Ready A4 Invoice Sheet (High-Contrast Black on White for Printers) --- */
@@ -1542,3 +1551,184 @@ body.print-landscape {
     padding: 10px 6px;
   }
 }
+
+/* --- Custom Non-Blocking Confirm Dialog (Fixes Electron Windows Keyboard Focus Lock) --- */
+
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 8, 13, 0.82);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  z-index: 320;
+}
+
+.confirm-dialog-box {
+  background: #141923;
+  border: 1.5px solid rgba(240, 180, 41, 0.55);
+  border-radius: 16px;
+  width: 100%;
+  max-width: 440px;
+  padding: 20px 22px;
+  box-shadow: var(--shadow-lg);
+}
+
+.confirm-dialog-title {
+  margin: 0 0 8px 0;
+  font-size: 16px;
+  font-weight: 900;
+  color: #f7ca5c;
+}
+
+.confirm-dialog-msg {
+  margin: 0 0 18px 0;
+  font-size: 13.5px;
+  color: #e2e8f0;
+  white-space: pre-line;
+  line-height: 1.5;
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* --- Interactive Visual Invoice Designer Studio (Paramètres) --- */
+
+.tpl-studio-grid {
+  display: grid;
+  grid-template-columns: 380px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.tpl-controls-panel {
+  background: #0f141e;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 760px;
+  overflow-y: auto;
+}
+
+.tpl-section-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tpl-control-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tpl-control-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tpl-range-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tpl-range-wrap input[type="range"] {
+  flex: 1;
+  accent-color: #f0b429;
+  cursor: pointer;
+}
+
+.tpl-range-val {
+  min-width: 54px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  color: #f7ca5c;
+}
+
+.tpl-preview-stage {
+  background: radial-gradient(circle at top, #18202e, #0c1018);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  overflow: auto;
+  min-height: 620px;
+}
+
+.tpl-paper-frame {
+  background: #ffffff;
+  color: #0b0f17;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+  border-radius: 4px;
+  width: 100%;
+  max-width: 720px;
+  min-height: 600px;
+  transition: max-width 0.18s ease;
+  user-select: none;
+}
+
+.tpl-paper-frame.paper-a5 {
+  max-width: 520px;
+}
+
+.tpl-paper-frame.paper-landscape {
+  max-width: 880px;
+}
+
+.tpl-draggable {
+  cursor: grab;
+  border-radius: 5px;
+  outline: 1.5px dashed transparent;
+  transition: outline-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.tpl-draggable:hover {
+  outline-color: rgba(240, 180, 41, 0.85);
+  box-shadow: 0 0 0 3px rgba(240, 180, 41, 0.16);
+}
+
+.tpl-draggable.tpl-selected {
+  outline: 2px solid #f0b429;
+  box-shadow: 0 0 0 4px rgba(240, 180, 41, 0.28);
+}
+
+.tpl-draggable:active {
+  cursor: grabbing;
+}
+
+.tpl-color-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.tpl-color-swatch.active,
+.tpl-color-swatch:hover {
+  transform: scale(1.12);
+  border-color: #f7ca5c;
+}
+
+@media (max-width: 1120px) {
+  .tpl-studio-grid {
+    grid-template-columns: 1fr;
+  }
+}
+

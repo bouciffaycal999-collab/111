@@ -115,8 +115,15 @@ import com.example.data.local.AppDatabase
 import com.example.data.repository.PosRepository
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import com.example.ui.components.InvoicePreviewPrintSheet
 import com.example.ui.components.SmartTileCalculatorSheet
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import com.example.ui.screens.CaisseScreen
 import com.example.ui.screens.ClosingReportScreen
@@ -286,7 +293,7 @@ private fun KaderPosSignedInContent(
     LaunchedEffect(state.statusMessage) {
         val msg = state.statusMessage
         if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
+            viewModel.showMessage(msg)
             viewModel.clearStatusMessage()
         }
     }
@@ -336,7 +343,6 @@ private fun KaderPosSignedInContent(
             modifier = Modifier.fillMaxSize(),
             containerColor = Slate950,
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 Surface(
                     color = Navy950,
@@ -704,6 +710,59 @@ private fun KaderPosSignedInContent(
                 onDismiss = { showLanSyncDialog = false }
             )
         }
+
+        // Ultra-fast, non-blocking floating toast pill (disappears immediately after drag/add to cart)
+        FloatingPosToastOverlay(
+            toastFlow = viewModel.toastEvent,
+            onDismiss = { id -> viewModel.clearToast(id) },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (isMediumOrExpanded) 24.dp else 88.dp, start = 16.dp, end = 16.dp)
+        )
+    }
+}
+
+@Composable
+private fun FloatingPosToastOverlay(
+    toastFlow: StateFlow<PosViewModel.PosToast?>,
+    onDismiss: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val toast by toastFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(toast?.id) {
+        val current = toast ?: return@LaunchedEffect
+        delay(current.durationMs)
+        onDismiss(current.id)
+    }
+    AnimatedVisibility(
+        visible = toast != null,
+        enter = fadeIn() + slideInVertically { it / 2 },
+        exit = fadeOut() + slideOutVertically { it / 2 },
+        modifier = modifier
+    ) {
+        toast?.let { current ->
+            Surface(
+                onClick = { onDismiss(current.id) },
+                shape = RoundedCornerShape(999.dp),
+                color = if (current.isError) Color(0xFF4C0A19) else Color(0xFF141B29),
+                border = BorderStroke(
+                    1.2.dp,
+                    if (current.isError) Rose500 else BannerGold.copy(alpha = 0.85f)
+                ),
+                shadowElevation = 8.dp,
+                modifier = Modifier.testTag("floating_pos_toast")
+            ) {
+                Text(
+                    text = current.text,
+                    color = if (current.isError) Color(0xFFFECDD3) else Slate100,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                )
+            }
+        }
     }
 }
 
@@ -862,7 +921,8 @@ private fun ActiveTabContent(
             onSearchSql = { query -> viewModel.searchInvoicesSql(query) },
             onLoadMoreInvoices = { viewModel.loadMoreInvoices() },
             onRecordBackupDone = { viewModel.recordBackupDone() },
-            onGenerateDailySoldesPdf = { onReady -> viewModel.generateDailyEtatDesSoldesPdf(onReady) }
+            onGenerateDailySoldesPdf = { onReady -> viewModel.generateDailyEtatDesSoldesPdf(onReady) },
+            onShowMessage = { msg -> viewModel.showMessage(msg) }
         )
 
         "cloture" -> ClosingReportScreen(

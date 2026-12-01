@@ -89,8 +89,8 @@ object InvoicePdfGenerator {
             runCatching { decodeDownsampledFile(file.absolutePath, 320) }.getOrNull()
         } else null
         val raw = decoded
+            ?: runCatching { decodeDownsampledResource(context, R.drawable.img_casaceram_logo_wide, 420) }.getOrNull()
             ?: runCatching { decodeDownsampledResource(context, R.drawable.img_casaceram_minimal_logo, 360) }.getOrNull()
-            ?: runCatching { decodeDownsampledResource(context, R.drawable.img_casaceram_invoice_white, 320) }.getOrNull()
             ?: runCatching { decodeDownsampledResource(context, R.drawable.ic_casaceram_fg, 320) }.getOrNull()
             ?: return null
         val processed = toPureWhiteBackgroundBitmap(raw, monochromeEcoInk = false)
@@ -105,8 +105,8 @@ object InvoicePdfGenerator {
             runCatching { decodeDownsampledFile(file.absolutePath, 320) }.getOrNull()
         } else null
         val raw = decoded
+            ?: runCatching { decodeDownsampledResource(context, R.drawable.img_casaceram_logo_wide, 420) }.getOrNull()
             ?: runCatching { decodeDownsampledResource(context, R.drawable.img_casaceram_minimal_logo, 360) }.getOrNull()
-            ?: runCatching { decodeDownsampledResource(context, R.drawable.img_casaceram_invoice_white, 320) }.getOrNull()
             ?: runCatching { decodeDownsampledResource(context, R.drawable.ic_casaceram_fg, 320) }.getOrNull()
             ?: return null
         val processed = toPureWhiteBackgroundBitmap(raw, monochromeEcoInk = true)

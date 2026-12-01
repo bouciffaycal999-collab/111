@@ -1,13 +1,18 @@
 // Casaceram POS — Automatic Daily PDF Archive (Factures, Versements & État des Soldes)
 package com.example.util
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.data.model.CaisseMovement
@@ -91,13 +96,22 @@ object DailyArchivePdfManager {
                 strokeWidth = 1f
             }
 
-            canvas.drawText(storeInfo.nom.ifBlank { "CASACERAM" }, 36f, y, titlePaint)
+            // Draw official CASACERAM logo in header if available
+            runCatching {
+                val logoBmp = BitmapFactory.decodeResource(context.resources, com.example.R.drawable.img_casaceram_logo_wide)
+                if (logoBmp != null) {
+                    val logoRect = RectF(36f, 22f, 118f, 76f)
+                    canvas.drawBitmap(logoBmp, null, logoRect, Paint(Paint.FILTER_BITMAP_FLAG))
+                    logoBmp.recycle()
+                }
+            }
+            canvas.drawText(storeInfo.nom.ifBlank { "CASACERAM" }, 126f, y, titlePaint)
             canvas.drawText("FACTURE #${invoice.reference}", 360f, y, boldPaint)
             y += 16f
-            canvas.drawText("${storeInfo.adresse} • Tél: ${storeInfo.tel}", 36f, y, subPaint)
+            canvas.drawText("${storeInfo.adresse} • Tél: ${storeInfo.tel}", 126f, y, subPaint)
             canvas.drawText("Date: ${invoice.date.take(16).replace('T', ' ')}", 360f, y, subPaint)
             y += 14f
-            canvas.drawText("Site: ${invoice.magasin} • Vendeur: ${invoice.vendeur}", 36f, y, subPaint)
+            canvas.drawText("Site: ${invoice.magasin} • Vendeur: ${invoice.vendeur}", 126f, y, subPaint)
             canvas.drawText("Statut: ${invoice.statut} (${invoice.modePaiement})", 360f, y, subPaint)
             y += 18f
             canvas.drawLine(36f, y, 559f, y, linePaint)
@@ -175,8 +189,178 @@ object DailyArchivePdfManager {
             doc.finishPage(page)
             FileOutputStream(file).use { doc.writeTo(it) }
             doc.close()
+            // Also keep a direct downloadable copy in Téléchargements/CASACERAM/Factures/<YYYY-MM-DD>/
+            savePdfToPublicDownloads(context, file, "Factures/$day")
             file
         }.onFailure { Log.w(TAG, "Failed to archive invoice PDF: ${it.message}") }.getOrNull()
+    }
+
+    /**
+     * Generates one consolidated downloadable A4 PDF containing EVERY invoice emitted on [day]
+     * (each invoice with its items, quantities, prices, paid amount, and credit remaining)
+     * plus the daily total summary at the end.
+     */
+    fun generateAllInvoicesForDayPdf(
+        context: Context,
+        day: String = todayFolderName(),
+        invoices: List<Invoice>,
+        storeInfo: StoreInfo
+    ): File? {
+        return runCatching {
+            val dayInvoices = invoices
+                .filter { it.date.startsWith(day) && !it.statut.equals("Annulée", ignoreCase = true) }
+                .sortedBy { it.date }
+            val file = File(dayDir(context, day), "Factures_Jour_$day.pdf")
+            val doc = PdfDocument()
+            val pageW = 595
+            val pageH = 842
+            var pageNum = 1
+            var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+            var canvas = page.canvas
+            var y = 44f
+
+            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(15, 23, 42)
+                textSize = 16f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(71, 85, 105)
+                textSize = 9.5f
+            }
+            val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(15, 23, 42)
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(30, 41, 59)
+                textSize = 9.5f
+            }
+            val linePaint = Paint().apply {
+                color = Color.rgb(180, 190, 205)
+                strokeWidth = 1f
+            }
+            val boxFill = Paint().apply {
+                color = Color.rgb(241, 245, 249)
+                style = Paint.Style.FILL
+            }
+
+            fun ensureSpace(needed: Float) {
+                if (y + needed > pageH - 44f) {
+                    doc.finishPage(page)
+                    pageNum += 1
+                    page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                    canvas = page.canvas
+                    y = 44f
+                }
+            }
+
+            canvas.drawText("${storeInfo.nom.ifBlank { "CASACERAM" }} — COPIE DES FACTURES DU $day", 36f, y, titlePaint)
+            y += 16f
+            canvas.drawText(
+                "${dayInvoices.size} facture(s) • CA Total : ${formatDa(dayInvoices.sumOf { it.totalNet })} • Encaissé : ${formatDa(dayInvoices.sumOf { it.montantPaye })}",
+                36f, y, subPaint
+            )
+            y += 12f
+            canvas.drawLine(36f, y, 559f, y, linePaint)
+            y += 16f
+
+            if (dayInvoices.isEmpty()) {
+                canvas.drawText("Aucune facture émise pour la date du $day.", 36f, y, bodyPaint)
+            } else {
+                dayInvoices.forEachIndexed { idx, inv ->
+                    ensureSpace(78f)
+                    canvas.drawRect(36f, y - 12f, 559f, y + 8f, boxFill)
+                    canvas.drawText(
+                        "${idx + 1}. FACTURE #${inv.reference}  •  ${inv.client.nom.ifBlank { "Client Comptoir" }}",
+                        42f, y + 2f, headerPaint
+                    )
+                    val rightHeader = "${inv.date.drop(11).take(5)}  •  ${inv.statut}"
+                    val rw = subPaint.measureText(rightHeader)
+                    canvas.drawText(rightHeader, 553f - rw, y + 2f, subPaint)
+                    y += 22f
+
+                    inv.articles.forEach { item ->
+                        ensureSpace(16f)
+                        val label = "${item.name} (${item.dimension})".take(42)
+                        val qty = if (item.isSoldByPiece) "${item.pieces} pcs"
+                        else "${item.cartons} crt${if (item.pieces > 0) "+${item.pieces}p" else ""} • ${formatM2(item.m2Total)} m²"
+                        canvas.drawText(label, 44f, y, bodyPaint)
+                        canvas.drawText(qty.take(24), 305f, y, bodyPaint)
+                        canvas.drawText(formatDa(item.sousTotal), 485f, y, headerPaint)
+                        y += 14f
+                    }
+                    inv.lignesLibres.forEach { fl ->
+                        ensureSpace(16f)
+                        canvas.drawText(fl.designation.take(42), 44f, y, bodyPaint)
+                        canvas.drawText("${fl.quantite} ${fl.unite}".take(24), 305f, y, bodyPaint)
+                        canvas.drawText(formatDa(fl.sousTotal), 485f, y, headerPaint)
+                        y += 14f
+                    }
+
+                    ensureSpace(24f)
+                    canvas.drawText(
+                        "Net : ${formatDa(inv.totalNet)}   |   Payé : ${formatDa(inv.montantPaye)}   |   Reste : ${formatDa(inv.resteAPayer)}",
+                        44f, y + 2f, headerPaint
+                    )
+                    y += 14f
+                    canvas.drawLine(36f, y, 559f, y, linePaint)
+                    y += 16f
+                }
+
+                ensureSpace(50f)
+                y += 4f
+                canvas.drawRect(36f, y - 14f, 559f, y + 20f, boxFill)
+                canvas.drawText(
+                    "TOTAL JOURNÉE ($day) : ${dayInvoices.size} facture(s)  •  CA : ${formatDa(dayInvoices.sumOf { it.totalNet })}  •  Reçu : ${formatDa(dayInvoices.sumOf { it.montantPaye })}",
+                    42f, y + 6f, headerPaint
+                )
+            }
+
+            doc.finishPage(page)
+            FileOutputStream(file).use { doc.writeTo(it) }
+            doc.close()
+            savePdfToPublicDownloads(context, file, "Factures/$day")
+            file
+        }.onFailure { Log.w(TAG, "Failed to generate daily invoices bundle PDF: ${it.message}") }.getOrNull()
+    }
+
+    fun savePdfToPublicDownloads(context: Context, sourcePdf: File, subFolder: String = "Factures"): String? {
+        return runCatching {
+            if (!sourcePdf.exists()) return null
+            val relPath = "${Environment.DIRECTORY_DOWNLOADS}/CASACERAM/$subFolder"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                // Replace previous file with same display name in same folder if it exists
+                val selection = "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} = ?"
+                runCatching {
+                    resolver.delete(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        selection,
+                        arrayOf(sourcePdf.name, "$relPath/")
+                    )
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, sourcePdf.name)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                    put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+                resolver.openOutputStream(uri)?.use { out ->
+                    sourcePdf.inputStream().use { input -> input.copyTo(out) }
+                }
+                "Téléchargements/CASACERAM/$subFolder/${sourcePdf.name}"
+            } else {
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "CASACERAM/$subFolder"
+                ).apply { mkdirs() }
+                val dest = File(dir, sourcePdf.name)
+                sourcePdf.copyTo(dest, overwrite = true)
+                dest.absolutePath
+            }
+        }.onFailure { Log.w(TAG, "Public Downloads copy failed: ${it.message}") }.getOrNull()
     }
 
     fun archiveVersementPdf(context: Context, receipt: VersementReceipt, storeInfo: StoreInfo): File? {

@@ -66,8 +66,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.filled.Share
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -154,8 +158,10 @@ fun InvoicesScreen(
     onSearchSql: (String) -> Unit = {},
     onLoadMoreInvoices: () -> Unit = {},
     onRecordBackupDone: () -> Unit = {},
-    onGenerateDailySoldesPdf: (((File?) -> Unit) -> Unit)? = null
+    onGenerateDailySoldesPdf: (((File?) -> Unit) -> Unit)? = null,
+    onShowMessage: (String) -> Unit = {}
 ) {
+    val coroutineScope = rememberCoroutineScope()
     var search by remember { mutableStateOf("") }
     var dateFilter by remember { mutableStateOf("Toutes") }
     var typeFilter by remember { mutableStateOf("Tous") }
@@ -252,54 +258,59 @@ fun InvoicesScreen(
                         }
                         Button(
                             onClick = {
-                                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                                val fileName = "CASACERAM_Factures_$stamp.json"
-                                val jsonArray = JSONArray()
-                                invoices.forEach { inv ->
-                                    val obj = JSONObject().apply {
-                                        put("id", inv.id)
-                                        put("reference", inv.reference)
-                                        put("date", inv.date)
-                                        put("vendeur", inv.vendeur)
-                                        put("clientNom", inv.client.nom)
-                                        put("clientTel", inv.client.tel)
-                                        put("destination", inv.destination)
-                                        put("totalBrut", inv.totalBrut)
-                                        put("remise", inv.remise)
-                                        put("totalNet", inv.totalNet)
-                                        put("montantPaye", inv.montantPaye)
-                                        put("modePaiement", inv.modePaiement)
-                                        put("isDevis", inv.isDevis)
-                                        put("isAvoir", inv.isAvoir)
-                                        val artsArr = JSONArray()
-                                        inv.articles.forEach { art ->
-                                            artsArr.put(JSONObject().apply {
-                                                put("name", art.name)
-                                                put("dimension", art.dimension)
-                                                put("usine", art.usine)
-                                                put("cartons", art.cartons)
-                                                put("pieces", art.pieces)
-                                                put("m2Total", art.m2Total)
-                                                put("sousTotal", art.sousTotal)
-                                            })
+                                coroutineScope.launch {
+                                    val cacheFile = withContext(Dispatchers.IO) {
+                                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                        val fileName = "CASACERAM_Factures_$stamp.json"
+                                        val jsonArray = JSONArray()
+                                        invoices.forEach { inv ->
+                                            val obj = JSONObject().apply {
+                                                put("id", inv.id)
+                                                put("reference", inv.reference)
+                                                put("date", inv.date)
+                                                put("vendeur", inv.vendeur)
+                                                put("clientNom", inv.client.nom)
+                                                put("clientTel", inv.client.tel)
+                                                put("destination", inv.destination)
+                                                put("totalBrut", inv.totalBrut)
+                                                put("remise", inv.remise)
+                                                put("totalNet", inv.totalNet)
+                                                put("montantPaye", inv.montantPaye)
+                                                put("modePaiement", inv.modePaiement)
+                                                put("isDevis", inv.isDevis)
+                                                put("isAvoir", inv.isAvoir)
+                                                val artsArr = JSONArray()
+                                                inv.articles.forEach { art ->
+                                                    artsArr.put(JSONObject().apply {
+                                                        put("name", art.name)
+                                                        put("dimension", art.dimension)
+                                                        put("usine", art.usine)
+                                                        put("cartons", art.cartons)
+                                                        put("pieces", art.pieces)
+                                                        put("m2Total", art.m2Total)
+                                                        put("sousTotal", art.sousTotal)
+                                                    })
+                                                }
+                                                put("articles", artsArr)
+                                            }
+                                            jsonArray.put(obj)
                                         }
-                                        put("articles", artsArr)
+                                        val f = File(context.cacheDir, fileName).apply {
+                                            writeText(jsonArray.toString(2), Charsets.UTF_8)
+                                        }
+                                        DailyClosingReportEngine.saveFileToPublicDownloads(context, f, "application/json")
+                                        f
                                     }
-                                    jsonArray.put(obj)
+                                    onRecordBackupDone()
+                                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/json"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "Sauvegarde Factures CASACERAM")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Sauvegarder / Partager Factures"))
                                 }
-                                val cacheFile = File(context.cacheDir, fileName).apply {
-                                    writeText(jsonArray.toString(2), Charsets.UTF_8)
-                                }
-                                DailyClosingReportEngine.saveFileToPublicDownloads(context, cacheFile, "application/json")
-                                onRecordBackupDone()
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, "Sauvegarde Factures CASACERAM")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(Intent.createChooser(sendIntent, "Sauvegarder / Partager Factures"))
                             },
                             modifier = Modifier.height(34.dp).testTag("invoices_backup_btn"),
                             shape = RoundedCornerShape(8.dp),
@@ -606,6 +617,29 @@ fun InvoicesScreen(
                                             Spacer(modifier = Modifier.width(3.dp))
                                             Text("Voir", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, maxLines = 1)
                                         }
+                                        Button(
+                                            onClick = {
+                                                coroutineScope.launch {
+                                                    val pdf = withContext(Dispatchers.IO) {
+                                                        DailyArchivePdfManager.archiveInvoicePdf(context, inv, storeInfo)
+                                                    }
+                                                    if (pdf != null) {
+                                                        onShowMessage("PDF #${inv.reference} enregistré dans Téléchargements/CASACERAM")
+                                                        DailyArchivePdfManager.openOrSharePdf(context, pdf)
+                                                    } else {
+                                                        onShowMessage("Erreur génération PDF #${inv.reference}")
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .testTag("invoice_pdf_dl_btn_${inv.id}"),
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark),
+                                            contentPadding = PaddingValues(horizontal = 7.dp)
+                                        ) {
+                                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Télécharger PDF facture", modifier = Modifier.size(14.dp))
+                                        }
                                         if (canEdit && !inv.isAvoir) {
                                             Button(
                                                 onClick = { onEditInvoice(inv) },
@@ -614,7 +648,7 @@ fun InvoicesScreen(
                                                     .testTag("invoice_edit_btn_${inv.id}"),
                                                 shape = RoundedCornerShape(8.dp),
                                                 colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold),
-                                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                                contentPadding = PaddingValues(horizontal = 7.dp)
                                             ) {
                                                 Icon(Icons.Default.Edit, contentDescription = "Modifier facture", modifier = Modifier.size(14.dp))
                                             }
@@ -977,6 +1011,36 @@ fun InvoicesScreen(
                         }
                     }
 
+                    Button(
+                        onClick = {
+                            coroutineScope.launch {
+                                val targetDay = if (dateFilter == "Hier") yesterdayPrefix else todayPrefix
+                                val file = withContext(Dispatchers.IO) {
+                                    DailyArchivePdfManager.generateAllInvoicesForDayPdf(
+                                        context = context,
+                                        day = targetDay,
+                                        invoices = invoices,
+                                        storeInfo = storeInfo
+                                    )
+                                }
+                                refreshKey++
+                                if (file != null) {
+                                    onShowMessage("Factures du $targetDay enregistrées en PDF dans Téléchargements/CASACERAM")
+                                    DailyArchivePdfManager.openOrSharePdf(context, file)
+                                } else {
+                                    onShowMessage("Erreur génération PDF des factures du jour")
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(46.dp).testTag("download_all_day_invoices_pdf_btn"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Télécharger Toutes les Factures du Jour (PDF)", fontWeight = FontWeight.Black)
+                    }
+
                     if (onGenerateDailySoldesPdf != null) {
                         Button(
                             onClick = {
@@ -987,7 +1051,7 @@ fun InvoicesScreen(
                                     }
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("generate_etat_soldes_pdf_btn"),
+                            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("generate_etat_soldes_pdf_btn"),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
                         ) {

@@ -1,0 +1,266 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  ALL_TABS,
+  SELLER_TABS,
+  DEFAULT_CUSTOMERS,
+  isClientComptoir,
+  isPlinthe8x45,
+  TileCalculatorMath,
+  computeSaleCommitPlan,
+  computeDeleteInvoicePlan,
+} from "./js/pos-domain.js";
+import { mergeLanSyncState } from "./js/lan-sync.js";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_INVOICE_TEMPLATE,
+  INVOICE_TEMPLATE_PRESETS,
+  SAMPLE_PREVIEW_INVOICE,
+  normalizeInvoiceTemplate,
+  renderCustomInvoiceSheetHtml,
+  buildCustomPrintableDocumentHtml,
+} from "./js/invoice-template.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+test("Principal 4 clients & Zero Stock tab configured on PC Web", () => {
+  assert.ok(ALL_TABS.includes("zero_stock"));
+  assert.ok(SELLER_TABS.includes("zero_stock"));
+  assert.ok(DEFAULT_CUSTOMERS.some((c) => c.nom === "Showroom Ihab" && c.isFavorite));
+  assert.ok(DEFAULT_CUSTOMERS.some((c) => c.nom === "Showroom Zohir" && c.isFavorite));
+  assert.ok(DEFAULT_CUSTOMERS.some((c) => c.nom.includes("REV") && c.isFavorite));
+});
+
+test("Plinthe 8/45 and 9/45 sold by carton, SITC 15/60 = 1m2/crt", () => {
+  assert.equal(isPlinthe8x45("8/45"), true);
+  assert.equal(isPlinthe8x45("9/45"), true);
+  assert.equal(isPlinthe8x45("8/60"), false);
+  const sitc = TileCalculatorMath.calculateCartItemTotals(5, 0, 1.0, 11, 1900, 0);
+  assert.equal(sitc.m2Total, 5);
+  assert.equal(sitc.sousTotal, 9500);
+});
+
+test("Client Comptoir credit shows on own invoice, never links customer or carries over balance", () => {
+  assert.equal(isClientComptoir("Client Comptoir"), true);
+  assert.equal(isClientComptoir("Showroom Ihab", "c_showroom_ihab"), false);
+
+  const products = [
+    { id: "p1", name: "Arbero Bleu", dimension: "60/60", usine: "BCRAM", m2Carton: 1.44, pcs: 4, prix: 1500, stock: 1 },
+  ];
+  const cart = [
+    {
+      id: "ci1",
+      productId: "p1",
+      name: "Arbero Bleu",
+      dimension: "60/60",
+      usine: "BCRAM",
+      cartons: 3,
+      pieces: 0,
+      m2Carton: 1.44,
+      pcs: 4,
+      m2Total: 4.32,
+      prixUnitaire: 1500,
+      prixPiece: 0,
+      sousTotal: 6480,
+      isSoldByPiece: false,
+    },
+  ];
+
+  // Sale 1: Client Comptoir pays only 4000 DA -> 2480 DA credit shown on invoice, NO customer created/updated
+  const plan1 = computeSaleCommitPlan({
+    cart,
+    freeLines: [],
+    products,
+    customers: DEFAULT_CUSTOMERS,
+    client: { id: null, nom: "Client Comptoir", tel: "" },
+    remise: 0,
+    montantPaye: 4000,
+    modePaiement: "Espèces",
+    notes: "",
+    sellerName: "Kader",
+    magasin: "Depot",
+    editingInvoice: null,
+  });
+  assert.equal(plan1.invoice.resteAPayer, 2480);
+  assert.equal(plan1.invoice.statut, "Partiel");
+  assert.equal(plan1.createdCustomer, null);
+  assert.equal(plan1.updatedCustomer, null);
+
+  // Sale 2: Registered client Showroom Ihab DOES accumulate running debt
+  const plan2 = computeSaleCommitPlan({
+    cart,
+    freeLines: [],
+    products,
+    customers: DEFAULT_CUSTOMERS,
+    client: { id: "c_showroom_ihab", nom: "Showroom Ihab", tel: "" },
+    remise: 0,
+    montantPaye: 2000,
+    modePaiement: "Espèces",
+    notes: "",
+    sellerName: "Kader",
+    magasin: "Depot",
+    editingInvoice: null,
+  });
+  assert.equal(plan2.updatedCustomer?.id, "c_showroom_ihab");
+  assert.equal(plan2.updatedCustomer?.dette, 4480);
+
+  // Modifying a previously Paid invoice to Credit updates statut and resteAPayer properly
+  const paidInv = {
+    ...plan2.invoice,
+    montantPaye: 6480,
+    resteAPayer: 0,
+    statut: "Payé",
+  };
+  const editToCredit = computeSaleCommitPlan({
+    cart,
+    freeLines: [],
+    products,
+    customers: DEFAULT_CUSTOMERS,
+    client: { id: "c_showroom_ihab", nom: "Showroom Ihab", tel: "" },
+    remise: 0,
+    montantPaye: 0,
+    modePaiement: "À Terme",
+    notes: "",
+    sellerName: "Kader",
+    magasin: "Depot",
+    editingInvoice: paidInv,
+  });
+  assert.equal(editToCredit.invoice.statut, "Crédit");
+  assert.equal(editToCredit.invoice.resteAPayer, 6480);
+
+  // Deleting invoice restores stock and reverses debt for registered client
+  const delPlan = computeDeleteInvoicePlan({
+    invoice: plan2.invoice,
+    customers: [plan2.updatedCustomer],
+  });
+  assert.equal(delPlan.updatedCustomer?.dette, 0);
+});
+
+test("LAN sync merges zeroStockProductIds, prevents duplicate products, and clamps stock >= 0", () => {
+  const local = {
+    products: [{ id: "p1", name: "Arbero", dimension: "60/60", usine: "BCRAM", stock: 2 }],
+    invoices: [],
+    customers: [],
+    suppliers: [],
+    supplierMovements: [],
+    caisseMovements: [],
+    zeroStockProductIds: ["p1"],
+  };
+  const remote = {
+    products: [
+      { id: "p1", name: "Arbero", dimension: "60/60", usine: "BCRAM", stock: 0 },
+      { id: "p2", name: "Nova Blanc", dimension: "45/45", usine: "NOVA", stock: 10 },
+    ],
+    invoices: [],
+    customers: [],
+    suppliers: [],
+    supplierMovements: [],
+    caisseMovements: [],
+    zeroStockProductIds: ["p2"],
+  };
+  const merged = mergeLanSyncState(local, remote);
+  assert.equal(merged.products.length, 2);
+  assert.ok(merged.zeroStockProductIds.includes("p1"));
+  assert.ok(merged.zeroStockProductIds.includes("p2"));
+  assert.ok(merged.products.every((p) => p.stock >= 0));
+});
+
+test("Custom Invoice Template Engine normalizes presets, transforms, rotations, and notes", () => {
+  const clamped = normalizeInvoiceTemplate({
+    paperSize: "A5",
+    orientation: "landscape",
+    logoOffsetX: 999,
+    logoRotation: -999,
+    numberRotation: 45,
+    accentColor: "not-a-color",
+  });
+  assert.equal(clamped.paperSize, "A5");
+  assert.equal(clamped.orientation, "landscape");
+  assert.equal(clamped.logoOffsetX, 180);
+  assert.equal(clamped.logoRotation, -180);
+  assert.equal(clamped.numberRotation, 45);
+  assert.equal(clamped.accentColor, "#111827");
+
+  for (const preset of Object.values(INVOICE_TEMPLATE_PRESETS)) {
+    const norm = normalizeInvoiceTemplate({ ...DEFAULT_INVOICE_TEMPLATE, ...preset.patch });
+    assert.ok(["A4", "A5"].includes(norm.paperSize));
+    assert.ok(["portrait", "landscape"].includes(norm.orientation));
+  }
+
+  const customTpl = normalizeInvoiceTemplate({
+    ...DEFAULT_INVOICE_TEMPLATE,
+    paperSize: "A5",
+    orientation: "landscape",
+    logoPlacement: "right",
+    logoSizePx: 88,
+    logoOffsetX: 12,
+    logoOffsetY: -6,
+    logoRotation: 15,
+    numberPlacement: "top-left",
+    numberLabel: "BON DE LIVRAISON",
+    numberPrefix: "N° ",
+    numberStyle: "badge",
+    numberRotation: -10,
+    footerNote: "Marchandise ni reprise ni échangée.",
+    watermarkText: "ORIGINAL",
+    colShowM2Carton: false,
+  });
+
+  const interactiveHtml = renderCustomInvoiceSheetHtml({
+    invoice: SAMPLE_PREVIEW_INVOICE,
+    storeInfo: { nom: "CASACERAM", tel: "0676754124" },
+    template: customTpl,
+    prePrintNote: "Livraison urgente avant 17h <test>",
+    interactive: true,
+    selectedBlock: "logo",
+  });
+  assert.ok(interactiveHtml.includes('data-tpl-block="logo"'));
+  assert.ok(interactiveHtml.includes("tpl-selected"));
+  assert.ok(interactiveHtml.includes("translate(12mm, -6mm) rotate(15deg)"));
+  assert.ok(interactiveHtml.includes("rotate(-10deg)"));
+  assert.ok(interactiveHtml.includes("BON DE LIVRAISON N° CRM-261201-001"));
+  assert.ok(interactiveHtml.includes("Marchandise ni reprise ni échangée."));
+  assert.ok(interactiveHtml.includes("Livraison urgente avant 17h &lt;test&gt;"));
+  assert.ok(interactiveHtml.includes("ORIGINAL"));
+  assert.ok(!interactiveHtml.includes("m²/crt"));
+
+  const printableDoc = buildCustomPrintableDocumentHtml({
+    invoice: SAMPLE_PREVIEW_INVOICE,
+    storeInfo: { nom: "CASACERAM" },
+    template: customTpl,
+    printMode: "bon_depot",
+    prePrintNote: "Remettre au chauffeur",
+    autoPrint: false,
+  });
+  assert.ok(printableDoc.includes("@page { size: A5 landscape; margin: 0; }"));
+  assert.ok(printableDoc.includes("BON DÉPÔT"));
+  assert.ok(printableDoc.includes("Remettre au chauffeur"));
+  assert.ok(!printableDoc.includes("window.print();},180"));
+});
+
+test("PC Web & Electron Desktop offline-first and keyboard-focus safety invariants", () => {
+  const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const appJs = fs.readFileSync(path.join(__dirname, "js", "app.js"), "utf8");
+  const mainJs = fs.readFileSync(path.join(__dirname, "..", "pc-desktop", "main.js"), "utf8");
+
+  // No external CDN dependencies that can freeze/black-screen offline startup
+  assert.ok(!indexHtml.includes("fonts.googleapis.com"), "index.html must not load Google Fonts CDN");
+  assert.ok(!indexHtml.includes("gstatic.com"), "index.html must not reference gstatic.com");
+  assert.ok(!appJs.includes('from "./firebase-sync.js"'), "app.js must not statically import online firebase-sync.js");
+  assert.ok(!appJs.includes("gstatic.com"), "app.js must not reference gstatic.com");
+  assert.ok(!appJs.includes("api.qrserver.com"), "app.js must not depend on external qrserver API");
+
+  // No native confirm() calls that break Windows Electron keyboard input focus
+  const strippedComments = appJs.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  assert.ok(!/\b(?:window\.)?confirm\s*\(/.test(strippedComments), "app.js must use custom showConfirmDialog instead of native confirm()");
+
+  // Electron desktop main.js exposes native PDF/Print, Edit menu, and both LAN gateway fields
+  assert.ok(mainJs.includes("desktop:saveHtmlPdf"));
+  assert.ok(mainJs.includes("desktop:printHtml"));
+  assert.ok(mainJs.includes("desktop:saveInvoiceTemplate"));
+  assert.ok(mainJs.includes("Édition"));
+  assert.ok(mainJs.includes("gateways") && mainJs.includes("gatewayCandidates:"));
+});
+

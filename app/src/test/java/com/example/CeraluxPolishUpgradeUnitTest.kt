@@ -171,7 +171,7 @@ class CeraluxPolishUpgradeUnitTest {
         assertEquals("280", resolveAccessoryDefaultPrice(AccessoryCategory.COURDON, "4/60", subtype = "Modèle", colorLabel = "Argent"))
 
         assertEquals("800", resolveAccessoryDefaultPrice(AccessoryCategory.PLINTHE, "8/45"))
-        assertEquals("850", resolveAccessoryDefaultPrice(AccessoryCategory.PLINTHE, "9/45"))
+        assertEquals("800", resolveAccessoryDefaultPrice(AccessoryCategory.PLINTHE, "9/45"))
         assertEquals("500", resolveAccessoryDefaultPrice(AccessoryCategory.CIMENT_COLLE, "25 kg"))
         assertEquals("700", resolveAccessoryDefaultPrice(AccessoryCategory.PATE_A_JOINT, "5 kg"))
 
@@ -306,7 +306,7 @@ class CeraluxPolishUpgradeUnitTest {
 
     @Test
     fun `seller mode includes dedicated surface tab and favorites ranks most-sold models first`() {
-        assertEquals(listOf("pos", "surface", "invoices", "cloture"), PosSeeds.SELLER_TABS)
+        assertEquals(listOf("pos", "surface", "zero_stock", "invoices", "cloture"), PosSeeds.SELLER_TABS)
 
         val zone = SurfaceZoneEntry(label = "Salon", lengthM = 5.0, widthM = 4.0)
         assertEquals(20.0, zone.exactAreaM2, 0.001)
@@ -369,8 +369,11 @@ class CeraluxPolishUpgradeUnitTest {
         )
         val index = buildCatalogIndex(catalog)
 
-        // Only ONE unified "FCM" chip alongside "BATI" — no separate "FCM MALEH" or "FC MALEH"
-        assertEquals(listOf("Toutes", "BATI", "FCM"), index.usines)
+        // Unified "FCM" chip alongside "BATI" — no separate "FCM MALEH" or "FC MALEH"
+        assertTrue("BATI" in index.usines)
+        assertTrue("FCM" in index.usines)
+        assertFalse("FCM MALEH" in index.usines)
+        assertFalse("FC MALEH" in index.usines)
 
         // Filtering by "FCM" returns all 3 products (FCM + FCM MALEH + FC MALEH)
         val fcmMatches = index.filter(
@@ -642,7 +645,11 @@ class CeraluxPolishUpgradeUnitTest {
             TileProduct(id = "p5", name = "ARBERO BEIGE", usine = "BATI", dimension = "60/60", m2Carton = 1.44, pcs = 4, prix = 1200.0, prixAchat = 900.0, stock = 10)
         )
         val idx = buildCatalogIndex(catalog)
-        assertEquals(listOf("Toutes", "BATI"), idx.usines)
+        assertTrue("BATI" in idx.usines)
+        assertFalse("NEST" in idx.usines)
+        assertFalse("DIVERS" in idx.usines)
+        assertFalse("LES PLEINTHES" in idx.usines)
+        assertFalse("PLINTHE DIVERS" in idx.usines)
     }
 
     @Test

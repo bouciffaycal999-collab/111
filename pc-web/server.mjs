@@ -83,6 +83,65 @@ const server = http.createServer((req, res) => {
     });
   }
 
+  // API: Auto-archive every issued daily invoice into data/archives/YYYY-MM-DD/Facture_REF.html
+  if (pathname === "/api/archive-invoice" && req.method === "POST") {
+    let bytes = 0;
+    const chunks = [];
+    let aborted = false;
+    req.on("data", (chunk) => {
+      bytes += chunk.length;
+      if (bytes > 4 * 1024 * 1024) {
+        aborted = true;
+        sendJson(res, 413, { ok: false, error: "Archive payload too large" });
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (aborted) return;
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const day = String(body.day || new Date().toISOString().slice(0, 10)).replace(/[^0-9-]/g, "").slice(0, 10) || new Date().toISOString().slice(0, 10);
+        const safeName = String(body.fileName || "Facture.html").replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80);
+        const html = String(body.html || "");
+        if (!html) return sendJson(res, 400, { ok: false, error: "Missing html" });
+        const dayDir = path.join(DATA_DIR, "archives", day);
+        fs.mkdirSync(dayDir, { recursive: true });
+        const dest = path.join(dayDir, safeName);
+        fs.writeFileSync(dest, html, "utf8");
+        return sendJson(res, 200, { ok: true, relativePath: `${day}/${safeName}`, savedPath: dest });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err?.message || "Invalid archive payload" });
+      }
+    });
+    return;
+  }
+
+  // API: List archived daily invoice files stored on PC
+  if (pathname === "/api/archives" && req.method === "GET") {
+    try {
+      const rootArch = path.join(DATA_DIR, "archives");
+      const list = [];
+      if (fs.existsSync(rootArch)) {
+        for (const dayEntry of fs.readdirSync(rootArch).sort().reverse()) {
+          const dayPath = path.join(rootArch, dayEntry);
+          if (!fs.statSync(dayPath).isDirectory()) continue;
+          for (const fname of fs.readdirSync(dayPath)) {
+            const full = path.join(dayPath, fname);
+            const st = fs.statSync(full);
+            if (st.isFile()) {
+              list.push({ day: dayEntry, fileName: fname, relativePath: `${dayEntry}/${fname}`, sizeBytes: st.size, mtimeMs: st.mtimeMs });
+            }
+          }
+        }
+      }
+      return sendJson(res, 200, { ok: true, files: list });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: err?.message || "Read failed" });
+    }
+  }
+
   // API: Persistent local DB for Web / LAN browsers
   if (pathname === "/api/local-db") {
     if (req.method === "GET") {

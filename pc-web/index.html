@@ -3,27 +3,38 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CASACERAM POS Pro — Tableau de Bord Universel</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet" />
+  <title>CASACERAM POS Pro — Logiciel Showroom &amp; Dépôt</title>
+  <link rel="icon" type="image/png" href="./assets/casaceram-logo.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div id="file-protocol-warning" class="app-boot-splash" style="display:none">
+  <div id="boot-loading-splash" class="app-boot-splash" style="position:fixed;inset:0;z-index:500">
+    <div class="card" style="max-width:420px;width:100%;text-align:center;padding:28px 24px">
+      <div style="display:flex;justify-content:center;margin-bottom:14px">
+        <div class="brand-mark" style="width:64px;height:64px;border-radius:14px;padding:4px">
+          <img src="./assets/casaceram-logo.png" alt="CASACERAM" style="width:100%;height:100%;object-fit:contain" onerror="this.style.display='none'" />
+        </div>
+      </div>
+      <div class="brand-title" style="font-size:20px;margin-bottom:4px">CASACERAM POS Pro</div>
+      <div style="font-size:13px;color:var(--ink-muted);margin-bottom:14px">Démarrage du logiciel en cours...</div>
+      <div id="boot-error-box" style="display:none;margin-top:12px;padding:12px;border-radius:10px;background:rgba(244,63,94,0.14);border:1px solid rgba(244,63,94,0.5);text-align:left;font-size:12.5px;color:#fecdd3"></div>
+    </div>
+  </div>
+
+  <div id="file-protocol-warning" class="app-boot-splash" style="display:none;position:fixed;inset:0;z-index:510">
     <div class="card" style="max-width:540px;width:100%">
       <div class="topbar-brand" style="margin-bottom:14px">
-        <div class="brand-mark">CC</div>
+        <div class="brand-mark"><img src="./assets/casaceram-logo.png" alt="CASACERAM" style="width:100%;height:100%;object-fit:contain" /></div>
         <div>
           <div class="brand-title">CASACERAM POS Pro</div>
-          <div class="brand-sub">Compatible Web, Réseau Local (LAN) &amp; Application Bureau</div>
+          <div class="brand-sub">Compatible Web, Réseau Local (LAN) &amp; Logiciel Windows</div>
         </div>
       </div>
       <div class="alert-banner info" style="margin-bottom:12px">
-        <span>Lancez le serveur local ou ouvrez l'application bureau pour activer la sauvegarde automatique et la synchronisation Téléphone.</span>
+        <span>Lancez le serveur local ou ouvrez le logiciel Windows installé pour activer la sauvegarde automatique et la synchronisation Téléphone.</span>
       </div>
       <p style="color:var(--ink-secondary);margin-top:0">
-        Double-cliquez sur <strong><code>Start_Casaceram_Web_LAN.bat</code></strong> ou exécutez <code>node server.mjs</code> dans le dossier <code>pc-web</code>, puis ouvrez <strong class="mono" style="color:#00d29a">http://localhost:8173</strong>.
+        Double-cliquez sur <strong><code>Start_Casaceram_Web_LAN.bat</code></strong> ou exécutez <code>node server.mjs</code> dans le dossier <code>pc-web</code>, puis ouvrez <strong class="mono" style="color:#f0b429">http://localhost:8173</strong>.
       </p>
     </div>
   </div>
@@ -32,11 +43,42 @@
   <div id="modal-root"></div>
   <div id="drawer-root"></div>
   <div id="toast-root"></div>
+  <div id="confirm-root"></div>
 
   <script>
-    if (window.location.protocol === "file:") {
-      document.getElementById("file-protocol-warning").style.display = "grid";
-    }
+    (function () {
+      if (window.location.protocol === "file:" && !(window.casaceramDesktop && window.casaceramDesktop.isDesktop)) {
+        var warn = document.getElementById("file-protocol-warning");
+        if (warn) warn.style.display = "grid";
+      }
+      function showBootFailure(msg) {
+        var splash = document.getElementById("boot-loading-splash");
+        var box = document.getElementById("boot-error-box");
+        if (!box) return;
+        if (splash) splash.style.display = "grid";
+        box.style.display = "block";
+        box.innerHTML =
+          "<strong>Incident de démarrage détecté :</strong><br/>" +
+          String(msg || "Erreur inattendue").replace(/</g, "&lt;") +
+          '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button onclick="location.reload()" style="background:#f0b429;color:#080a0f;border:none;padding:7px 14px;border-radius:8px;font-weight:800;cursor:pointer">Recharger</button>' +
+          "</div>";
+      }
+      window.__casaceramHideSplash = function () {
+        var splash = document.getElementById("boot-loading-splash");
+        if (splash) splash.style.display = "none";
+      };
+      window.addEventListener("error", function (ev) {
+        if (!document.getElementById("app-root")?.innerHTML) {
+          showBootFailure(ev?.message || "Impossible de charger le module principal.");
+        }
+      });
+      window.addEventListener("unhandledrejection", function (ev) {
+        if (!document.getElementById("app-root")?.innerHTML) {
+          showBootFailure(ev?.reason?.message || String(ev?.reason || "Erreur promesse"));
+        }
+      });
+    })();
   </script>
   <script type="module" src="./js/app.js"></script>
 </body>

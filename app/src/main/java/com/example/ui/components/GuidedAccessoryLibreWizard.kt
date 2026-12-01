@@ -179,8 +179,8 @@ fun resolveAccessoryDefaultPrice(
 ): String {
     return when (category) {
         AccessoryCategory.PLINTHE -> when (normalizeDimensionKey(dimension)) {
-            "8/45" -> "800"
-            "9/45", "8/33" -> "120"
+            "8/45", "9/45" -> "800"
+            "8/33" -> "120"
             "8/60" -> "150"
             else -> "150"
         }

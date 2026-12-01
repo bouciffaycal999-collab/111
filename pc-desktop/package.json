@@ -1,9 +1,9 @@
 {
   "name": "casaceram-pos-desktop",
-  "version": "1.0.0",
-  "description": "Casaceram POS Pro — Tableau de Bord Bureau & Réseau Local (Vente, Stock, Factures A4, Clients, Caisse, Synchro Téléphone)",
+  "version": "2.0.0",
+  "description": "Casaceram POS Pro — Logiciel Complet Showroom & Dépôt Céramique (Vente, Stock, Factures PDF Personnalisables, Clients, Fournisseurs, Caisse, Synchro Téléphone LAN)",
   "main": "main.js",
-  "author": "Casaceram",
+  "author": "CASACERAM DDS FAI DECO",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
@@ -17,8 +17,8 @@
   },
   "build": {
     "appId": "com.casaceram.pos.desktop",
-    "productName": "Casaceram POS",
-    "copyright": "Copyright © Casaceram",
+    "productName": "Casaceram POS Pro",
+    "copyright": "Copyright © CASACERAM DDS FAI DECO",
     "directories": {
       "output": "dist",
       "buildResources": "assets"
@@ -48,10 +48,16 @@
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Casaceram POS",
+      "menuCategory": "Casaceram",
+      "shortcutName": "Casaceram POS Pro",
+      "uninstallDisplayName": "Casaceram POS Pro",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
       "artifactName": "Casaceram-PC-Setup.exe"
     },
     "portable": {
