@@ -19,6 +19,7 @@ import com.example.R
 import java.io.ByteArrayInputStream
 import com.example.data.model.CartItem
 import com.example.data.model.Invoice
+import com.example.data.model.InvoiceTemplateConfig
 import com.example.data.model.StoreInfo
 import com.example.data.model.PosSeeds
 import com.example.data.model.formatCartItemDesignation
@@ -38,9 +39,9 @@ object InvoicePdfGenerator {
     private const val LOGO_FILE_NAME = "store_logo.png"
 
     // Pure Black & White Eco-Ink Palette (maximum contrast, zero ink waste on thermal/laser A5/A4)
-    private val INK_BLACK = Color.BLACK
-    private val INK_DARK_GRAY = Color.parseColor("#222222")
-    private val INK_MUTED_GRAY = Color.parseColor("#444444")
+    private const val INK_BLACK = 0xFF000000.toInt()
+    private const val INK_DARK_GRAY = 0xFF222222.toInt()
+    private const val INK_MUTED_GRAY = 0xFF444444.toInt()
 
     fun getStoreLogoFile(context: Context): File {
         val dir = File(context.filesDir, LOGO_DIR_NAME).apply { mkdirs() }
@@ -229,6 +230,65 @@ object InvoicePdfGenerator {
         }
     }
 
+    private fun resolveTemplateTypeface(family: String, bold: Boolean = true): Typeface {
+        val base = when (family) {
+            "serif" -> Typeface.SERIF
+            "mono" -> Typeface.MONOSPACE
+            else -> Typeface.SANS_SERIF
+        }
+        return Typeface.create(base, if (bold) Typeface.BOLD else Typeface.NORMAL)
+    }
+
+    private fun resolveAccentColor(hex: String): Int =
+        runCatching { Color.parseColor(hex) }.getOrDefault(INK_BLACK)
+
+    private fun drawWatermarkOverlay(
+        canvas: Canvas,
+        pageWidth: Float,
+        pageHeight: Float,
+        template: InvoiceTemplateConfig
+    ) {
+        val wm = template.watermarkText.trim()
+        if (wm.isEmpty()) return
+        val accent = resolveAccentColor(template.accentColorHex)
+        val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accent
+            alpha = 26
+            typeface = resolveTemplateTypeface(template.fontFamily, bold = true)
+            textSize = (pageWidth * 0.11f).coerceIn(34f, 78f)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.save()
+        canvas.rotate(template.watermarkRotation.toFloat(), pageWidth / 2f, pageHeight / 2f)
+        canvas.drawText(wm.uppercase(), pageWidth / 2f, pageHeight / 2f + wmPaint.textSize * 0.35f, wmPaint)
+        canvas.restore()
+    }
+
+    fun resolvePageDimensions(
+        format: String,
+        template: InvoiceTemplateConfig,
+        overridePageWidthPt: Int? = null,
+        overridePageHeightPt: Int? = null
+    ): Pair<Int, Int> {
+        if (overridePageWidthPt != null && overridePageHeightPt != null) {
+            return overridePageWidthPt.coerceIn(300, 1200) to overridePageHeightPt.coerceIn(300, 1200)
+        }
+        val t = template.normalized()
+        val isA5 = format.equals("A5", ignoreCase = true) ||
+            format.equals("A5_LANDSCAPE", ignoreCase = true) ||
+            (format.equals("AUTO", ignoreCase = true) && t.paperFormat.equals("A5", ignoreCase = true)) ||
+            t.paperFormat.equals("A5", ignoreCase = true)
+        val isLandscape = format.equals("A5_LANDSCAPE", ignoreCase = true) ||
+            format.equals("A4_LANDSCAPE", ignoreCase = true) ||
+            t.orientation.equals("landscape", ignoreCase = true)
+        return when {
+            isA5 && isLandscape -> 595 to 420
+            isA5 -> 420 to 595
+            isLandscape -> 842 to 595
+            else -> 595 to 842
+        }
+    }
+
     fun generateAndSavePdf(
         context: Context,
         invoice: Invoice,
@@ -239,13 +299,16 @@ object InvoicePdfGenerator {
         hideDetails: Boolean = invoice.hideDetails,
         overridePageWidthPt: Int? = null,
         overridePageHeightPt: Int? = null,
-        overrideOutputFile: File? = null
+        overrideOutputFile: File? = null,
+        template: InvoiceTemplateConfig = InvoiceTemplateConfig(),
+        prePrintNote: String = ""
     ): File {
         if (overrideOutputFile == null) {
             pdfFileFactoryOverride?.let { overrideFn ->
                 return overrideFn(context, invoice, storeInfo, format, hideBain, hidePrices)
             }
         }
+        val tpl = template.normalized()
         val dir = File(context.filesDir, PDF_DIR_NAME).apply { mkdirs() }
         val safeRef = invoice.reference.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { invoice.id }
         val suffix = buildString {
@@ -254,14 +317,7 @@ object InvoicePdfGenerator {
         }
         val targetFile = overrideOutputFile ?: File(dir, "Facture_${safeRef}$suffix.pdf")
 
-        // Standard A4 Portrait (595 x 842 pt) by default, or exact printer MediaSize when provided
-        val (pageWidth, pageHeight) = when {
-            overridePageWidthPt != null && overridePageHeightPt != null ->
-                overridePageWidthPt.coerceIn(300, 1200) to overridePageHeightPt.coerceIn(300, 1200)
-            format.equals("A5_LANDSCAPE", ignoreCase = true) -> 595 to 420
-            format.equals("A5", ignoreCase = true) -> 420 to 595
-            else -> 595 to 842
-        }
+        val (pageWidth, pageHeight) = resolvePageDimensions(format, tpl, overridePageWidthPt, overridePageHeightPt)
         val isA5Page = pageWidth <= 460 || pageHeight <= 460
         val isShortLandscape = pageHeight <= 460
         val margin = if (isA5Page) 10f else 14f
@@ -274,6 +330,7 @@ object InvoicePdfGenerator {
                 val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create())
                 val canvas = page.canvas
                 canvas.drawColor(Color.WHITE)
+                drawWatermarkOverlay(canvas, pageWidth.toFloat(), pageHeight.toFloat(), tpl)
 
                 val headerH = when {
                     isShortLandscape -> 74f
@@ -343,7 +400,8 @@ object InvoicePdfGenerator {
                     invoice = invoice,
                     storeInfo = storeInfo,
                     logoBitmap = logoBitmap,
-                    hidePrices = hidePrices
+                    hidePrices = hidePrices,
+                    template = tpl
                 )
                 y = drawEcoBwTableHeader(
                     canvas = canvas,
@@ -355,6 +413,7 @@ object InvoicePdfGenerator {
                     hideDetails = hideDetails
                 )
 
+                val effectiveRowFontScale = (rowFontScale * tpl.fontScale).coerceIn(0.55f, 1.25f)
                 var rowIndex = 1
                 invoice.articles.forEach { item ->
                     y = drawEcoBwProductRow(
@@ -368,7 +427,7 @@ object InvoicePdfGenerator {
                         isA5 = isA5Page,
                         hidePrices = hidePrices,
                         hideDetails = hideDetails,
-                        fontScale = rowFontScale
+                        fontScale = effectiveRowFontScale
                     )
                 }
 
@@ -387,7 +446,7 @@ object InvoicePdfGenerator {
                         isA5 = isA5Page,
                         hidePrices = hidePrices,
                         hideDetails = hideDetails,
-                        fontScale = rowFontScale
+                        fontScale = effectiveRowFontScale
                     )
                 }
 
@@ -401,7 +460,9 @@ object InvoicePdfGenerator {
                     invoice = invoice,
                     storeInfo = storeInfo,
                     hidePrices = hidePrices,
-                    hideDetails = hideDetails
+                    hideDetails = hideDetails,
+                    template = tpl,
+                    prePrintNote = prePrintNote
                 )
 
                 canvas.restore()
@@ -429,14 +490,161 @@ object InvoicePdfGenerator {
         return targetFile
     }
 
+    /**
+     * Renders an exact pixel-for-pixel WYSIWYG Bitmap preview of the customized invoice
+     * (respecting A4/A5, Portrait/Landscape, Font, Rotations, Placement, Watermark, and Notes).
+     */
+    fun renderInvoicePreviewBitmap(
+        context: Context,
+        invoice: Invoice,
+        storeInfo: StoreInfo,
+        template: InvoiceTemplateConfig = InvoiceTemplateConfig(),
+        hidePrices: Boolean = invoice.hidePrices,
+        hideDetails: Boolean = invoice.hideDetails,
+        prePrintNote: String = "",
+        scale: Float = 1.65f
+    ): Bitmap {
+        val tpl = template.normalized()
+        val (pageWidthInt, pageHeightInt) = resolvePageDimensions("AUTO", tpl)
+        val pageWidth = pageWidthInt.toFloat()
+        val pageHeight = pageHeightInt.toFloat()
+        val isA5Page = pageWidthInt <= 460 || pageHeightInt <= 460
+        val isShortLandscape = pageHeightInt <= 460
+        val margin = if (isA5Page) 10f else 14f
+
+        val bmpW = (pageWidth * scale).toInt().coerceIn(320, 1800)
+        val bmpH = (pageHeight * scale).toInt().coerceIn(320, 2200)
+        val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+        canvas.scale(scale, scale)
+        drawWatermarkOverlay(canvas, pageWidth, pageHeight, tpl)
+
+        val headerH = when {
+            isShortLandscape -> 74f
+            isA5Page -> 84f
+            else -> 96f
+        }
+        val tableHeaderH = if (isA5Page) 21f else 24f
+        val footerBoxH = when {
+            isShortLandscape -> 58f
+            isA5Page -> 68f
+            else -> 78f
+        }
+        val totalRowUnits = (
+            invoice.articles.sumOf { item ->
+                if (item.cartons > 0 && item.pieces > 0 && !isPlinthe8x45(item.dimension)) 1.78 else 1.0
+            } + invoice.lignesLibres.size
+        ).toFloat().coerceAtLeast(1f)
+        val usableHeight = (pageHeight - margin * 2f).coerceAtLeast(240f)
+        val availableRowsHeight = (usableHeight - (headerH + 6f) - tableHeaderH - (6f + footerBoxH + 4f)).coerceAtLeast(48f)
+        val baseRowH = if (isShortLandscape) 20f else if (isA5Page) 21.5f else 23.5f
+        val minRowH = if (isA5Page) 12.2f else 13.4f
+        val (rowH, rowFontScale, fitScale) = when {
+            totalRowUnits * baseRowH <= availableRowsHeight -> Triple(baseRowH, 1.0f, 1.0f)
+            totalRowUnits * minRowH <= availableRowsHeight -> {
+                val r = (availableRowsHeight / totalRowUnits).coerceIn(minRowH, baseRowH)
+                Triple(r, (r / baseRowH).coerceIn(0.60f, 1.0f), 1.0f)
+            }
+            else -> {
+                val naturalH = (headerH + 6f) + tableHeaderH + (totalRowUnits * 14f) + (6f + footerBoxH + 4f)
+                Triple(14f, 0.64f, (usableHeight / naturalH).coerceIn(0.24f, 1.0f))
+            }
+        }
+        val effectiveRowFontScale = (rowFontScale * tpl.fontScale).coerceIn(0.55f, 1.25f)
+
+        canvas.save()
+        if (fitScale < 0.999f) {
+            val scaledW = pageWidth * fitScale
+            canvas.translate((pageWidth - scaledW) / 2f, margin * (1f - fitScale))
+            canvas.scale(fitScale, fitScale)
+        }
+
+        val logoBitmap = loadEcoInvoiceLogoBitmap(context)
+        var y = drawEcoBwHeader(
+            canvas = canvas,
+            pageWidth = pageWidth,
+            margin = margin,
+            isA5 = isA5Page,
+            isShortHeight = isShortLandscape,
+            invoice = invoice,
+            storeInfo = storeInfo,
+            logoBitmap = logoBitmap,
+            hidePrices = hidePrices,
+            template = tpl
+        )
+        y = drawEcoBwTableHeader(
+            canvas = canvas,
+            pageWidth = pageWidth,
+            margin = margin,
+            yStart = y,
+            isA5 = isA5Page,
+            hidePrices = hidePrices,
+            hideDetails = hideDetails
+        )
+        var rowIndex = 1
+        invoice.articles.forEach { item ->
+            y = drawEcoBwProductRow(
+                canvas = canvas,
+                pageWidth = pageWidth,
+                margin = margin,
+                yStart = y,
+                rowHeight = rowH,
+                rowNumber = rowIndex++,
+                item = item,
+                isA5 = isA5Page,
+                hidePrices = hidePrices,
+                hideDetails = hideDetails,
+                fontScale = effectiveRowFontScale
+            )
+        }
+        invoice.lignesLibres.forEach { line ->
+            y = drawEcoBwFreeLineRow(
+                canvas = canvas,
+                pageWidth = pageWidth,
+                margin = margin,
+                yStart = y,
+                rowHeight = rowH,
+                rowNumber = rowIndex++,
+                designation = line.designation,
+                qtyLabel = "${formatM2(line.quantite)} ${line.unite}",
+                pu = line.prixUnitaire,
+                total = line.sousTotal,
+                isA5 = isA5Page,
+                hidePrices = hidePrices,
+                hideDetails = hideDetails,
+                fontScale = effectiveRowFontScale
+            )
+        }
+        drawEcoBwFooter(
+            canvas = canvas,
+            pageWidth = pageWidth,
+            margin = margin,
+            yStart = y + 6f,
+            isA5 = isA5Page,
+            isShortHeight = isShortLandscape,
+            invoice = invoice,
+            storeInfo = storeInfo,
+            hidePrices = hidePrices,
+            hideDetails = hideDetails,
+            template = tpl,
+            prePrintNote = prePrintNote
+        )
+        canvas.restore()
+        return bitmap
+    }
+
     fun generateAndSaveInvoicePhotoPng(
         context: Context,
         invoice: Invoice,
         storeInfo: StoreInfo,
         hideBain: Boolean = true,
         hidePrices: Boolean = invoice.hidePrices,
-        hideDetails: Boolean = invoice.hideDetails
+        hideDetails: Boolean = invoice.hideDetails,
+        template: InvoiceTemplateConfig = InvoiceTemplateConfig(),
+        prePrintNote: String = ""
     ): File {
+        val tpl = template.normalized()
         val dir = File(context.filesDir, PHOTO_DIR_NAME).apply { mkdirs() }
         val safeRef = invoice.reference.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { invoice.id }
         val suffix = buildString {
@@ -446,7 +654,7 @@ object InvoicePdfGenerator {
         val targetFile = File(dir, "Facture_${safeRef}$suffix.png")
 
         val scale = 2.0f
-        val logicalWidth = 595f
+        val logicalWidth = if (tpl.orientation.equals("landscape", ignoreCase = true)) 740f else 595f
         val margin = 16f
         val rowH = 23f
         val headerEstimate = 108f
@@ -454,8 +662,8 @@ object InvoicePdfGenerator {
             if (item.cartons > 0 && item.pieces > 0 && !isPlinthe8x45(item.dimension)) 1.78 else 1.0
         }.toFloat() + invoice.lignesLibres.size
         val rowsEstimate = totalUnitsPng * rowH + 26f
-        val footerEstimate = 92f
-        val logicalHeight = (margin * 2 + headerEstimate + rowsEstimate + footerEstimate).coerceAtLeast(360f)
+        val footerEstimate = 104f
+        val logicalHeight = (margin * 2 + headerEstimate + rowsEstimate + footerEstimate).coerceAtLeast(380f)
 
         val bmpW = (logicalWidth * scale).toInt()
         val bmpH = (logicalHeight * scale).toInt()
@@ -463,6 +671,7 @@ object InvoicePdfGenerator {
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
         canvas.scale(scale, scale)
+        drawWatermarkOverlay(canvas, logicalWidth, logicalHeight, tpl)
 
         val logoBitmap = loadEcoInvoiceLogoBitmap(context)
         var y = drawEcoBwHeader(
@@ -474,7 +683,8 @@ object InvoicePdfGenerator {
             invoice = invoice,
             storeInfo = storeInfo,
             logoBitmap = logoBitmap,
-            hidePrices = hidePrices
+            hidePrices = hidePrices,
+            template = tpl
         )
         y = drawEcoBwTableHeader(
             canvas = canvas,
@@ -498,7 +708,8 @@ object InvoicePdfGenerator {
                 item = item,
                 isA5 = false,
                 hidePrices = hidePrices,
-                hideDetails = hideDetails
+                hideDetails = hideDetails,
+                fontScale = tpl.fontScale
             )
         }
         invoice.lignesLibres.forEach { line ->
@@ -515,7 +726,8 @@ object InvoicePdfGenerator {
                 total = line.sousTotal,
                 isA5 = false,
                 hidePrices = hidePrices,
-                hideDetails = hideDetails
+                hideDetails = hideDetails,
+                fontScale = tpl.fontScale
             )
         }
 
@@ -529,7 +741,9 @@ object InvoicePdfGenerator {
             invoice = invoice,
             storeInfo = storeInfo,
             hidePrices = hidePrices,
-            hideDetails = hideDetails
+            hideDetails = hideDetails,
+            template = tpl,
+            prePrintNote = prePrintNote
         )
 
         val usedPixelHeight = ((finalBottom + margin) * scale).toInt().coerceIn(400, bmpH)
@@ -555,21 +769,23 @@ object InvoicePdfGenerator {
         invoice: Invoice,
         storeInfo: StoreInfo,
         logoBitmap: Bitmap?,
-        hidePrices: Boolean
+        hidePrices: Boolean,
+        template: InvoiceTemplateConfig = InvoiceTemplateConfig()
     ): Float {
-        canvas.drawColor(Color.WHITE)
+        val tpl = template.normalized()
+        val accentColor = resolveAccentColor(tpl.accentColorHex)
         val top = margin
         val headerH = when {
-            isShortHeight -> 74f
-            isA5 -> 84f
-            else -> 96f
+            isShortHeight -> 76f
+            isA5 -> 86f
+            else -> 98f
         }
         val contentWidth = pageWidth - margin * 2f
         val clientBandH = if (isShortHeight) 18f else if (isA5) 20f else 22f
         val topSectionH = headerH - clientBandH
 
-        // 3-Zone Header: [Left 44%: Logo + Store Info] | [Center 34%: Doc Title / N° / Date / Vendeur / Statut] | [Top-Right 22%: WA & GPS QR Codes]
         val qrZoneW = when {
+            !tpl.showQrCodes -> 0f
             isShortHeight -> 92f
             isA5 -> 96f
             else -> 114f
@@ -579,12 +795,12 @@ object InvoicePdfGenerator {
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = INK_BLACK
-            strokeWidth = 1.3f
+            color = accentColor
+            strokeWidth = 1.35f
         }
         val thinBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = INK_BLACK
+            color = accentColor
             strokeWidth = 0.85f
         }
         val clientFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -602,125 +818,191 @@ object InvoicePdfGenerator {
         )
         canvas.drawLine(margin, top + topSectionH, pageWidth - margin, top + topSectionH, thinBorderPaint)
         canvas.drawLine(splitX, top + 4f, splitX, top + topSectionH - 4f, thinBorderPaint)
-        canvas.drawLine(qrZoneLeftX, top + 4f, qrZoneLeftX, top + topSectionH - 4f, thinBorderPaint)
+        if (tpl.showQrCodes) {
+            canvas.drawLine(qrZoneLeftX, top + 4f, qrZoneLeftX, top + topSectionH - 4f, thinBorderPaint)
+        }
 
-        val boldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val fs = tpl.fontScale
+        val boldTypeface = resolveTemplateTypeface(tpl.fontFamily, bold = true)
         val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 13.5f else 16.0f
-            color = INK_BLACK
+            textSize = (if (isA5) 13.5f else 16.0f) * fs
+            color = accentColor
+            textAlign = when (tpl.headerAlign) {
+                "center" -> Paint.Align.CENTER
+                "right" -> Paint.Align.RIGHT
+                else -> Paint.Align.LEFT
+            }
         }
         val boldSmallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 8.4f else 9.6f
+            textSize = (if (isA5) 8.4f else 9.6f) * fs
             color = INK_BLACK
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 7.8f else 8.8f
+            textSize = (if (isA5) 7.8f else 8.8f) * fs
             color = INK_DARK_GRAY
         }
         val docTypePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 10.2f else 11.8f
-            color = INK_BLACK
-            textAlign = Paint.Align.RIGHT
+            textSize = (if (isA5) 10.2f else 11.8f) * fs
+            color = if (tpl.numberStyle == "badge") Color.WHITE else accentColor
+            textAlign = when (tpl.numberPlacement) {
+                "left" -> Paint.Align.LEFT
+                "center" -> Paint.Align.CENTER
+                else -> Paint.Align.RIGHT
+            }
         }
 
-        // Left block: Minimalist white-bg Logo + CASACERAM Identity
-        var leftX = margin + 7f
-        if (logoBitmap != null) {
-            val logoBox = when {
-                isShortHeight -> 38f
-                isA5 -> 42f
-                else -> 50f
-            }
-            val ratio = minOf(logoBox / logoBitmap.width, logoBox / logoBitmap.height)
+        // Left block: Logo (with custom placement, size, offset, rotation) + CASACERAM Identity
+        val leftZoneW = splitX - margin - 12f
+        var textLeftX = margin + 7f
+        var textMaxW = (splitX - textLeftX - 6f).coerceAtLeast(70f)
+
+        if (tpl.logoVisible && logoBitmap != null) {
+            val baseLogoBox = tpl.logoSizeDp.toFloat().coerceIn(24f, topSectionH - 6f)
+            val ratio = minOf(baseLogoBox / logoBitmap.width.coerceAtLeast(1), baseLogoBox / logoBitmap.height.coerceAtLeast(1))
             val lw = logoBitmap.width * ratio
             val lh = logoBitmap.height * ratio
-            val ly = top + (topSectionH - lh) / 2f
-            canvas.drawBitmap(logoBitmap, null, RectF(leftX, ly, leftX + lw, ly + lh), null)
-            leftX += lw + 7f
+            val baseLx = when (tpl.logoPlacement) {
+                "center" -> margin + (leftZoneW - lw) / 2f + 6f
+                "right" -> splitX - lw - 7f
+                else -> margin + 7f
+            }
+            val lx = baseLx + tpl.logoOffsetX * 0.7f
+            val ly = top + (topSectionH - lh) / 2f + tpl.logoOffsetY * 0.7f
+            canvas.save()
+            if (tpl.logoRotation != 0) {
+                canvas.rotate(tpl.logoRotation.toFloat(), lx + lw / 2f, ly + lh / 2f)
+            }
+            canvas.drawBitmap(logoBitmap, null, RectF(lx, ly, lx + lw, ly + lh), Paint(Paint.FILTER_BITMAP_FLAG))
+            canvas.restore()
+
+            if (tpl.logoPlacement == "left") {
+                textLeftX = (margin + 7f + lw + 7f).coerceAtMost(splitX - 75f)
+                textMaxW = (splitX - textLeftX - 6f).coerceAtLeast(65f)
+            } else if (tpl.logoPlacement == "right") {
+                textMaxW = (splitX - lw - 14f - textLeftX).coerceAtLeast(65f)
+            }
         }
-        val leftMaxW = (splitX - leftX - 6f).coerceAtLeast(75f)
+
         val cleanAddress = storeInfo.adresse.replace(Regex("[\u0600-\u06FF]+"), "").replace(Regex("\\s+"), " ").trim()
             .ifBlank { "ZONE INDUSTRIELLE REMCHI" }
         val mainTel = storeInfo.tel.trim().ifBlank { "0676754124" }
         val secondTel = storeInfo.tel2.trim().takeIf { it.isNotBlank() && it != mainTel }
             ?: storeInfo.gerantWaPhone.trim().takeIf { it.isNotBlank() && it != mainTel }
             ?: "0674369056".takeIf { it != mainTel }
-
         val telLine = if (!secondTel.isNullOrBlank()) "Tél : $mainTel • $secondTel" else "Tél : $mainTel"
-        drawFittedText(canvas, storeInfo.nom.ifBlank { "CASACERAM" }.uppercase(), leftX, top + topSectionH * 0.34f, leftMaxW, brandPaint, minTextSize = 9.5f)
-        drawFittedText(canvas, cleanAddress, leftX, top + topSectionH * 0.60f, leftMaxW, bodyPaint, minTextSize = 6.8f)
-        drawFittedText(canvas, telLine, leftX, top + topSectionH * 0.84f, leftMaxW, boldSmallPaint, minTextSize = 7.0f)
 
-        // Middle-Right block: Clean right-aligned Document Metadata
-        val rightEdge = qrZoneLeftX - 7f
-        val rightMaxW = (rightEdge - splitX - 6f).coerceAtLeast(70f)
-        val docTitle = when {
-            invoice.isDevis -> "DEVIS / PROFORMA"
-            invoice.isAvoir -> "AVOIR / RETOUR"
-            hidePrices -> "BON DE LIVRAISON"
-            else -> "FACTURE"
+        val headerTextAnchorX = when (tpl.headerAlign) {
+            "center" -> textLeftX + textMaxW / 2f
+            "right" -> textLeftX + textMaxW
+            else -> textLeftX
         }
-        val rightBoldPaint = Paint(boldSmallPaint).apply { textAlign = Paint.Align.RIGHT }
-        val rightBodyPaint = Paint(bodyPaint).apply { textAlign = Paint.Align.RIGHT }
-        val rightLines = buildList {
-            add(docTitle to docTypePaint)
-            add("N° ${invoice.reference}" to rightBoldPaint)
-            add("Date : ${invoice.date.take(10)} • ${invoice.magasin}" to rightBodyPaint)
-            val sellerLine = if (invoice.vendeurTel.isNotBlank()) {
-                "Vendeur : ${invoice.vendeur} (${invoice.vendeurTel})"
-            } else {
-                "Vendeur : ${invoice.vendeur}"
+        val alignedBody = Paint(bodyPaint).apply { textAlign = brandPaint.textAlign }
+        val alignedBoldSmall = Paint(boldSmallPaint).apply { textAlign = brandPaint.textAlign }
+
+        canvas.save()
+        if (tpl.headerRotation != 0) {
+            canvas.rotate(tpl.headerRotation.toFloat(), textLeftX + textMaxW / 2f, top + topSectionH / 2f)
+        }
+        drawFittedText(canvas, storeInfo.nom.ifBlank { "CASACERAM" }.uppercase(), headerTextAnchorX, top + topSectionH * 0.34f, textMaxW, brandPaint, minTextSize = 9.0f)
+        drawFittedText(canvas, cleanAddress, headerTextAnchorX, top + topSectionH * 0.60f, textMaxW, alignedBody, minTextSize = 6.6f)
+        drawFittedText(canvas, telLine, headerTextAnchorX, top + topSectionH * 0.84f, textMaxW, alignedBoldSmall, minTextSize = 6.8f)
+        canvas.restore()
+
+        // Middle-Right block: Customizable Document Number / Title (style, placement, rotation)
+        if (tpl.numberVisible) {
+            val rightZoneLeft = splitX + 5f
+            val rightZoneRight = qrZoneLeftX - 5f
+            val rightZoneW = (rightZoneRight - rightZoneLeft).coerceAtLeast(70f)
+            val numAnchorX = when (tpl.numberPlacement) {
+                "left" -> rightZoneLeft + 3f
+                "center" -> (rightZoneLeft + rightZoneRight) / 2f
+                else -> rightZoneRight - 3f
             }
-            add(sellerLine to rightBodyPaint)
-            val statusText = if (hidePrices) "MODE : SANS PRIX" else "STATUT : ${invoice.statut.uppercase()}"
-            add(statusText to rightBoldPaint)
-        }
-        val stepR = (topSectionH - 6f) / rightLines.size.toFloat()
-        rightLines.forEachIndexed { idx, (txt, paint) ->
-            val ry = top + 4f + stepR * (idx + 0.82f)
-            drawFittedText(canvas, txt, rightEdge, ry, rightMaxW, paint, minTextSize = 6.8f)
+            val docTitle = when {
+                invoice.isDevis -> "DEVIS / PROFORMA"
+                invoice.isAvoir -> "AVOIR / RETOUR"
+                hidePrices -> "BON DE LIVRAISON"
+                else -> tpl.numberLabel.ifBlank { "FACTURE" }.uppercase()
+            }
+            val numAlign = docTypePaint.textAlign
+            val numBoldPaint = Paint(boldSmallPaint).apply { textAlign = numAlign }
+            val numBodyPaint = Paint(bodyPaint).apply { textAlign = numAlign }
+
+            canvas.save()
+            if (tpl.numberRotation != 0) {
+                canvas.rotate(tpl.numberRotation.toFloat(), (rightZoneLeft + rightZoneRight) / 2f, top + topSectionH / 2f)
+            }
+            if (tpl.numberStyle == "badge") {
+                val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = accentColor }
+                canvas.drawRoundRect(RectF(rightZoneLeft, top + 4f, rightZoneRight, top + 20f), 4f, 4f, badgeFill)
+            } else if (tpl.numberStyle == "boxed") {
+                val boxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = accentColor; strokeWidth = 1.0f }
+                canvas.drawRoundRect(RectF(rightZoneLeft, top + 3f, rightZoneRight, top + topSectionH - 3f), 4f, 4f, boxStroke)
+            }
+
+            val rightLines = buildList {
+                add(docTitle to docTypePaint)
+                add("N° ${invoice.reference}" to numBoldPaint)
+                add("Date : ${invoice.date.take(10)} • ${invoice.magasin}" to numBodyPaint)
+                val sellerLine = if (invoice.vendeurTel.isNotBlank()) {
+                    "Vendeur : ${invoice.vendeur} (${invoice.vendeurTel})"
+                } else {
+                    "Vendeur : ${invoice.vendeur}"
+                }
+                add(sellerLine to numBodyPaint)
+                val statusText = if (hidePrices) "MODE : SANS PRIX" else "STATUT : ${invoice.statut.uppercase()}"
+                add(statusText to numBoldPaint)
+            }
+            val stepR = (topSectionH - 6f) / rightLines.size.toFloat()
+            rightLines.forEachIndexed { idx, (txt, paint) ->
+                val ry = top + 4f + stepR * (idx + 0.82f)
+                drawFittedText(canvas, txt, numAnchorX, ry, rightZoneW - 6f, paint, minTextSize = 6.5f)
+            }
+            canvas.restore()
         }
 
-        // Far Top-Right Corner: Side-by-Side Scannable QR Codes (WhatsApp + Dépôt GPS)
-        val qrCrispPaint = Paint().apply {
-            isFilterBitmap = false
-            isAntiAlias = false
-        }
-        val qrLblPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = boldTypeface
-            textSize = if (isA5 || isShortHeight) 6.4f else 7.2f
-            color = INK_BLACK
-            textAlign = Paint.Align.CENTER
-        }
-        val qrPad = 4f
-        val qrInnerGap = 4f
-        val maxSideByW = (qrZoneW - qrPad * 2f - qrInnerGap) / 2f
-        val maxSideByH = (topSectionH - 15f).coerceAtLeast(28f)
-        val qrSide = minOf(maxSideByW, maxSideByH)
-        val totalQrRowW = qrSide * 2f + qrInnerGap
-        val qrStartX = qrZoneLeftX + (qrZoneW - totalQrRowW) / 2f
-        val qrTopY = top + ((topSectionH - (qrSide + 9f)) / 2f).coerceAtLeast(3f)
+        // Far Top-Right Corner: Optional Scannable QR Codes (WhatsApp + Dépôt GPS)
+        if (tpl.showQrCodes && qrZoneW > 0f) {
+            val qrCrispPaint = Paint().apply {
+                isFilterBitmap = false
+                isAntiAlias = false
+            }
+            val qrLblPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = boldTypeface
+                textSize = if (isA5 || isShortHeight) 6.4f else 7.2f
+                color = INK_BLACK
+                textAlign = Paint.Align.CENTER
+            }
+            val qrPad = 4f
+            val qrInnerGap = 4f
+            val maxSideByW = (qrZoneW - qrPad * 2f - qrInnerGap) / 2f
+            val maxSideByH = (topSectionH - 15f).coerceAtLeast(28f)
+            val qrSide = minOf(maxSideByW, maxSideByH)
+            val totalQrRowW = qrSide * 2f + qrInnerGap
+            val qrStartX = qrZoneLeftX + (qrZoneW - totalQrRowW) / 2f
+            val qrTopY = top + ((topSectionH - (qrSide + 9f)) / 2f).coerceAtLeast(3f)
 
-        val waPhone = storeInfo.whatsappQrPhone.ifBlank { mainTel }
-        val waQr = QrCodeGenerator.generateQrBitmap(QrCodeGenerator.buildWhatsAppQrUrl(waPhone), sizePx = 320)
-        if (waQr != null && !waQr.isRecycled) {
-            canvas.drawBitmap(waQr, null, RectF(qrStartX, qrTopY, qrStartX + qrSide, qrTopY + qrSide), qrCrispPaint)
-        }
-        canvas.drawText("WHATSAPP", qrStartX + qrSide / 2f, qrTopY + qrSide + 7.5f, qrLblPaint)
+            val waPhone = storeInfo.whatsappQrPhone.ifBlank { mainTel }
+            val waQr = QrCodeGenerator.generateQrBitmap(QrCodeGenerator.buildWhatsAppQrUrl(waPhone), sizePx = 320)
+            if (waQr != null && !waQr.isRecycled) {
+                canvas.drawBitmap(waQr, null, RectF(qrStartX, qrTopY, qrStartX + qrSide, qrTopY + qrSide), qrCrispPaint)
+            }
+            canvas.drawText("WHATSAPP", qrStartX + qrSide / 2f, qrTopY + qrSide + 7.5f, qrLblPaint)
 
-        val depotQrX = qrStartX + qrSide + qrInnerGap
-        val depotQr = QrCodeGenerator.generateQrBitmap(
-            QrCodeGenerator.buildDepotLocationQrUrl(storeInfo.depotLocationUrl.ifBlank { PosSeeds.DEFAULT_DEPOT_LOCATION_URL }),
-            sizePx = 320
-        )
-        if (depotQr != null && !depotQr.isRecycled) {
-            canvas.drawBitmap(depotQr, null, RectF(depotQrX, qrTopY, depotQrX + qrSide, qrTopY + qrSide), qrCrispPaint)
+            val depotQrX = qrStartX + qrSide + qrInnerGap
+            val depotQr = QrCodeGenerator.generateQrBitmap(
+                QrCodeGenerator.buildDepotLocationQrUrl(storeInfo.depotLocationUrl.ifBlank { PosSeeds.DEFAULT_DEPOT_LOCATION_URL }),
+                sizePx = 320
+            )
+            if (depotQr != null && !depotQr.isRecycled) {
+                canvas.drawBitmap(depotQr, null, RectF(depotQrX, qrTopY, depotQrX + qrSide, qrTopY + qrSide), qrCrispPaint)
+            }
+            canvas.drawText("DÉPÔT GPS", depotQrX + qrSide / 2f, qrTopY + qrSide + 7.5f, qrLblPaint)
         }
-        canvas.drawText("DÉPÔT GPS", depotQrX + qrSide / 2f, qrTopY + qrSide + 7.5f, qrLblPaint)
 
         // Bottom full-width Client & Destination Band
         val clientStr = buildString {
@@ -729,9 +1011,9 @@ object InvoicePdfGenerator {
         }
         val destStr = "Destination : ${invoice.destination.trim().ifBlank { "____________" }}"
         val clientY = top + topSectionH + clientBandH * 0.70f
-        drawFittedText(canvas, clientStr, margin + 8f, clientY, contentWidth * 0.56f, boldSmallPaint, minTextSize = 7.4f)
+        drawFittedText(canvas, clientStr, margin + 8f, clientY, contentWidth * 0.56f, boldSmallPaint, minTextSize = 7.2f)
         val rightDestPaint = Paint(boldSmallPaint).apply { textAlign = Paint.Align.RIGHT }
-        drawFittedText(canvas, destStr, pageWidth - margin - 8f, clientY, contentWidth * 0.40f, rightDestPaint, minTextSize = 7.2f)
+        drawFittedText(canvas, destStr, pageWidth - margin - 8f, clientY, contentWidth * 0.40f, rightDestPaint, minTextSize = 7.0f)
 
         return top + headerH + 6f
     }
@@ -1094,19 +1376,17 @@ object InvoicePdfGenerator {
         invoice: Invoice,
         storeInfo: StoreInfo,
         hidePrices: Boolean,
-        hideDetails: Boolean
+        hideDetails: Boolean,
+        template: InvoiceTemplateConfig = InvoiceTemplateConfig(),
+        prePrintNote: String = ""
     ): Float {
+        val tpl = template.normalized()
+        val accentColor = resolveAccentColor(tpl.accentColorHex)
         val contentWidth = pageWidth - margin * 2f
         val notesTotalsH = when {
-            isShortHeight -> 56f
-            isA5 -> 66f
-            else -> 76f
-        }
-        val qrGap = if (isA5 || isShortHeight) 5f else 6f
-        val qrBarH = when {
-            isShortHeight -> 44f
-            isA5 -> 50f
-            else -> 58f
+            isShortHeight -> 60f
+            isA5 -> 72f
+            else -> 82f
         }
         val gap = 6f
         val leftW = contentWidth * 0.48f
@@ -1115,71 +1395,71 @@ object InvoicePdfGenerator {
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = INK_BLACK
-            strokeWidth = 1.2f
-        }
-        val thinBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = INK_BLACK
-            strokeWidth = 0.85f
+            color = accentColor
+            strokeWidth = 1.25f
         }
         val dashedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = INK_BLACK
+            color = accentColor
             strokeWidth = 0.95f
             pathEffect = DashPathEffect(floatArrayOf(4f, 3f), 0f)
         }
         canvas.drawRoundRect(leftRect, 4f, 4f, dashedPaint)
         canvas.drawRoundRect(rightRect, 4f, 4f, borderPaint)
 
-        val boldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val fs = tpl.fontScale
+        val boldTypeface = resolveTemplateTypeface(tpl.fontFamily, bold = true)
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 9.6f else 11.0f
-            color = INK_BLACK
+            textSize = (if (isA5) 9.4f else 10.6f) * fs
+            color = accentColor
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 8.9f else 10.2f
+            textSize = (if (isA5) 8.4f else 9.6f) * fs
             color = INK_BLACK
         }
         val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = boldTypeface
-            textSize = if (isA5) 7.8f else 8.8f
+            textSize = (if (isA5) 7.4f else 8.4f) * fs
             color = INK_DARK_GRAY
         }
 
-        // Row 1 Left: Notes & Signature
+        // Row 1 Left: Combined Notes (invoice note + prePrintNote + saved template footerNote) & Signature
         val lx = margin + 7f
-        canvas.drawText("Notes :", lx, yStart + 13f, titlePaint)
-        if (invoice.notes.isNotBlank()) {
-            val line1 = invoice.notes.take(36)
-            val line2 = invoice.notes.drop(36).take(36)
-            drawFittedText(canvas, line1, lx, yStart + 26f, leftW - 14f, bodyPaint, minTextSize = 7.2f)
-            if (line2.isNotBlank()) {
-                drawFittedText(canvas, line2, lx, yStart + 37f, leftW - 14f, bodyPaint, minTextSize = 7.2f)
+        canvas.drawText("Notes :", lx, yStart + 12f, titlePaint)
+        val noteLines = listOf(
+            invoice.notes.trim(),
+            prePrintNote.trim(),
+            tpl.footerNote.trim()
+        ).filter { it.isNotBlank() }
+        var ny = yStart + 24f
+        noteLines.take(3).forEach { noteText ->
+            drawFittedText(canvas, noteText.take(54), lx, ny, leftW - 14f, smallPaint, minTextSize = 6.6f)
+            ny += 10.5f
+        }
+        if (tpl.showSignatures) {
+            val sigLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                color = INK_DARK_GRAY
+                strokeWidth = 0.85f
             }
+            canvas.drawLine(lx, yStart + notesTotalsH - 15f, leftRect.right - 8f, yStart + notesTotalsH - 15f, sigLinePaint)
+            canvas.drawText("Signature / Cachet", lx, yStart + notesTotalsH - 4.5f, smallPaint)
         }
-        val sigLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = INK_DARK_GRAY
-            strokeWidth = 0.85f
-        }
-        canvas.drawLine(lx, yStart + notesTotalsH - 16f, leftRect.right - 8f, yStart + notesTotalsH - 16f, sigLinePaint)
-        canvas.drawText("Signature / Cachet", lx, yStart + notesTotalsH - 5f, smallPaint)
 
         // Row 1 Right: Totals & Payment
         val rx = pageWidth - margin - 7f
         val rightMaxW = rightRect.width() - 14f
         if (hidePrices) {
-            val rightHeader = Paint(titlePaint).apply { textAlign = Paint.Align.RIGHT; textSize = if (isA5) 11.0f else 12.6f }
+            val rightHeader = Paint(titlePaint).apply { textAlign = Paint.Align.RIGHT; textSize = (if (isA5) 11.0f else 12.6f) * fs }
             val rightSub = Paint(bodyPaint).apply { textAlign = Paint.Align.RIGHT }
             canvas.drawText("BON DE LIVRAISON", rx, yStart + (notesTotalsH * 0.42f), rightHeader)
-            drawFittedText(canvas, "Mode : ${invoice.modePaiement}", rx, yStart + (notesTotalsH * 0.70f), rightMaxW, rightSub, minTextSize = 7.8f)
+            drawFittedText(canvas, "Mode : ${invoice.modePaiement}", rx, yStart + (notesTotalsH * 0.70f), rightMaxW, rightSub, minTextSize = 7.6f)
         } else {
             val rightBold = Paint(bodyPaint).apply { textAlign = Paint.Align.RIGHT }
             val rightTotal = Paint(titlePaint).apply {
-                textSize = if (isA5) 11.2f else 13.0f
+                textSize = (if (isA5) 11.0f else 12.8f) * fs
                 textAlign = Paint.Align.RIGHT
             }
             val lines = buildList {
@@ -1193,11 +1473,10 @@ object InvoicePdfGenerator {
             val stepY = (notesTotalsH - 8f) / lines.size.toFloat()
             lines.forEachIndexed { idx, (label, paint) ->
                 val ty = yStart + 4f + stepY * (idx + 0.78f)
-                drawFittedText(canvas, label, rx, ty, rightMaxW, paint, minTextSize = 7.8f)
+                drawFittedText(canvas, label, rx, ty, rightMaxW, paint, minTextSize = 7.4f)
             }
         }
 
-        // QR codes now live in the top-right header corner, freeing vertical space at the bottom!
         return yStart + notesTotalsH + 4f
     }
 

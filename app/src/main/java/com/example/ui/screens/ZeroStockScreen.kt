@@ -209,7 +209,8 @@ fun ZeroStockScreen(
                                     ZeroStockPhotoGenerator.sharePngToWhatsApp(
                                         context = context,
                                         file = result.shareFile,
-                                        count = zeroProducts.size
+                                        count = zeroProducts.size,
+                                        fallbackUri = result.mediaStoreUri
                                     )
                                 } catch (e: Exception) {
                                     onShowMessage("Erreur génération photo : ${e.message ?: "inconnue"}")

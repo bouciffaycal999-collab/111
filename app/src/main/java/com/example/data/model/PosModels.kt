@@ -181,7 +181,9 @@ data class VersementReceipt(
     val ancienSolde: Double,
     val nouveauSolde: Double,
     val settledInvoiceRefs: List<String>,
-    val auteur: String
+    val auteur: String,
+    val operationType: String = "versement", // "versement" | "dette"
+    val motif: String = ""
 )
 
 data class Customer(
@@ -350,7 +352,9 @@ data class AppSettings(
     val deviceSellerPhone: String = "",
     val enforcePriceFloor: Boolean = false,
     val minMarginPercent: Double = 0.0,
-    val maxSellerDiscountPercent: Double = 10.0
+    val maxSellerDiscountPercent: Double = 10.0,
+    val invoiceTemplate: InvoiceTemplateConfig = InvoiceTemplateConfig(),
+    val ticketTemplate: TicketTemplateConfig = TicketTemplateConfig()
 )
 
 fun resolveFloorUnitPrice(prixAchat: Double, minMarginPercent: Double = 0.0): Double {

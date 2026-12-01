@@ -12,6 +12,7 @@ import com.example.data.model.AppSettings
 import com.example.data.model.CaisseMovement
 import com.example.data.model.CartItem
 import com.example.data.model.Customer
+import com.example.data.model.CustomerMovement
 import com.example.data.model.DailyCaisseCount
 import com.example.data.model.DepotNotification
 import com.example.data.model.FactoryDimPackaging
@@ -56,6 +57,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToLong
 
 data class LanSyncMergeSummary(
     val updatedProducts: Int = 0,
@@ -161,6 +163,7 @@ class PosRepository(
         private const val KV_LAN_APPLIED_STOCK_EVENTS = "lan_sync_applied_stock_events_v1"
         private const val KV_ZERO_STOCK_IDS = "zero_stock_product_ids_v1"
         private const val KV_SEED_PRINCIPAL_CLIENTS_V1 = "seed_principal_clients_v1"
+        private const val KV_CUSTOMER_MOVEMENTS = "customer_movements_v1"
     }
 
     val productsFlow: Flow<List<TileProduct>> =
@@ -302,6 +305,21 @@ class PosRepository(
         val arr = JSONArray()
         ids.filter { it.isNotBlank() }.sorted().forEach { arr.put(it) }
         dao.putKv(AppKvEntity(KV_ZERO_STOCK_IDS, arr.toString()))
+    }
+
+    val customerMovementsFlow: Flow<List<CustomerMovement>> =
+        dao.observeKv(KV_CUSTOMER_MOVEMENTS).map { kv ->
+            CustomerMovement.listFromJson(kv?.jsonValue)
+        }.flowOn(Dispatchers.Default).distinctUntilChanged()
+
+    suspend fun getCustomerMovementsSnapshot(): List<CustomerMovement> = withContext(Dispatchers.IO) {
+        CustomerMovement.listFromJson(dao.getKv(KV_CUSTOMER_MOVEMENTS)?.jsonValue)
+    }
+
+    private suspend fun appendCustomerMovement(mov: CustomerMovement) {
+        val current = CustomerMovement.listFromJson(dao.getKv(KV_CUSTOMER_MOVEMENTS)?.jsonValue).toMutableList()
+        current.add(0, mov)
+        dao.putKv(AppKvEntity(KV_CUSTOMER_MOVEMENTS, CustomerMovement.listToJson(current)))
     }
 
     private fun parseStringSetJson(raw: String?): Set<String> {
@@ -1707,25 +1725,29 @@ class PosRepository(
     suspend fun payCustomerDebt(
         customerId: String,
         amount: Double,
-        author: String
+        author: String,
+        note: String = ""
     ): Pair<Customer, CaisseMovement>? {
-        val result = payCustomerDebtWithReceipt(customerId, amount, author) ?: return null
+        val result = payCustomerDebtWithReceipt(customerId, amount, author, note) ?: return null
         return result.first to result.second
     }
 
     suspend fun payCustomerDebtWithReceipt(
         customerId: String,
         amount: Double,
-        author: String
+        author: String,
+        note: String = ""
     ): Triple<Customer, CaisseMovement, VersementReceipt>? = withContext(Dispatchers.IO) {
         if (amount <= 0) return@withContext null
         var updatedCust: Customer? = null
         var caisseMov: CaisseMovement? = null
         var receipt: VersementReceipt? = null
+        var custMov: CustomerMovement? = null
+        val cleanNote = note.trim()
         db.withTransaction {
             val cust = dao.getCustomersSnapshot().find { it.id == customerId } ?: return@withTransaction
             val ancienSolde = cust.dette
-            val nextDette = (cust.dette - amount).coerceAtLeast(0.0)
+            val nextDette = ((ancienSolde - amount) * 100.0).roundToLong() / 100.0
             val nextCust = cust.copy(dette = nextDette)
             dao.upsertCustomer(nextCust)
 
@@ -1734,7 +1756,12 @@ class PosRepository(
             val settledRefs = mutableListOf<String>()
             val unpaidInvoices = dao.getInvoicesSnapshot()
                 .map { it.toModel() }
-                .filter { it.isRealSale && it.client.id == customerId && it.resteAPayer > 0.01 }
+                .filter { inv ->
+                    inv.isRealSale && inv.resteAPayer > 0.01 && (
+                        inv.client.id == customerId ||
+                            (inv.client.id.isNullOrBlank() && inv.client.nom.equals(cust.nom, ignoreCase = true))
+                        )
+                }
                 .sortedBy { it.date }
             for (inv in unpaidInvoices) {
                 if (remaining <= 0.01) break
@@ -1754,11 +1781,13 @@ class PosRepository(
             }
 
             val refSummary = if (settledRefs.isNotEmpty()) " (${settledRefs.joinToString(", ")})" else ""
+            val noteSuffix = if (cleanNote.isNotBlank()) " — $cleanNote" else ""
+            val nowStr = nowIso()
             val mov = CaisseMovement(
                 id = "caisse_${System.currentTimeMillis()}_${shortId()}",
-                date = nowIso(),
+                date = nowStr,
                 type = "entree",
-                motif = "Versement crédit client - ${cust.nom}$refSummary",
+                motif = "Versement crédit client - ${cust.nom}$refSummary$noteSuffix",
                 montant = amount,
                 auteur = author,
                 referenceFacture = settledRefs.firstOrNull()
@@ -1766,22 +1795,39 @@ class PosRepository(
             dao.insertCaisseMovement(mov.toEntity())
             updatedCust = nextCust.toModel()
             caisseMov = mov
+            custMov = CustomerMovement(
+                id = "cmov_${System.currentTimeMillis()}_${shortId()}",
+                customerId = cust.id,
+                date = nowStr,
+                type = "versement",
+                montant = amount,
+                ancienSolde = ancienSolde,
+                nouveauSolde = nextDette,
+                motif = cleanNote.ifBlank { "Versement client$refSummary" },
+                auteur = author
+            )
             receipt = VersementReceipt(
                 id = "vers_${System.currentTimeMillis()}_${shortId()}",
                 customerId = cust.id,
                 customerName = cust.nom,
                 customerTel = cust.tel,
-                date = nowIso(),
+                date = nowStr,
                 montant = amount,
                 ancienSolde = ancienSolde,
                 nouveauSolde = nextDette,
                 settledInvoiceRefs = settledRefs,
-                auteur = author
+                auteur = author,
+                operationType = "versement",
+                motif = cleanNote
             )
         }
         val c = updatedCust
         val m = caisseMov
         val r = receipt
+        val cm = custMov
+        if (cm != null) {
+            appendCustomerMovement(cm)
+        }
         if (c != null) {
             markCustomersTouchedLocked(listOf(c.id))
             bumpSyncRevision()
@@ -1803,6 +1849,64 @@ class PosRepository(
             }
             Triple(c, m, r)
         } else null
+    }
+
+    suspend fun addCustomerDebtWithReceipt(
+        customerId: String,
+        amount: Double,
+        author: String,
+        note: String = ""
+    ): Pair<Customer, VersementReceipt>? = withContext(Dispatchers.IO) {
+        if (amount <= 0) return@withContext null
+        var updatedCust: Customer? = null
+        var receipt: VersementReceipt? = null
+        var custMov: CustomerMovement? = null
+        val cleanNote = note.trim()
+        val nowStr = nowIso()
+        db.withTransaction {
+            val cust = dao.getCustomersSnapshot().find { it.id == customerId } ?: return@withTransaction
+            val ancienSolde = cust.dette
+            val nextDette = ((ancienSolde + amount) * 100.0).roundToLong() / 100.0
+            val nextCust = cust.copy(dette = nextDette)
+            dao.upsertCustomer(nextCust)
+            updatedCust = nextCust.toModel()
+            custMov = CustomerMovement(
+                id = "cmov_${System.currentTimeMillis()}_${shortId()}",
+                customerId = cust.id,
+                date = nowStr,
+                type = "dette",
+                montant = amount,
+                ancienSolde = ancienSolde,
+                nouveauSolde = nextDette,
+                motif = cleanNote.ifBlank { "Ajout dette / crédit client" },
+                auteur = author
+            )
+            receipt = VersementReceipt(
+                id = "dette_${System.currentTimeMillis()}_${shortId()}",
+                customerId = cust.id,
+                customerName = cust.nom,
+                customerTel = cust.tel,
+                date = nowStr,
+                montant = amount,
+                ancienSolde = ancienSolde,
+                nouveauSolde = nextDette,
+                settledInvoiceRefs = emptyList(),
+                auteur = author,
+                operationType = "dette",
+                motif = cleanNote
+            )
+        }
+        val c = updatedCust
+        val r = receipt
+        val cm = custMov
+        if (cm != null) {
+            appendCustomerMovement(cm)
+        }
+        if (c != null) {
+            markCustomersTouchedLocked(listOf(c.id))
+            bumpSyncRevision()
+        }
+        if (c != null && r != null) c to r else null
     }
 
     suspend fun generateDailyEtatDesSoldesPdfNow(): java.io.File? = withContext(Dispatchers.IO) {

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
@@ -115,6 +116,7 @@ import com.example.data.model.formatM2
 import com.example.data.model.toDzWhatsAppDigits
 import com.example.util.QrCodeGenerator
 import com.example.ui.components.ClearableOutlinedTextField
+import com.example.ui.components.DocumentStudioDialog
 import com.example.ui.components.InvoicePdfGenerator
 import com.example.ui.components.NonImeNumericKeypad
 import com.example.ui.components.NumericDisplayField
@@ -215,6 +217,8 @@ fun SettingsScreen(
     var pendingSpreadsheetImport by remember { mutableStateOf<SpreadsheetImportResult?>(null) }
     var spreadsheetFeedback by remember { mutableStateOf<String?>(null) }
     var showClearCatalogConfirm by remember { mutableStateOf(false) }
+    var showDocumentStudio by remember { mutableStateOf(false) }
+    var documentStudioTab by remember { mutableIntStateOf(0) }
     var isSharingApk by remember { mutableStateOf(false) }
     var shareApkError by remember { mutableStateOf<String?>(null) }
 
@@ -620,6 +624,110 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            // Éditeur Visuel Facture / Bon de Livraison & Ticket de Caisse
+            ElevatedCard(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.elevatedCardColors(containerColor = Slate900),
+                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
+            ) {
+                val invCfg = settings.invoiceTemplate.normalized()
+                val tktCfg = settings.ticketTemplate.normalized()
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Palette, contentDescription = null, tint = BannerGold, modifier = Modifier.size(22.dp))
+                        Text(
+                            "Éditeur Visuel Facture & Ticket de Caisse",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = BannerGold,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                    Text(
+                        "Personnalisez le format (A4/A5), l'orientation, la police, la position et la rotation du logo ou du numéro, le filigrane, les notes et le style élégant du ticket de caisse.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Slate850,
+                        border = BorderStroke(1.dp, Slate700),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Facture active : ${invCfg.paperFormat} ${if (invCfg.orientation == "landscape") "Paysage" else "Portrait"} • Police ${invCfg.fontFamily.uppercase()} • Logo ${invCfg.logoRotation}°",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Amber300,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Ticket actif : ${tktCfg.paperWidthMm}mm • Style ${tktCfg.stylePreset.replaceFirstChar { it.uppercase() }} • Police ${tktCfg.fontFamily.uppercase()}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Cyan300,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                documentStudioTab = 0
+                                showDocumentStudio = true
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_open_invoice_studio_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold)
+                        ) {
+                            Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Modèle Facture", fontWeight = FontWeight.Black)
+                        }
+                        Button(
+                            onClick = {
+                                documentStudioTab = 1
+                                showDocumentStudio = true
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_open_ticket_studio_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan500, contentColor = OnGold)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Style Ticket", fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+            }
+
+            if (showDocumentStudio) {
+                DocumentStudioDialog(
+                    initialInvoiceTemplate = settings.invoiceTemplate,
+                    initialTicketTemplate = settings.ticketTemplate,
+                    storeInfo = storeInfo,
+                    initialTab = documentStudioTab,
+                    onSave = { nextInv, nextTkt ->
+                        onSaveSettings(
+                            settings.copy(
+                                printFormat = nextInv.paperFormat,
+                                invoiceTemplate = nextInv.normalized(),
+                                ticketTemplate = nextTkt.normalized()
+                            )
+                        )
+                        showDocumentStudio = false
+                    },
+                    onDismiss = { showDocumentStudio = false }
+                )
             }
 
             // Vendeur configuré sur ce téléphone

@@ -14,12 +14,14 @@ import com.example.data.model.FreeLineItem
 import com.example.data.model.HeldCart
 import com.example.data.model.Invoice
 import com.example.data.model.InvoiceClient
+import com.example.data.model.InvoiceTemplateConfig
 import com.example.data.model.PosSeeds
 import com.example.data.model.RolePolicy
 import com.example.data.model.StaffUser
 import com.example.data.model.StoreInfo
 import com.example.data.model.Supplier
 import com.example.data.model.SupplierMovement
+import com.example.data.model.TicketTemplateConfig
 import com.example.data.model.TileProduct
 import com.example.data.model.WaRecipient
 import org.json.JSONArray
@@ -687,6 +689,8 @@ object PosJsonMapper {
         put("enforcePriceFloor", s.enforcePriceFloor)
         put("minMarginPercent", s.minMarginPercent)
         put("maxSellerDiscountPercent", s.maxSellerDiscountPercent)
+        put("invoiceTemplate", s.invoiceTemplate.toJsonObject())
+        put("ticketTemplate", s.ticketTemplate.toJsonObject())
     }.toString()
 
     fun jsonToSettings(json: String, fallback: AppSettings): AppSettings {
@@ -703,7 +707,9 @@ object PosJsonMapper {
             deviceSellerPhone = o.optString("deviceSellerPhone", fallback.deviceSellerPhone),
             enforcePriceFloor = o.optBoolean("enforcePriceFloor", fallback.enforcePriceFloor),
             minMarginPercent = o.optDouble("minMarginPercent", fallback.minMarginPercent),
-            maxSellerDiscountPercent = o.optDouble("maxSellerDiscountPercent", fallback.maxSellerDiscountPercent)
+            maxSellerDiscountPercent = o.optDouble("maxSellerDiscountPercent", fallback.maxSellerDiscountPercent),
+            invoiceTemplate = InvoiceTemplateConfig.fromJsonObject(o.optJSONObject("invoiceTemplate")),
+            ticketTemplate = TicketTemplateConfig.fromJsonObject(o.optJSONObject("ticketTemplate"))
         )
     }
 }

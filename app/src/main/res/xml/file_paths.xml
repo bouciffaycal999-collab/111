@@ -51,4 +51,10 @@
     <external-files-path
         name="casaceram_archives"
         path="Documents/Casaceram_Archives/" />
+    <external-files-path
+        name="ext_files_root"
+        path="." />
+    <external-cache-path
+        name="ext_cache_root"
+        path="." />
 </paths>

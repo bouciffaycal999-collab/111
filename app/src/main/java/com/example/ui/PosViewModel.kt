@@ -10,6 +10,7 @@ import com.example.data.model.CaisseMovement
 import com.example.data.model.CartItem
 import com.example.data.model.CatalogIndex
 import com.example.data.model.Customer
+import com.example.data.model.CustomerMovement
 import com.example.data.model.DailyCaisseCount
 import com.example.data.model.DepotNotification
 import com.example.data.model.EffectivePermissions
@@ -32,6 +33,7 @@ import com.example.data.model.TileProduct
 import com.example.data.model.VersementReceipt
 import com.example.data.model.buildCatalogIndex
 import com.example.data.model.computeTopFavoriteProducts
+import com.example.data.model.formatDa
 import com.example.data.model.isPriceBelowFloor
 import com.example.data.model.resolveFloorUnitPrice
 import com.example.data.remote.CloudSyncUiState
@@ -132,7 +134,8 @@ data class PosUiState(
     val topFavoriteProducts: List<TileProduct> = emptyList(),
     val lastBackupTimestampMs: Long = 0L,
     val factoryDimPackaging: Map<String, FactoryDimPackaging> = emptyMap(),
-    val zeroStockIds: Set<String> = emptySet()
+    val zeroStockIds: Set<String> = emptySet(),
+    val customerMovements: List<CustomerMovement> = emptyList()
 ) {
     val isBackupOverdue: Boolean
         get() = totalInvoiceCount > 0 && (
@@ -395,9 +398,10 @@ class PosViewModel(
 
     private val auxFlagsFlow = combine(
         repository.importedCategoryMapFlow,
-        repository.zeroStockIdsFlow
-    ) { importedCategoryMap, zeroStockIds ->
-        importedCategoryMap to zeroStockIds
+        repository.zeroStockIdsFlow,
+        repository.customerMovementsFlow
+    ) { importedCategoryMap, zeroStockIds, customerMovements ->
+        Triple(importedCategoryMap, zeroStockIds, customerMovements)
     }
 
     private val statusAndNavFlow = combine(
@@ -406,8 +410,8 @@ class PosViewModel(
         networkOnlineState,
         auxFlagsFlow,
         repository.heldCartsFlow
-    ) { rolePolicies, nav, isNetworkAvailable, (importedCategoryMap, zeroStockIds), heldCarts ->
-        StatusNavBundle(rolePolicies, nav, isNetworkAvailable, importedCategoryMap, heldCarts, zeroStockIds)
+    ) { rolePolicies, nav, isNetworkAvailable, (importedCategoryMap, zeroStockIds, customerMovements), heldCarts ->
+        StatusNavBundle(rolePolicies, nav, isNetworkAvailable, importedCategoryMap, heldCarts, zeroStockIds, customerMovements)
     }
 
     val uiState: StateFlow<PosUiState> = combine(
@@ -485,7 +489,8 @@ class PosViewModel(
             topFavoriteProducts = core.favorites,
             lastBackupTimestampMs = session.lastBackupTs,
             factoryDimPackaging = session.factoryDimPackaging,
-            zeroStockIds = statusBundle.zeroStockIds
+            zeroStockIds = statusBundle.zeroStockIds,
+            customerMovements = statusBundle.customerMovements
         )
     }
         .flowOn(Dispatchers.Default)
@@ -2104,16 +2109,32 @@ class PosViewModel(
         }
     }
 
-    fun payCustomerDebt(customerId: String, amount: Double) {
+    fun payCustomerDebt(customerId: String, amount: Double, note: String = "") {
         val author = uiState.value.currentUser?.name ?: "Gérant"
         viewModelScope.launch {
-            val res = repository.payCustomerDebtWithReceipt(customerId, amount, author)
+            val res = repository.payCustomerDebtWithReceipt(customerId, amount, author, note)
             if (res != null) {
                 val (cust, _, receipt) = res
                 navState.update {
                     it.copy(
                         lastVersementReceipt = receipt,
                         statusMessage = "Versement encaissé — Reçu prêt pour ${cust.nom}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun addCustomerDebt(customerId: String, amount: Double, note: String = "") {
+        val author = uiState.value.currentUser?.name ?: "Gérant"
+        viewModelScope.launch {
+            val res = repository.addCustomerDebtWithReceipt(customerId, amount, author, note)
+            if (res != null) {
+                val (cust, receipt) = res
+                navState.update {
+                    it.copy(
+                        lastVersementReceipt = receipt,
+                        statusMessage = "Dette ajoutée pour ${cust.nom} (Nouveau solde : ${formatDa(cust.dette)})"
                     )
                 }
             }
@@ -2500,7 +2521,8 @@ class PosViewModel(
         val isNetworkAvailable: Boolean,
         val importedCategoryMap: Map<String, String>,
         val heldCarts: List<HeldCart>,
-        val zeroStockIds: Set<String>
+        val zeroStockIds: Set<String>,
+        val customerMovements: List<CustomerMovement>
     )
 
     private companion object {

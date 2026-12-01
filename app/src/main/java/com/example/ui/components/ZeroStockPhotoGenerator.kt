@@ -26,7 +26,8 @@ import java.util.Locale
 
 data class ZeroStockExportResult(
     val shareFile: File,
-    val savedDisplayPath: String
+    val savedDisplayPath: String,
+    val mediaStoreUri: android.net.Uri? = null
 )
 
 /**
@@ -241,19 +242,23 @@ object ZeroStockPhotoGenerator {
         val dateSlug = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
         val fileName = "Articles_Zero_$dateSlug.png"
 
-        val shareDir = File(context.cacheDir, "shared_photos").apply { mkdirs() }
+        val shareDir = File(context.filesDir, "invoices_photo").apply { mkdirs() }
         val shareFile = File(shareDir, fileName)
         FileOutputStream(shareFile).use { fos ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
         }
 
-        val savedDisplay = saveToDownloads(context, bitmap, fileName)
+        val (savedDisplay, mediaUri) = saveToDownloads(context, bitmap, fileName)
         bitmap.recycle()
 
-        return ZeroStockExportResult(shareFile = shareFile, savedDisplayPath = savedDisplay)
+        return ZeroStockExportResult(
+            shareFile = shareFile,
+            savedDisplayPath = savedDisplay,
+            mediaStoreUri = mediaUri
+        )
     }
 
-    private fun saveToDownloads(context: Context, bitmap: Bitmap, fileName: String): String {
+    private fun saveToDownloads(context: Context, bitmap: Bitmap, fileName: String): Pair<String, android.net.Uri?> {
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
@@ -266,9 +271,9 @@ object ZeroStockPhotoGenerator {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
                     }
-                    "Téléchargements/CASACERAM/$fileName"
+                    "Téléchargements/CASACERAM/$fileName" to uri
                 } else {
-                    fileName
+                    fileName to null
                 }
             } else {
                 val dir = File(
@@ -279,18 +284,29 @@ object ZeroStockPhotoGenerator {
                 FileOutputStream(dest).use { out ->
                     bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
                 }
-                dest.absolutePath
+                dest.absolutePath to null
             }
-        }.getOrDefault(fileName)
+        }.getOrDefault(fileName to null)
     }
 
-    fun sharePngToWhatsApp(context: Context, file: File, count: Int) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    fun sharePngToWhatsApp(
+        context: Context,
+        file: File,
+        count: Int,
+        fallbackUri: android.net.Uri? = null
+    ) {
+        val canonical = runCatching { file.canonicalFile }.getOrDefault(file)
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", canonical)
+        }.getOrElse {
+            fallbackUri ?: throw it
+        }
         val caption = "⚠️ LISTE ARTICLES ZÉRO ($count article(s)) — NE PAS VENDRE (Info Équipe)"
         val baseIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_TEXT, caption)
+            clipData = android.content.ClipData.newRawUri("Articles Zéro", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -299,17 +315,22 @@ object ZeroStockPhotoGenerator {
             runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
         }
         if (waPackage != null) {
+            runCatching {
+                context.grantUriPermission(waPackage, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             baseIntent.setPackage(waPackage)
             runCatching {
                 context.startActivity(baseIntent)
             }.onFailure {
                 val chooser = Intent.createChooser(baseIntent.apply { setPackage(null) }, "Partager Photo Articles Zéro")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 context.startActivity(chooser)
             }
         } else {
             val chooser = Intent.createChooser(baseIntent, "Partager Photo Articles Zéro")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             context.startActivity(chooser)
         }
     }

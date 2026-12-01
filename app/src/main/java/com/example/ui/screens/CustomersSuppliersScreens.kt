@@ -70,6 +70,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.CaisseMovement
 import com.example.data.model.Customer
+import com.example.data.model.CustomerMovement
 import com.example.data.model.Invoice
 import com.example.data.model.PosSeeds
 import com.example.data.model.StoreInfo
@@ -133,10 +134,13 @@ fun CustomersScreen(
     customers: List<Customer>,
     onSaveCustomer: (Customer) -> Unit,
     onPayDebt: (String, Double) -> Unit,
+    onPayDebtWithNote: ((String, Double, String) -> Unit)? = null,
+    onAddDebt: ((String, Double, String) -> Unit)? = null,
     onDeleteCustomer: ((String) -> Unit)? = null,
     onToggleFavorite: ((String) -> Unit)? = null,
     invoices: List<Invoice> = emptyList(),
     caisseMovements: List<CaisseMovement> = emptyList(),
+    customerMovements: List<CustomerMovement> = emptyList(),
     onPreviewInvoice: ((Invoice) -> Unit)? = null,
     lastVersementReceipt: VersementReceipt? = null,
     storeInfo: StoreInfo = PosSeeds.DEFAULT_STORE_INFO,
@@ -146,6 +150,7 @@ fun CustomersScreen(
     var search by remember { mutableStateOf("") }
     var onlyFavorites by remember { mutableStateOf(false) }
     var repayTarget by remember { mutableStateOf<Customer?>(null) }
+    var debtTarget by remember { mutableStateOf<Customer?>(null) }
     var dossierCustomerId by remember { mutableStateOf<String?>(null) }
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
     var deleteConfirmCustomer by remember { mutableStateOf<Customer?>(null) }
@@ -164,11 +169,21 @@ fun CustomersScreen(
         map.mapValues { (_, list) -> list.sortedByDescending { it.date } }
     }
 
-    val liveSoldeByCustomer = remember(customers, invoicesByCustomer) {
+    val movementsByCustomer = remember(customerMovements) {
+        customerMovements.groupBy { it.customerId }
+            .mapValues { (_, list) -> list.sortedByDescending { it.date } }
+    }
+
+    val liveSoldeByCustomer = remember(customers, invoicesByCustomer, movementsByCustomer) {
         customers.associate { c ->
+            val hasCustomMoves = !movementsByCustomer[c.id].isNullOrEmpty()
             val realSales = invoicesByCustomer[c.id].orEmpty().filter { it.isRealSale }
             val invoiceReste = realSales.sumOf { it.resteAPayer.coerceAtLeast(0.0) }
-            c.id to maxOf(c.dette.coerceAtLeast(0.0), invoiceReste)
+            val solde = when {
+                hasCustomMoves || kotlin.math.abs(c.dette) > 0.01 -> c.dette
+                else -> invoiceReste
+            }
+            c.id to solde
         }
     }
 
@@ -183,7 +198,7 @@ fun CustomersScreen(
     }
 
     val totalCreditsLive = remember(customers, liveSoldeByCustomer) {
-        customers.sumOf { liveSoldeByCustomer[it.id] ?: it.dette }
+        customers.sumOf { (liveSoldeByCustomer[it.id] ?: it.dette).coerceAtLeast(0.0) }
     }
 
     Column(modifier = Modifier.fillMaxSize().background(Slate950)) {
@@ -327,17 +342,37 @@ fun CustomersScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
 
-                            // Auto-calculated Balance Pill
+                            // Auto-calculated Balance Pill (Dû / Avance / Soldé)
+                            val isAdvance = currentSolde < -0.01
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (hasDebt) Rose950 else Emerald950,
-                                border = BorderStroke(1.dp, if (hasDebt) Rose500 else Emerald500),
+                                color = when {
+                                    hasDebt -> Rose950
+                                    isAdvance -> Cyan950
+                                    else -> Emerald950
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        hasDebt -> Rose500
+                                        isAdvance -> Cyan500
+                                        else -> Emerald500
+                                    }
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = if (hasDebt) "Solde : ${formatDa(currentSolde)}" else "À jour (0 DA)",
+                                    text = when {
+                                        hasDebt -> "Solde : ${formatDa(currentSolde)}"
+                                        isAdvance -> "Avance : +${formatDa(kotlin.math.abs(currentSolde))}"
+                                        else -> "À jour (0 DA)"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (hasDebt) Rose400 else Emerald300,
+                                    color = when {
+                                        hasDebt -> Rose400
+                                        isAdvance -> Cyan300
+                                        else -> Emerald300
+                                    },
                                     fontWeight = FontWeight.Black,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -471,6 +506,7 @@ fun CustomersScreen(
                     }
 
                     // Auto Solde & Factures Count Card
+                    val isClientAdvance = liveSolde < -0.01
                     Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -483,60 +519,85 @@ fun CustomersScreen(
                             Column(horizontalAlignment = Alignment.End) {
                                 Text("Solde Actuel", style = MaterialTheme.typography.labelSmall, color = Slate400)
                                 Text(
-                                    text = if (liveSolde > 0.01) formatDa(liveSolde) else "0 DA (À jour)",
+                                    text = when {
+                                        liveSolde > 0.01 -> "${formatDa(liveSolde)} (Dû)"
+                                        isClientAdvance -> "+${formatDa(kotlin.math.abs(liveSolde))} (Avance)"
+                                        else -> "0 DA (À jour)"
+                                    },
                                     style = PosNumericTextStyle.copy(fontSize = 17.sp),
-                                    color = if (liveSolde > 0.01) Rose400 else Emerald400
+                                    color = when {
+                                        liveSolde > 0.01 -> Rose400
+                                        isClientAdvance -> Cyan300
+                                        else -> Emerald400
+                                    }
                                 )
                             }
                         }
                     }
 
-                    // Quick Action Buttons (Versement + Rappel WA / WhatsApp)
+                    // Balance Tracking Actions: + Versement & + Dette (like Fournisseurs!)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (liveSolde > 0.01) {
+                        Button(
+                            onClick = {
+                                val c = dossierCustomer
+                                dossierCustomerId = null
+                                repayTarget = c
+                            },
+                            modifier = Modifier.weight(1f).height(46.dp).testTag("dossier_client_versement_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("+ Versement", fontWeight = FontWeight.Black, maxLines = 1)
+                        }
+                        if (onAddDebt != null) {
                             Button(
                                 onClick = {
                                     val c = dossierCustomer
                                     dossierCustomerId = null
-                                    repayTarget = c
+                                    debtTarget = c
                                 },
-                                modifier = Modifier.weight(1.2f).height(44.dp),
+                                modifier = Modifier.weight(1f).height(46.dp).testTag("dossier_client_dette_btn"),
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
+                                colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
-                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("Versement", fontWeight = FontWeight.Black)
+                                Text("+ Dette", fontWeight = FontWeight.Black, maxLines = 1)
                             }
                         }
-                        if (dossierCustomer.tel.isNotBlank()) {
-                            val unpaidRefs = realSales.filter { it.resteAPayer > 0.01 }.map { "${it.reference} (${formatDa(it.resteAPayer)})" }
-                            OutlinedButton(
-                                onClick = {
-                                    val msg = if (liveSolde > 0.01) {
-                                        buildCreditReminderWhatsAppMessage(dossierCustomer.copy(dette = liveSolde), unpaidRefs, storeInfo)
-                                    } else {
-                                        "Bonjour ${dossierCustomer.nom}, message de ${storeInfo.nom.ifBlank { "CASACERAM" }}."
-                                    }
-                                    openWhatsApp(context, toDzWhatsAppDigits(dossierCustomer.tel), msg)
-                                },
-                                modifier = Modifier.weight(1f).height(44.dp).testTag("customer_credit_reminder_btn_${dossierCustomer.id}"),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.3.dp, if (liveSolde > 0.01) Amber500 else Emerald500)
-                            ) {
-                                Icon(
-                                    imageVector = if (liveSolde > 0.01) Icons.Default.NotificationsActive else Icons.Default.Share,
-                                    contentDescription = null,
-                                    tint = if (liveSolde > 0.01) Amber300 else Emerald400,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = if (liveSolde > 0.01) "Rappel WA" else "WhatsApp",
-                                    color = if (liveSolde > 0.01) Amber300 else Emerald400,
-                                    fontWeight = FontWeight.Black
-                                )
-                            }
+                    }
+
+                    if (dossierCustomer.tel.isNotBlank()) {
+                        val unpaidRefs = realSales.filter { it.resteAPayer > 0.01 }.map { "${it.reference} (${formatDa(it.resteAPayer)})" }
+                        OutlinedButton(
+                            onClick = {
+                                val msg = if (liveSolde > 0.01) {
+                                    buildCreditReminderWhatsAppMessage(dossierCustomer.copy(dette = liveSolde), unpaidRefs, storeInfo)
+                                } else {
+                                    "Bonjour ${dossierCustomer.nom}, message de ${storeInfo.nom.ifBlank { "CASACERAM" }}."
+                                }
+                                openWhatsApp(context, toDzWhatsAppDigits(dossierCustomer.tel), msg)
+                            },
+                            modifier = Modifier.fillMaxWidth().height(42.dp).testTag("customer_credit_reminder_btn_${dossierCustomer.id}"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.3.dp, if (liveSolde > 0.01) Amber500 else Emerald500)
+                        ) {
+                            Icon(
+                                imageVector = if (liveSolde > 0.01) Icons.Default.NotificationsActive else Icons.Default.Share,
+                                contentDescription = null,
+                                tint = if (liveSolde > 0.01) Amber300 else Emerald400,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (liveSolde > 0.01) "Envoyer Rappel Solde WhatsApp" else "Contacter sur WhatsApp",
+                                color = if (liveSolde > 0.01) Amber300 else Emerald400,
+                                fontWeight = FontWeight.Black
+                            )
                         }
                     }
 
@@ -605,7 +666,8 @@ fun CustomersScreen(
                                 }
                             }
                             else -> {
-                                val journal = remember(clientInvoices, clientVersements) {
+                                val directMoves = movementsByCustomer[dossierCustomer.id].orEmpty()
+                                val journal = remember(clientInvoices, clientVersements, directMoves) {
                                     val salesEntries = clientInvoices.map { inv ->
                                         ClientJournalEntry(
                                             date = inv.date,
@@ -615,16 +677,31 @@ fun CustomersScreen(
                                             color = if (inv.resteAPayer > 0.01) Rose400 else Emerald400
                                         )
                                     }
-                                    val versEntries = clientVersements.map { m ->
+                                    val moveEntries = directMoves.map { mv ->
+                                        val isVers = mv.type == "versement"
+                                        val soldeStep = "Solde : ${formatDa(mv.ancienSolde)} → ${formatDa(mv.nouveauSolde)}"
                                         ClientJournalEntry(
-                                            date = m.date,
-                                            title = "Versement / Règlement",
-                                            detail = "${m.motif} • ${m.auteur}",
-                                            amountText = "-${formatDa(m.montant)}",
-                                            color = Emerald400
+                                            date = mv.date,
+                                            title = if (isVers) "Versement Client" else "Dette / Crédit Ajouté",
+                                            detail = listOf(mv.motif.trim(), soldeStep).filter { it.isNotBlank() }.joinToString(" • "),
+                                            amountText = (if (isVers) "−" else "+") + formatDa(mv.montant),
+                                            color = if (isVers) Emerald400 else Rose400
                                         )
                                     }
-                                    (salesEntries + versEntries).sortedByDescending { it.date }
+                                    // Include legacy caisse versements only if no direct CustomerMovement exists for that timestamp
+                                    val directDates = directMoves.map { it.date.take(16) }.toSet()
+                                    val legacyVersEntries = clientVersements
+                                        .filter { it.date.take(16) !in directDates }
+                                        .map { m ->
+                                            ClientJournalEntry(
+                                                date = m.date,
+                                                title = "Versement / Règlement",
+                                                detail = "${m.motif} • ${m.auteur}",
+                                                amountText = "−${formatDa(m.montant)}",
+                                                color = Emerald400
+                                            )
+                                        }
+                                    (salesEntries + moveEntries + legacyVersEntries).sortedByDescending { it.date }
                                 }
                                 if (journal.isEmpty()) {
                                     Text("Aucune transaction enregistrée.", color = Slate400, style = MaterialTheme.typography.bodySmall)
@@ -650,20 +727,38 @@ fun CustomersScreen(
     }
 
     repayTarget?.let { cust ->
-        NonImeAmountDialog(
-            title = "Remboursement — ${cust.nom}",
-            initialAmount = cust.dette,
-            accentColor = Emerald500,
+        val curSolde = liveSoldeByCustomer[cust.id] ?: cust.dette
+        CustomerBalanceOperationDialog(
+            customer = cust,
+            currentSolde = curSolde,
+            isVersement = true,
             onDismiss = { repayTarget = null },
-            onConfirm = { amt ->
-                onPayDebt(cust.id, amt)
+            onConfirm = { amt, note ->
+                if (onPayDebtWithNote != null) onPayDebtWithNote(cust.id, amt, note)
+                else onPayDebt(cust.id, amt)
                 repayTarget = null
+            }
+        )
+    }
+
+    debtTarget?.let { cust ->
+        val curSolde = liveSoldeByCustomer[cust.id] ?: cust.dette
+        CustomerBalanceOperationDialog(
+            customer = cust,
+            currentSolde = curSolde,
+            isVersement = false,
+            onDismiss = { debtTarget = null },
+            onConfirm = { amt, note ->
+                onAddDebt?.invoke(cust.id, amt, note)
+                debtTarget = null
             }
         )
     }
 
     lastVersementReceipt?.let { receipt ->
         BackHandler { onDismissVersementReceipt() }
+        val isDetteOp = receipt.operationType == "dette"
+        val accentCol = if (isDetteOp) Rose500 else Emerald500
         Dialog(
             onDismissRequest = onDismissVersementReceipt,
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -676,7 +771,7 @@ fun CustomersScreen(
                     .testTag("versement_receipt_dialog"),
                 shape = RoundedCornerShape(22.dp),
                 color = Slate900,
-                border = BorderStroke(1.5.dp, Emerald500)
+                border = BorderStroke(1.5.dp, accentCol)
             ) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
@@ -686,7 +781,12 @@ fun CustomersScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("REÇU DE VERSEMENT", style = MaterialTheme.typography.titleMedium, color = BannerGold, fontWeight = FontWeight.Black)
+                                Text(
+                                    text = if (isDetteOp) "AVIS DE DETTE / CRÉDIT" else "REÇU DE VERSEMENT",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = BannerGold,
+                                    fontWeight = FontWeight.Black
+                                )
                                 Text("N° ${receipt.id} • ${receipt.date.take(10)}", style = MaterialTheme.typography.labelSmall, color = Cyan400, fontWeight = FontWeight.Bold)
                             }
                             Button(
@@ -705,20 +805,41 @@ fun CustomersScreen(
                             if (receipt.customerTel.isNotBlank()) {
                                 Text("Tél : ${receipt.customerTel}", style = MaterialTheme.typography.bodySmall, color = Slate400)
                             }
+                            if (receipt.motif.isNotBlank()) {
+                                Text("Note : ${receipt.motif}", style = MaterialTheme.typography.bodySmall, color = Cyan300, fontWeight = FontWeight.SemiBold)
+                            }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Ancien solde :", style = MaterialTheme.typography.bodySmall, color = Slate400)
                                 Text(formatDa(receipt.ancienSolde), style = MaterialTheme.typography.bodyMedium, color = Slate100, fontWeight = FontWeight.Bold)
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Montant versé :", style = MaterialTheme.typography.bodyMedium, color = Emerald300, fontWeight = FontWeight.Black)
-                                Text(formatDa(receipt.montant), style = MaterialTheme.typography.titleMedium, color = Emerald400, fontWeight = FontWeight.Black)
+                                Text(
+                                    text = if (isDetteOp) "Dette ajoutée :" else "Montant versé :",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isDetteOp) Rose400 else Emerald300,
+                                    fontWeight = FontWeight.Black
+                                )
+                                Text(
+                                    text = (if (isDetteOp) "+" else "−") + formatDa(receipt.montant),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (isDetteOp) Rose400 else Emerald400,
+                                    fontWeight = FontWeight.Black
+                                )
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Nouveau solde :", style = MaterialTheme.typography.bodyMedium, color = BannerGold, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = if (receipt.nouveauSolde <= 0.01) "0 DA (Soldé ✓)" else formatDa(receipt.nouveauSolde),
+                                    text = when {
+                                        receipt.nouveauSolde > 0.01 -> "${formatDa(receipt.nouveauSolde)} (Dû)"
+                                        receipt.nouveauSolde < -0.01 -> "+${formatDa(kotlin.math.abs(receipt.nouveauSolde))} (Avance)"
+                                        else -> "0 DA (Soldé ✓)"
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = if (receipt.nouveauSolde <= 0.01) Emerald300 else Rose400,
+                                    color = when {
+                                        receipt.nouveauSolde > 0.01 -> Rose400
+                                        receipt.nouveauSolde < -0.01 -> Cyan300
+                                        else -> Emerald300
+                                    },
                                     fontWeight = FontWeight.Black
                                 )
                             }
@@ -734,13 +855,19 @@ fun CustomersScreen(
                     }
 
                     val waMessage = remember(receipt, storeInfo) {
+                        val nextSoldeStr = when {
+                            receipt.nouveauSolde > 0.01 -> formatDa(receipt.nouveauSolde)
+                            receipt.nouveauSolde < -0.01 -> "+${formatDa(kotlin.math.abs(receipt.nouveauSolde))} (Avance)"
+                            else -> "0 DA (Soldé)"
+                        }
                         buildString {
-                            append("*${storeInfo.nom.ifBlank { "CASACERAM" }} — REÇU DE VERSEMENT*\n")
+                            append("*${storeInfo.nom.ifBlank { "CASACERAM" }} — ${if (isDetteOp) "SUIVI SOLDE CLIENT" else "REÇU DE VERSEMENT"}*\n")
                             append("Réf : ${receipt.id} (${receipt.date.take(10)})\n")
                             append("Client : ${receipt.customerName}\n")
+                            if (receipt.motif.isNotBlank()) append("Note : ${receipt.motif}\n")
                             append("Ancien solde : ${formatDa(receipt.ancienSolde)}\n")
-                            append("Versement reçu : *${formatDa(receipt.montant)}*\n")
-                            append("Nouveau solde : *${if (receipt.nouveauSolde <= 0.01) "0 DA (Soldé)" else formatDa(receipt.nouveauSolde)}*")
+                            append("${if (isDetteOp) "Crédit ajouté" else "Versement reçu"} : *${formatDa(receipt.montant)}*\n")
+                            append("Nouveau solde : *$nextSoldeStr*")
                             if (receipt.settledInvoiceRefs.isNotEmpty()) {
                                 append("\nFactures réglées : ${receipt.settledInvoiceRefs.joinToString(", ")}")
                             }
@@ -1891,3 +2018,180 @@ private fun SupplierMoveDialog(
         }
     }
 }
+
+@Composable
+private fun CustomerBalanceOperationDialog(
+    customer: Customer,
+    currentSolde: Double,
+    isVersement: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (amount: Double, note: String) -> Unit
+) {
+    BackHandler { onDismiss() }
+    val accentColor = if (isVersement) Emerald500 else Rose500
+    var amtStr by remember(customer.id, isVersement) {
+        mutableStateOf(
+            if (isVersement && currentSolde > 0.01) currentSolde.toLong().toString() else ""
+        )
+    }
+    var isPristine by remember { mutableStateOf(true) }
+    var showKeypad by remember { mutableStateOf(true) }
+    var note by remember { mutableStateOf("") }
+
+    val amtVal = amtStr.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val projectedSolde = if (isVersement) currentSolde - amtVal else currentSolde + amtVal
+
+    fun formatSigned(s: Double): String = when {
+        s > 0.01 -> "${formatDa(s)} (Dû)"
+        s < -0.01 -> "+${formatDa(kotlin.math.abs(s))} (Avance)"
+        else -> "0 DA (Soldé)"
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 460.dp)
+                .padding(14.dp)
+                .testTag(if (isVersement) "customer_versement_dialog" else "customer_dette_dialog"),
+            shape = RoundedCornerShape(22.dp),
+            color = Slate900,
+            border = BorderStroke(1.5.dp, accentColor)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Navy950) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isVersement) "Versement Client" else "Ajouter Dette / Crédit",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = BannerGold,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = customer.nom,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Cyan400,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Button(
+                            onClick = onDismiss,
+                            modifier = Modifier.height(38.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Rose500, contentColor = OnDark),
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) { Text("FERMER", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black) }
+                    }
+                }
+
+                NumericDisplayField(
+                    label = if (isVersement) "Montant Versé (DA)" else "Montant Dette / Crédit (DA)",
+                    value = amtStr,
+                    isActive = showKeypad,
+                    onSelect = { isPristine = true; showKeypad = true },
+                    onClear = { amtStr = ""; isPristine = false },
+                    suffix = "DA",
+                    accentColor = accentColor,
+                    compact = true
+                )
+
+                ClearableOutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text(if (isVersement) "Note / Motif (optionnel)" else "Motif de la dette (ex: ancien solde, marchandise...)") },
+                    modifier = Modifier.fillMaxWidth().testTag("customer_op_note_input")
+                )
+
+                val projColor = when {
+                    projectedSolde > 0.01 -> Rose400
+                    projectedSolde < -0.01 -> Cyan300
+                    else -> Emerald300
+                }
+                val projBg = when {
+                    projectedSolde > 0.01 -> Rose950
+                    projectedSolde < -0.01 -> Cyan950
+                    else -> Emerald950
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = projBg,
+                    border = BorderStroke(1.dp, projColor.copy(alpha = 0.6f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Ancien solde : ${formatSigned(currentSolde)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate200,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Nouveau solde : ${formatSigned(projectedSolde)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = projColor,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showKeypad, enter = expandVertically(), exit = shrinkVertically()) {
+                    NonImeNumericKeypad(
+                        onKeyPress = { key ->
+                            val (nextVal, nextPristine) = applyKeypadInput(
+                                current = amtStr,
+                                key = key,
+                                allowDecimal = false,
+                                isPristine = isPristine
+                            )
+                            amtStr = nextVal
+                            isPristine = nextPristine
+                        },
+                        onQuickDelta = { delta ->
+                            amtStr = applyKeypadQuickDelta(amtStr, delta, allowDecimal = false)
+                            isPristine = false
+                        },
+                        allowDecimal = false,
+                        ultraCompact = true,
+                        onValidate = null,
+                        accentColor = accentColor
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        if (amtVal > 0.0) {
+                            onConfirm(amtVal, note.trim())
+                        }
+                    },
+                    enabled = amtVal > 0.0,
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("customer_op_confirm_btn"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = OnDark)
+                ) {
+                    Text(
+                        text = if (isVersement) "Valider Versement" else "Enregistrer Dette",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+            }
+        }
+    }
+}
+
