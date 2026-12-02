@@ -24,6 +24,12 @@ jobs:
         working-directory: pc-desktop
         run: npm install --no-audit --no-fund
 
+      - name: Sync UI & run PC startup and domain tests
+        working-directory: pc-desktop
+        run: |
+          npm run prepare-ui
+          npm test
+
       - name: Build Casaceram Windows 10 Setup & Portable .exe
         working-directory: pc-desktop
         run: npm run build:win

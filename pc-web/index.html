@@ -62,15 +62,28 @@
           String(msg || "Erreur inattendue").replace(/</g, "&lt;") +
           '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
           '<button onclick="location.reload()" style="background:#f0b429;color:#080a0f;border:none;padding:7px 14px;border-radius:8px;font-weight:800;cursor:pointer">Recharger</button>' +
+          '<button onclick="try{localStorage.removeItem(\'casaceram_lan_sync_dirty_v2\');}catch(e){}location.reload()" style="background:#1e293b;color:#f8fafc;border:1px solid #475569;padding:7px 14px;border-radius:8px;font-weight:700;cursor:pointer">Réinitialiser cache &amp; Relancer</button>' +
           "</div>";
       }
+      var bootWatchdog = setTimeout(function () {
+        var root = document.getElementById("app-root");
+        var isFileBlocked = window.location.protocol === "file:" && !(window.casaceramDesktop && window.casaceramDesktop.isDesktop);
+        if (!isFileBlocked && (!root || !root.innerHTML)) {
+          showBootFailure("Le chargement du module principal a expiré. Vérifiez que le logiciel est bien démarré via Start_Casaceram_Web_LAN.bat ou Casaceram POS Pro.");
+        }
+      }, 6500);
       window.__casaceramHideSplash = function () {
+        clearTimeout(bootWatchdog);
         var splash = document.getElementById("boot-loading-splash");
         if (splash) splash.style.display = "none";
       };
       window.addEventListener("error", function (ev) {
         if (!document.getElementById("app-root")?.innerHTML) {
-          showBootFailure(ev?.message || "Impossible de charger le module principal.");
+          var detail = ev?.message || "Impossible de charger le module principal.";
+          if (ev?.filename && ev?.lineno) {
+            detail += " (" + String(ev.filename).split("/").pop() + ":" + ev.lineno + ")";
+          }
+          showBootFailure(detail);
         }
       });
       window.addEventListener("unhandledrejection", function (ev) {

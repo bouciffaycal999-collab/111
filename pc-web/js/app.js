@@ -2109,7 +2109,7 @@ function renderFirebaseSetupScreen() {
         <div class="brand" style="margin-bottom:18px">
           <div class="brand-mark">CR</div>
           <div>
-            <div class="brand-title" style="color:var(--ink-primary);font-size:20px">CERAMICA POS — Version Navigateur PC</div>
+            <div class="brand-title" style="color:var(--ink-primary);font-size:20px">CASACERAM POS Pro — Version Navigateur PC</div>
             <div class="brand-sub" style="color:var(--ink-muted)">Synchronisation temps réel avec l'application Android</div>
           </div>
         </div>
@@ -2151,7 +2151,7 @@ function renderGoogleLoginScreen() {
         <div class="brand" style="margin-bottom:16px">
           <div class="brand-mark">CR</div>
           <div>
-            <div class="brand-title" style="color:var(--ink-primary);font-size:20px">Connexion Cloud CERAMICA</div>
+            <div class="brand-title" style="color:var(--ink-primary);font-size:20px">Connexion Cloud CASACERAM</div>
             <div class="brand-sub" style="color:var(--ink-muted)">Projet : ${esc(state.firebaseConfig?.projectId || FIREBASE_PROJECT_ID)}</div>
           </div>
         </div>

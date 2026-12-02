@@ -1,15 +1,23 @@
-# CERAMICA POS — Version PC Navigateur (Synchronisée avec Android)
+# CASACERAM POS Pro — Version PC (Web / Réseau Local LAN)
 
-Cette version PC fonctionne dans votre navigateur (**Chrome / Edge / Firefox**) et se synchronise **en temps réel** avec tous vos téléphones/tablettes Android via Firebase (`ace-project-498620`, base `ai-studio-android-82d1216f-37fc-468a-a33f-aa7c2903aaec`).
+Version complète du logiciel **CASACERAM POS Pro** pour ordinateur (Windows 10/11, macOS, Linux), synchronisable en direct avec l'application Android via **Hotspot Téléphone / Wi-Fi Local (IP + Code à 4 chiffres)** — 100 % hors ligne, sans abonnement ni cloud obligatoire.
 
-## Lancement sur PC Windows (3 étapes simples — aucune installation requise)
+## Lancement en 1 clic sur Windows (aucune installation requise)
 
-1. **Extrayez (décompressez)** le fichier `.zip` téléchargé (`Clic droit -> Extraire tout...`), ouvrez le dossier **`pc-web`** et double-cliquez sur **`Start_CERAMICA_PC.bat`** (Mac/Linux : `./start_pc.sh`).
-   - Le serveur local démarre automatiquement sur `http://localhost:8173` puis ouvre **Google Chrome**, **Edge (récent)** ou **Firefox**.
-   - *(Gardez la petite fenêtre noire ouverte pendant que vous utilisez CERAMICA POS. N'ouvrez pas `index.html` directement en `file://`.)*
-2. **Configurer Firebase Web (une seule fois sur le PC)** :
-   - Cliquez sur le lien **Ouvrir Firebase Console** affiché à l'écran.
-   - Dans **Paramètres du projet -> Vos applications**, cliquez sur **`</>` (Web)**, donnez un nom (ex: `CERAMICA PC`) puis copiez le bloc `const firebaseConfig = { ... }`.
-   - Collez-le dans la fenêtre CERAMICA PC et cliquez sur **Enregistrer & Connecter Google**.
-3. **Se connecter avec le même compte Google que sur Android** :
-   - Votre stock, factures, clients, fournisseurs, caisse, équipe et alertes dépôt apparaissent et se mettent à jour en direct dans les deux sens (PC ⇄ Android).
+1. **Extrayez** tout le dossier ZIP sur votre PC.
+2. Ouvrez le dossier `pc-web` et double-cliquez sur **`Start_Casaceram_Web_LAN.bat`**.
+   - Si Node.js est installé, le serveur rapide LAN démarre et ouvre automatiquement votre navigateur.
+   - Si Node.js n'est pas installé, le script utilise automatiquement **Windows PowerShell** sans rien avoir à installer.
+   - Vos données sont enregistrées automatiquement dans `pc-web/data/casaceram-web-db.json` et vos factures archivées dans `pc-web/data/archives/`.
+3. Gardez la fenêtre du serveur ouverte pendant que vous utilisez le logiciel.
+
+## Lancement sur macOS / Linux
+
+```bash
+chmod +x start_pc.sh
+./start_pc.sh
+```
+
+## Logiciel Windows autonome (.exe)
+
+Pour installer **Casaceram POS Pro** comme un vrai logiciel Windows avec icône sur le Bureau, menu Fichier/Édition, génération PDF directe et sauvegardes automatiques dans `Documents\Casaceram`, utilisez le dossier **`pc-desktop`** (ou téléchargez `Casaceram-PC-Setup.exe` / `Casaceram-PC-Portable.exe` depuis GitHub Releases).

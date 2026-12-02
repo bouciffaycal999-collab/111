@@ -8,8 +8,9 @@
   "private": true,
   "scripts": {
     "prepare-ui": "node scripts/prepare-build.mjs",
+    "test": "node --test ../pc-web/pc-domain.test.mjs",
     "start": "npm run prepare-ui && electron .",
-    "build:win": "npm run prepare-ui && electron-builder --win nsis portable --x64 --publish never"
+    "build:win": "npm run prepare-ui && npm test && electron-builder --win nsis portable --x64 --publish never"
   },
   "devDependencies": {
     "electron": "31.7.7",
@@ -31,6 +32,9 @@
       "assets/icon.ico"
     ],
     "asar": true,
+    "asarUnpack": [
+      "assets/**/*"
+    ],
     "win": {
       "target": [
         {
