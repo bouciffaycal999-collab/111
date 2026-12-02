@@ -264,3 +264,97 @@ test("PC Web & Electron Desktop offline-first and keyboard-focus safety invarian
   assert.ok(mainJs.includes("gateways") && mainJs.includes("gatewayCandidates:"));
 });
 
+test("PC app.js parses as valid ES module and boots cleanly into #app-root", async () => {
+  const elements = new Map();
+  const makeEl = (id) => ({
+    id,
+    innerHTML: "",
+    textContent: "",
+    value: "",
+    checked: false,
+    style: {},
+    dataset: {},
+    className: "",
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    closest() { return null; },
+    appendChild() {},
+    remove() {},
+    focus() {},
+    blur() {},
+    setAttribute() {},
+    getAttribute() { return null; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 40 }; },
+  });
+  for (const id of ["app-root", "modal-root", "drawer-root", "toast-root", "confirm-root", "boot-loading-splash", "boot-error-box"]) {
+    elements.set(id, makeEl(id));
+  }
+  let splashHidden = false;
+  const store = new Map();
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevLocalStorage = globalThis.localStorage;
+  const prevSessionStorage = globalThis.sessionStorage;
+  const prevFetch = globalThis.fetch;
+
+  globalThis.window = {
+    location: { origin: "http://127.0.0.1:8173", href: "http://127.0.0.1:8173/", protocol: "http:", hostname: "127.0.0.1", search: "", hash: "" },
+    addEventListener() {},
+    removeEventListener() {},
+    __casaceramHideSplash() { splashHidden = true; },
+    matchMedia() { return { matches: false, addEventListener() {} }; },
+    requestAnimationFrame(fn) { return setTimeout(fn, 0); },
+    cancelAnimationFrame(id) { clearTimeout(id); },
+    innerWidth: 1360,
+    innerHeight: 860,
+    scrollTo() {},
+    open() { return null; },
+    print() {},
+    casaceramDesktop: {
+      isDesktop: true,
+      getInfo: async () => ({ appVersion: "2.0.0", dataDir: "C:/Casaceram", backupDir: "C:/Casaceram/backups" }),
+      loadDatabase: async () => null,
+      saveDatabase: async () => ({ ok: true }),
+      loadInvoiceTemplate: async () => null,
+    },
+  };
+  globalThis.document = {
+    readyState: "complete",
+    body: makeEl("body"),
+    documentElement: makeEl("html"),
+    head: makeEl("head"),
+    activeElement: null,
+    getElementById(id) { return elements.get(id) || null; },
+    querySelector(sel) { return sel.startsWith("#") ? elements.get(sel.slice(1)) || null : null; },
+    querySelectorAll() { return []; },
+    createElement(tag) { return makeEl(tag); },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.localStorage = {
+    getItem(k) { return store.has(k) ? store.get(k) : null; },
+    setItem(k, v) { store.set(k, String(v)); },
+    removeItem(k) { store.delete(k); },
+    clear() { store.clear(); },
+  };
+  globalThis.sessionStorage = globalThis.localStorage;
+  globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => ({}), text: async () => "" });
+
+  try {
+    await import("./js/app.js");
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(splashHidden, true, "Boot splash must be hidden after render()");
+    assert.ok(elements.get("app-root").innerHTML.includes("CASACERAM"), "#app-root must render CASACERAM UI");
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    globalThis.localStorage = prevLocalStorage;
+    globalThis.sessionStorage = prevSessionStorage;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+

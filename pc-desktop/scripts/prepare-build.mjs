@@ -104,6 +104,7 @@ const requiredFiles = [
   "js/pos-domain.js",
   "js/lan-sync.js",
   "js/invoice-template.js",
+  "js/invoice-studio-ui.js",
   "assets/casaceram-logo.png",
   "assets/casaceram-logo-wide.png",
 ];

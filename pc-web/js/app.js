@@ -903,7 +903,14 @@ async function bootUniversalApp() {
   }
 
   if (saved) {
-    applySnapshotToState(saved);
+    try {
+      applySnapshotToState(saved);
+    } catch (err) {
+      console.error("[CASACERAM] Snapshot restore warning:", err);
+      state.products = Array.isArray(state.products) ? state.products : [];
+      state.customers = Array.isArray(state.customers) ? state.customers : [];
+      state.suppliers = Array.isArray(state.suppliers) ? state.suppliers : [];
+    }
   } else {
     state.products = [];
     state.customers = [];
@@ -924,7 +931,11 @@ async function bootUniversalApp() {
   state.settings.invoiceTemplate = normalizeInvoiceTemplate(state.settings.invoiceTemplate);
   state.invoiceOrientation = state.settings.invoiceTemplate.orientation || "portrait";
 
-  runOneTimeDataMigrations();
+  try {
+    runOneTimeDataMigrations();
+  } catch (err) {
+    console.error("[CASACERAM] Migration warning:", err);
+  }
   state.desktopBooted = true;
   scheduleDesktopSave(true, { skipLanPush: true });
   render();
@@ -1525,11 +1536,11 @@ async function cancelInvoice(invoice) {
     return;
   }
 
-  const ok = await runCloudWrite(
+  const cloudOk = await runCloudWrite(
     () => syncClient.upsertInvoice ? syncClient.upsertInvoice(cancelledInvoice) : syncClient.commitDeleteInvoiceBatch(invoice.id, plan),
     `Facture #${invoice.reference} annulée`
   );
-  if (ok) state.modal = null;
+  if (cloudOk) state.modal = null;
 }
 
 async function deleteInvoice(invoice) {
@@ -1589,11 +1600,11 @@ async function deleteInvoice(invoice) {
     return;
   }
 
-  const ok = await runCloudWrite(
+  const cloudOk = await runCloudWrite(
     () => syncClient.commitDeleteInvoiceBatch(invoice.id, plan),
     "Facture supprimée & stock restitué"
   );
-  if (ok) state.modal = null;
+  if (cloudOk) state.modal = null;
 }
 
 async function requestDepotDispo(product) {
