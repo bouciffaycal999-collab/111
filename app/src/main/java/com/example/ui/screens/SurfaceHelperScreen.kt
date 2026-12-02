@@ -113,7 +113,7 @@ data class SurfaceZoneEntry(
 }
 
 private enum class SurfaceDimField { LENGTH, WIDTH }
-private enum class SurfaceToolTab { FAIENCE_MOTIF, PLINTHES, ROOMS_LXL }
+private enum class SurfaceToolTab { FAIENCE_MOTIF, ROOMS_LXL }
 
 private val ZONE_LABEL_PRESETS = listOf(
     "Salon",
@@ -128,8 +128,7 @@ private val ZONE_LABEL_PRESETS = listOf(
 /**
  * Dedicated standalone "Aide à la Surface" section.
  * Tab 1: Faïence + Motif horizontal + Courdons (exact deduction from total surface & height or linear meters).
- * Tab 2: Plinthes 8/45 & 8/60 (surface estimation 4×√(S×N), exact L×l, or direct ml).
- * Tab 3: Exact L × l room calculator with multi-zone accumulation and 1-tap perimeter handoff.
+ * Tab 2: Exact L × l room calculator with multi-zone accumulation and 1-tap perimeter handoff.
  */
 @Composable
 fun SurfaceHelperScreen(
@@ -140,7 +139,6 @@ fun SurfaceHelperScreen(
 ) {
     var activeToolTab by remember { mutableStateOf(SurfaceToolTab.FAIENCE_MOTIF) }
     var prefilledFaienceMl by remember { mutableStateOf<Double?>(null) }
-    var prefilledPlintheMl by remember { mutableStateOf<Double?>(null) }
 
     var selectedPresetLabel by remember { mutableStateOf("Salon") }
     var lengthStr by remember { mutableStateOf("") }
@@ -296,45 +294,9 @@ fun SurfaceHelperScreen(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Faïence",
+                            text = "Faïence & Motif",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (activeToolTab == SurfaceToolTab.FAIENCE_MOTIF) OnGold else Slate200,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = { activeToolTab = SurfaceToolTab.PLINTHES },
-                    modifier = Modifier
-                        .weight(1.1f)
-                        .height(44.dp)
-                        .testTag("surface_tab_plinthes"),
-                    shape = RoundedCornerShape(11.dp),
-                    color = if (activeToolTab == SurfaceToolTab.PLINTHES) Amber500 else Slate900,
-                    border = BorderStroke(
-                        1.2.dp,
-                        if (activeToolTab == SurfaceToolTab.PLINTHES) Amber500 else Slate700
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            Icons.Default.Straighten,
-                            contentDescription = null,
-                            tint = if (activeToolTab == SurfaceToolTab.PLINTHES) OnGold else Slate200,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Plinthes",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (activeToolTab == SurfaceToolTab.PLINTHES) OnGold else Slate200,
                             fontWeight = FontWeight.Black,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -404,13 +366,6 @@ fun SurfaceHelperScreen(
                             onAddPackToCart = onAddPackToCart,
                             prefilledLinearMeters = prefilledFaienceMl,
                             onConsumePrefilledLinearMeters = { prefilledFaienceMl = null }
-                        )
-                    }
-
-                    SurfaceToolTab.PLINTHES -> {
-                        PlintheCalculatorTabContent(
-                            prefilledLinearMeters = prefilledPlintheMl,
-                            onConsumePrefilledLinearMeters = { prefilledPlintheMl = null }
                         )
                     }
 
@@ -789,33 +744,7 @@ fun SurfaceHelperScreen(
                             Icon(Icons.Default.ViewAgenda, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = "Faïence (${formatM2(handoffMl)} ml)",
-                                fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                prefilledPlintheMl = handoffMl
-                                activeToolTab = SurfaceToolTab.PLINTHES
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("surface_send_ml_to_plinthe_btn"),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Amber500,
-                                contentColor = OnGold
-                            )
-                        ) {
-                            Icon(Icons.Default.Straighten, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "Plinthes (${formatM2(handoffMl)} ml)",
+                                text = "Envoyer vers Faïence (${formatM2(handoffMl)} ml)",
                                 fontWeight = FontWeight.Black,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

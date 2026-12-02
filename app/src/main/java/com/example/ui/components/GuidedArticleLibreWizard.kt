@@ -1089,6 +1089,79 @@ fun GuidedArticleLibreWizardDialog(
                                         }
                                     }
 
+                                    // LARGE, CRYSTAL-CLEAR CALCULATION RESULT HERO CARD (Section 3 Prix)
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("guided_step3_result_card"),
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = Amber950,
+                                        border = BorderStroke(2.dp, Amber500)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1.1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                val primaryQtyText = when {
+                                                    metrageMode == MetrageMode.PIECE && isPieceEligibleFormat ->
+                                                        "$computedPieces pc"
+                                                    isExactM2Colisage ->
+                                                        "${formatM2(computedDeliveredM2)} m²"
+                                                    else ->
+                                                        "$computedCartons Cartons"
+                                                }
+                                                val subSurfaceText = when {
+                                                    metrageMode == MetrageMode.PIECE && isPieceEligibleFormat ->
+                                                        "Surface : ${formatM2(computedDeliveredM2)} m²"
+                                                    isExactM2Colisage ->
+                                                        "Métrage exact (sans carton)"
+                                                    else ->
+                                                        "Surface : ${formatM2(computedDeliveredM2)} m² (${formatM2(effectiveColisage)}/crt)"
+                                                }
+                                                Text(
+                                                    text = primaryQtyText,
+                                                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, fontFeatureSettings = "tnum"),
+                                                    color = Amber400,
+                                                    fontWeight = FontWeight.Black,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = subSurfaceText,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = Slate100,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Column(
+                                                horizontalAlignment = Alignment.End,
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "TOTAL À PAYER",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Slate400,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                                Text(
+                                                    text = formatDa(computedTotalDa),
+                                                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontFeatureSettings = "tnum"),
+                                                    color = Emerald400,
+                                                    fontWeight = FontWeight.Black,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+
                                     // Compact Non-IME Numeric Keypad
                                     AnimatedVisibility(visible = showStep3Keypad, enter = expandVertically(), exit = shrinkVertically()) {
                                         val isQtyTarget = activeNumTarget == ArticleNumTarget.METRAGE
@@ -1152,41 +1225,41 @@ fun GuidedArticleLibreWizardDialog(
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                // Live calculation preview strip
+                                // Live calculation preview strip (visible on all steps, enlarged for instant reading)
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(11.dp),
                                     color = Yellow950,
-                                    border = BorderStroke(1.1.dp, BannerGold.copy(alpha = 0.55f))
+                                    border = BorderStroke(1.3.dp, Amber500)
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         val summaryLeft = when {
                                             metrageMode == MetrageMode.PIECE && isPieceEligibleFormat ->
-                                                "$computedPieces pcs (${formatM2(computedDeliveredM2)} m²)"
+                                                "$computedPieces pc (${formatM2(computedDeliveredM2)} m²)"
                                             isExactM2Colisage ->
                                                 "${formatM2(computedDeliveredM2)} m² exact"
                                             else ->
-                                                "$computedCartons crt • ${formatM2(computedDeliveredM2)} m² (${formatM2(effectiveColisage)}/c)"
+                                                "$computedCartons Cartons • ${formatM2(computedDeliveredM2)} m²"
                                         }
                                         Text(
                                             text = summaryLeft,
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.titleSmall,
                                             color = Yellow300,
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.Black,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
                                         Text(
                                             text = formatDa(computedTotalDa),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = BannerGold,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = Amber400,
                                             fontWeight = FontWeight.Black
                                         )
                                     }

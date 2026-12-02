@@ -1464,13 +1464,84 @@ fun formatFinitionChipLabel(finition: String): String {
     }
 }
 
+val MOTIF_ELIGIBLE_DIMENSIONS: Set<String> = setOf(
+    "45/90", "30/60", "25/60", "25/70", "30/90", "25/75"
+)
+
+fun isMotifEligibleDimension(dimension: String): Boolean {
+    val norm = normalizeDimensionKey(dimension)
+    return norm in MOTIF_ELIGIBLE_DIMENSIONS
+}
+
+data class DuoToneDefaultSpec(
+    val tone1Name: String,
+    val tone1Hex: String,
+    val tone2Name: String,
+    val tone2Hex: String
+)
+
+/**
+ * Resolves dynamic 2-tone default names & hex colors based on the article's color
+ * (e.g. Gris -> Gris Clair / Gris Foncé, Bleu -> Bleu Clair / Bleu Foncé, never hardcoded Beige).
+ */
+fun resolveDuoToneDefaultsForColor(
+    colorName: String,
+    productName: String = "",
+    fallbackHex: String = "#94A3B8"
+): DuoToneDefaultSpec {
+    val text = normalizeSearchText("$colorName $productName")
+    fun hasWord(vararg words: String): Boolean = words.any { w ->
+        Regex("""\b${Regex.escape(w)}\b""").containsMatchIn(text)
+    }
+    return when {
+        hasWord("gris", "grey", "gray", "grise", "argent", "silver", "taupe", "ciment", "plomb", "perle") ->
+            DuoToneDefaultSpec("Gris Clair", "#CBD5E1", "Gris Foncé", "#475569")
+        hasWord("bleu", "blue", "azul", "azur", "marine", "turquoise", "cobalt", "ciel", "indigo", "ocean") ->
+            DuoToneDefaultSpec("Bleu Clair", "#93C5FD", "Bleu Foncé", "#1E3A8A")
+        hasWord("vert", "green", "verde", "olive", "emeraude", "menthe", "sauge", "jade") ->
+            DuoToneDefaultSpec("Vert Clair", "#86EFAC", "Vert Foncé", "#14532D")
+        hasWord("marron", "brown", "chocolat", "cafe", "wenge", "noyer", "bois", "chene", "moka", "camel", "cuivre", "cacao") ->
+            DuoToneDefaultSpec("Marron Clair", "#C49A6C", "Marron Foncé", "#4E2A14")
+        hasWord("blanc", "white", "blanca", "blanco", "neige", "carrara", "statuario", "calacatta", "bianco", "ivoire") ->
+            DuoToneDefaultSpec("Blanc Clair", "#FFFFFF", "Blanc Foncé", "#CBD5E1")
+        hasWord("noir", "black", "nero", "marquina", "anthracite", "charbon") ->
+            DuoToneDefaultSpec("Noir Clair", "#475569", "Noir Foncé", "#0F172A")
+        hasWord("rouge", "red", "bordeaux", "grenat", "terracotta", "brique", "corail") ->
+            DuoToneDefaultSpec("Rouge Clair", "#FCA5A5", "Rouge Foncé", "#7F1D1D")
+        hasWord("rose", "pink", "saumon") ->
+            DuoToneDefaultSpec("Rose Clair", "#FBCFE8", "Rose Foncé", "#9D174D")
+        hasWord("mauve", "violet", "lilas", "prune") ->
+            DuoToneDefaultSpec("Mauve Clair", "#D8B4FE", "Mauve Foncé", "#581C87")
+        hasWord("jaune", "yellow", "moutarde", "ocre") ->
+            DuoToneDefaultSpec("Jaune Clair", "#FEF08A", "Jaune Foncé", "#A16207")
+        hasWord("colorado", "orange", "ambre") ->
+            DuoToneDefaultSpec("Colorado Clair", "#FDBA74", "Colorado Foncé", "#7C2D12")
+        hasWord("creme", "cream") ->
+            DuoToneDefaultSpec("Crème Clair", "#FFFBEB", "Crème Foncé", "#D6C49E")
+        hasWord("beige", "sable", "sand", "champagne", "vanille", "miel", "dore", "gold", "travertin", "marfil") ->
+            DuoToneDefaultSpec("Beige Clair", "#F5E6C8", "Beige Foncé", "#A17F55")
+        else -> {
+            val cleanBase = colorName.trim()
+                .replace(Regex("""(?i)\b(clair|claire|fonc[eé]e?|min[eé]ral|chaleureux|brillant)\b"""), "")
+                .trim()
+                .ifBlank { "Ton" }
+            if (cleanBase.equals("Ton", ignoreCase = true)) {
+                DuoToneDefaultSpec("Ton Clair", fallbackHex.ifBlank { "#CBD5E1" }, "Ton Foncé", "#475569")
+            } else {
+                DuoToneDefaultSpec("$cleanBase Clair", fallbackHex.ifBlank { "#CBD5E1" }, "$cleanBase Foncé", "#475569")
+            }
+        }
+    }
+}
+
 fun formatProductDesignation(product: TileProduct): String {
     return formatRawDesignation(
         name = product.name,
         usine = product.usine,
         dimension = product.dimension,
         finition = product.finition,
-        choix = product.choix
+        choix = product.choix,
+        colorName = product.colorName
     )
 }
 
@@ -1491,7 +1562,8 @@ fun formatCartItemDesignation(item: CartItem, catalogProduct: TileProduct? = nul
         usine = if (isCatalogMatch) catalogProduct!!.usine else item.usine,
         dimension = if (isCatalogMatch) catalogProduct!!.dimension else item.dimension,
         finition = if (isCatalogMatch) catalogProduct!!.finition else "",
-        choix = effectiveChoix
+        choix = effectiveChoix,
+        colorName = if (isCatalogMatch) catalogProduct!!.colorName else item.colorName
     )
 }
 
@@ -1500,7 +1572,8 @@ fun formatRawDesignation(
     usine: String,
     dimension: String,
     finition: String = "",
-    choix: String = ""
+    choix: String = "",
+    colorName: String = ""
 ): String {
     val dimSlash = formatDimensionSlash(dimension)
     val rawCleanUsine = CATEGORY_WORDS_REGEX.replace(usine.trim(), " ")
@@ -1536,11 +1609,16 @@ fun formatRawDesignation(
         }
     }
     val finLabel = formatFinitionLabel(finition)
+    if (finLabel.isNotBlank()) {
+        val finTokens = finLabel.split("•", " ").map { it.trim() }.filter { it.length >= 2 }
+        finTokens.forEach { ft ->
+            model = Regex("""(?i)\b${Regex.escape(ft)}\b""").replace(model, " ")
+        }
+    }
     if (finLabel.equals("Rectifié", ignoreCase = true)) {
         model = TRAILING_RECT_TOKEN_REGEX.replace(model, "").trim()
     }
 
-    // Global deduplication across usine + model tokens (prevents "FCM MALEH FCM" or repeated factory/model words)
     val cleanUsineRaw = if (
         rawCleanUsine.isNotBlank() &&
         ANY_DIM_TOKEN_REGEX.matches(rawCleanUsine) &&
@@ -1591,19 +1669,31 @@ fun formatRawDesignation(
         }
     }
 
-    val base = listOf(displayDim, cleanUsine, modelPart)
-        .filter { it.isNotBlank() }
-        .joinToString(" ")
+    // Strict showroom designation order:
+    // Dimension -> Usine -> Nom article -> Couleur -> Finition -> CC
+    val cleanColor = colorName.trim()
+    val normModelAndBase = normalizeSearchText("$cleanUsine $modelPart")
+    val colorPart = if (
+        cleanColor.isNotBlank() &&
+        !cleanColor.equals("Gris Minéral", ignoreCase = true) &&
+        !normModelAndBase.contains(normalizeSearchText(cleanColor))
+    ) cleanColor else ""
 
-    val suffixes = buildList {
-        if (finLabel.isNotBlank() && !base.contains(finLabel, ignoreCase = true)) add(finLabel)
+    val orderedParts = buildList {
+        if (displayDim.isNotBlank()) add(displayDim)
+        if (cleanUsine.isNotBlank()) add(cleanUsine)
+        if (modelPart.isNotBlank()) add(modelPart)
+        if (colorPart.isNotBlank()) add(colorPart)
+        if (finLabel.isNotBlank() && !normalizeSearchText(modelPart).contains(normalizeSearchText(finLabel))) {
+            add(finLabel)
+        }
         if (isCcChoice) {
             add("CC")
         } else if (normChoix.isNotBlank() && !isExplicitNonCc) {
             add(normChoix)
         }
     }
-    return if (suffixes.isEmpty()) base else "$base • ${suffixes.joinToString(" • ")}"
+    return orderedParts.joinToString(" ").replace(WHITESPACE_REGEX, " ").trim()
 }
 
 fun normalizeSearchText(text: String): String {
@@ -2356,11 +2446,6 @@ fun extractMatchingPlintheName(rawName: String, dimension: String = "", usine: S
         }
     }
     return tokens.joinToString(" ").trim().ifBlank { s.ifBlank { rawName.trim() } }
-}
-
-fun isMotifEligibleDimension(dimension: String): Boolean {
-    val key = normalizeDimensionKey(dimension)
-    return key == "30/60" || key == "25/60" || key == "25/70" || key == "25/75" || key == "45/90" || key == "30/90"
 }
 
 fun isTile30x65(dimension: String): Boolean = normalizeDimensionKey(dimension) == "30/65"

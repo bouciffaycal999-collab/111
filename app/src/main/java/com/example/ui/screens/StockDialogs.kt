@@ -561,14 +561,36 @@ fun ProductFicheDialog(
     var customColorInput by remember { mutableStateOf("") }
     var imagePath by remember { mutableStateOf(initialProduct?.image ?: "") }
 
-    // 2-Tone (Duo-Tone) configuration
+    // 2-Tone (Duo-Tone) configuration — dynamically follows the article's color (never hardcoded Beige)
     var hasDuoTone by remember { mutableStateOf(initialProduct?.hasDuoTone ?: false) }
-    var tone1Name by remember { mutableStateOf(initialProduct?.tone1Name?.ifBlank { "Beige Clair" } ?: "Beige Clair") }
-    var tone1Hex by remember { mutableStateOf(initialProduct?.tone1Hex?.ifBlank { "#F3E8D7" } ?: "#F3E8D7") }
-    var tone2Name by remember { mutableStateOf(initialProduct?.tone2Name?.ifBlank { "Beige Foncé" } ?: "Beige Foncé") }
-    var tone2Hex by remember { mutableStateOf(initialProduct?.tone2Hex?.ifBlank { "#A68964" } ?: "#A68964") }
+    val initDuoDefaults = remember(initialProduct?.id) {
+        com.example.data.model.resolveDuoToneDefaultsForColor(
+            colorName = initialProduct?.colorName ?: "Beige",
+            productName = initialProduct?.name ?: "",
+            fallbackHex = initialProduct?.color ?: "#DFCBB0"
+        )
+    }
+    var userEditedTones by remember { mutableStateOf(initialProduct?.tone1Name?.isNotBlank() == true) }
+    var tone1Name by remember { mutableStateOf(initialProduct?.tone1Name?.ifBlank { initDuoDefaults.tone1Name } ?: initDuoDefaults.tone1Name) }
+    var tone1Hex by remember { mutableStateOf(initialProduct?.tone1Hex?.ifBlank { initDuoDefaults.tone1Hex } ?: initDuoDefaults.tone1Hex) }
+    var tone2Name by remember { mutableStateOf(initialProduct?.tone2Name?.ifBlank { initDuoDefaults.tone2Name } ?: initDuoDefaults.tone2Name) }
+    var tone2Hex by remember { mutableStateOf(initialProduct?.tone2Hex?.ifBlank { initDuoDefaults.tone2Hex } ?: initDuoDefaults.tone2Hex) }
 
-    // Motifs checkboxes (Cuisine, Douche, Mosaïque) — NEVER for 30/65!
+    LaunchedEffect(colorName, name, colorHex) {
+        if (!userEditedTones) {
+            val d = com.example.data.model.resolveDuoToneDefaultsForColor(
+                colorName = colorName,
+                productName = name,
+                fallbackHex = colorHex
+            )
+            tone1Name = d.tone1Name
+            tone1Hex = d.tone1Hex
+            tone2Name = d.tone2Name
+            tone2Hex = d.tone2Hex
+        }
+    }
+
+    // Motifs checkboxes — strictly ONLY for 45/90, 30/60, 25/60, 25/70, 30/90, 25/75 (NEVER DDS or 120/60!)
     var checkedMotifs by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val effectiveDim = remember(selectedDim, customDimInput) {
@@ -579,11 +601,9 @@ fun ProductFicheDialog(
     val is45 = isTile45x45(effectiveDim)
     val isStrictPieceDim = normEffectiveDim in STRICT_PIECE_DIMS
     val isPlintheDim = normEffectiveDim in PLINTHE_DIMS_STRICT
-    val isPlintheEligible = !isEditing && !isPlintheDim && (is60 || is45 || normEffectiveDim == "33/33")
-    val isMotifEligible = !isEditing &&
-        normEffectiveDim != "30/65" &&
-        !isPlintheDim &&
-        normEffectiveDim !in setOf("10/60", "15/60", "10/30", "7/60")
+    // Plinthe dédiée ONLY for 60/60 (8/60) and 45/45 (8/45 or 9/45)
+    val isPlintheEligible = !isEditing && !isPlintheDim && (is60 || is45)
+    val isMotifEligible = !isEditing && com.example.data.model.isMotifEligibleDimension(effectiveDim)
 
     var pricingUnit by remember {
         mutableStateOf(
@@ -779,9 +799,18 @@ fun ProductFicheDialog(
             else -> "carton"
         }
 
+        val formattedDesignation = com.example.data.model.formatRawDesignation(
+            name = cleanName,
+            usine = cleanUsine,
+            dimension = effectiveDim,
+            finition = cleanFinitions,
+            choix = initialProduct?.choix ?: "1er Choix",
+            colorName = colorName.trim()
+        ).ifBlank { cleanName }
+
         val finalProduct = TileProduct(
             id = initialProduct?.id ?: "p_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
-            name = cleanName,
+            name = formattedDesignation,
             usine = cleanUsine,
             dimension = effectiveDim,
             m2Carton = if (isPieceSale || isPlintheCartonDim) 1.0 else parsedM2,
@@ -1270,7 +1299,7 @@ fun ProductFicheDialog(
                                         allColorOptions.forEach { opt ->
                                             val sel = tone1Name.equals(opt.label, ignoreCase = true)
                                             Surface(
-                                                onClick = { tone1Name = opt.label; tone1Hex = opt.hex },
+                                                onClick = { userEditedTones = true; tone1Name = opt.label; tone1Hex = opt.hex },
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = if (sel) Amber950 else Slate900,
                                                 border = BorderStroke(1.dp, if (sel) Amber400 else Slate700)
@@ -1294,7 +1323,7 @@ fun ProductFicheDialog(
                                         allColorOptions.forEach { opt ->
                                             val sel = tone2Name.equals(opt.label, ignoreCase = true)
                                             Surface(
-                                                onClick = { tone2Name = opt.label; tone2Hex = opt.hex },
+                                                onClick = { userEditedTones = true; tone2Name = opt.label; tone2Hex = opt.hex },
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = if (sel) Purple950 else Slate900,
                                                 border = BorderStroke(1.dp, if (sel) Purple500 else Slate700)
@@ -1556,15 +1585,17 @@ fun ProductFicheDialog(
                             }
                         }
 
-                        // Dedicated Plinthe Creation Toggle (8/45 par carton • 8/60, 9/45, 8/33 à la pièce — Nom seul)
+                        // Dedicated Plinthe Creation Toggle (strictly 8/60 ONLY on 60/60 • 8/45 or 9/45 ONLY on 45/45)
                         if (isPlintheEligible) {
-                            val isSelPlinthe845 = selectedPlintheDim == "8/45"
+                            val allowedPlintheDims = if (is60) listOf("8/60") else listOf("8/45", "9/45")
+                            val effectivePlintheDim = if (selectedPlintheDim in allowedPlintheDims) selectedPlintheDim else allowedPlintheDims.first()
+                            val isSelPlintheCarton = isPlintheCartonDimension(effectivePlintheDim)
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("fiche_plinthe_auto_card"),
                                 shape = RoundedCornerShape(12.dp),
-                                color = Navy950,
+                                color = Slate900,
                                 border = BorderStroke(1.2.dp, if (autoCreatePlinthe) Cyan500 else Slate700)
                             ) {
                                 Column(
@@ -1578,16 +1609,16 @@ fun ProductFicheDialog(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Créer Plinthe dédiée ($selectedPlintheDim)",
+                                                text = "Créer Plinthe dédiée ($effectivePlintheDim)",
                                                 style = MaterialTheme.typography.labelLarge,
-                                                color = Cyan300,
+                                                color = Cyan400,
                                                 fontWeight = FontWeight.Black
                                             )
                                             Text(
-                                                text = if (isSelPlinthe845) {
-                                                    "Prend uniquement le nom du modèle (sans usine ni finition), vendue par CARTON (20 pcs)"
+                                                text = if (isSelPlintheCarton) {
+                                                    "Pour 45/45 : vendue par CARTON (20 pcs)"
                                                 } else {
-                                                    "Prend uniquement le nom du modèle (sans usine ni finition), vendue à la pièce"
+                                                    "Pour 60/60 : vendue à la pièce (pc)"
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = Slate400
@@ -1595,7 +1626,10 @@ fun ProductFicheDialog(
                                         }
                                         Switch(
                                             checked = autoCreatePlinthe,
-                                            onCheckedChange = { autoCreatePlinthe = it },
+                                            onCheckedChange = {
+                                                autoCreatePlinthe = it
+                                                selectedPlintheDim = effectivePlintheDim
+                                            },
                                             colors = SwitchDefaults.colors(
                                                 checkedThumbColor = OnGold,
                                                 checkedTrackColor = Cyan500
@@ -1608,12 +1642,13 @@ fun ProductFicheDialog(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            PLINTHE_DIMS_STRICT.forEach { pDim ->
-                                                val sel = selectedPlintheDim == pDim
+                                            allowedPlintheDims.forEach { pDim ->
+                                                val sel = effectivePlintheDim == pDim
+                                                val isCrt = isPlintheCartonDimension(pDim)
                                                 Surface(
                                                     onClick = {
                                                         selectedPlintheDim = pDim
-                                                        plinthePriceStr = if (pDim == "8/45") "800" else "150"
+                                                        plinthePriceStr = if (isCrt) "800" else "150"
                                                     },
                                                     shape = RoundedCornerShape(8.dp),
                                                     color = if (sel) Cyan500 else Slate900,
@@ -1624,7 +1659,7 @@ fun ProductFicheDialog(
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Text(
-                                                            text = if (pDim == "8/45") "8/45 crt" else pDim,
+                                                            text = if (isCrt) "$pDim (carton)" else "$pDim (pc)",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = if (sel) OnGold else Slate200,
                                                             fontWeight = FontWeight.Black
@@ -1638,8 +1673,8 @@ fun ProductFicheDialog(
                                             onValueChange = { plinthePriceStr = it },
                                             label = {
                                                 Text(
-                                                    if (isSelPlinthe845) "Prix Plinthe 8/45 (DA / carton)"
-                                                    else "Prix Plinthe $selectedPlintheDim (DA / pièce)"
+                                                    if (isSelPlintheCarton) "Prix Plinthe $effectivePlintheDim (DA / carton)"
+                                                    else "Prix Plinthe $effectivePlintheDim (DA / pièce)"
                                                 )
                                             },
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

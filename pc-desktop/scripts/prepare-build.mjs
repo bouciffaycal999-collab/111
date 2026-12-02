@@ -102,6 +102,7 @@ const requiredFiles = [
   "styles.css",
   "js/app.js",
   "js/pos-domain.js",
+  "js/catalog-seed-v11.js",
   "js/lan-sync.js",
   "js/invoice-template.js",
   "js/invoice-studio-ui.js",

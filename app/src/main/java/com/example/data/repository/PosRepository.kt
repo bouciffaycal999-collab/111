@@ -146,6 +146,7 @@ class PosRepository(
         private const val KV_CATALOG_CLEANUP_V10 = "catalog_cleanup_palettes_motifs_v10"
         private const val KV_CLEAN_SLATE_V11 = "clean_slate_reset_v11"
         private const val KV_CLEAN_SLATE_V12 = "clean_slate_reset_v12"
+        private const val KV_CATALOG_RESTORE_V11 = "catalog_restore_archive_v11"
         private const val KV_FACTORY_DIM_COLISAGE = "factory_dim_colisage_v1"
         private const val KV_IMPORTED_CLOTURE_CATEGORIES = "imported_cloture_categories"
         private const val KV_HELD_CARTS = "held_carts_v1"
@@ -462,6 +463,50 @@ class PosRepository(
         dao.putKv(AppKvEntity(KV_FACTORY_DIM_COLISAGE, root.toString()))
     }
 
+    private fun loadConsolidatedArchiveCatalogV11(): List<TileProduct> {
+        return runCatching {
+            val raw = context.assets.open("catalog_seed_v11.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val arr = JSONArray(raw)
+            val list = ArrayList<TileProduct>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                val name = o.optString("name").trim()
+                if (id.isBlank() || name.isBlank()) continue
+                list.add(
+                    TileProduct(
+                        id = id,
+                        name = name,
+                        usine = o.optString("usine", ""),
+                        dimension = o.optString("dimension", "60/60"),
+                        m2Carton = o.optDouble("m2Carton", 1.44).coerceAtLeast(0.01),
+                        pcs = o.optInt("pcs", 4).coerceAtLeast(1),
+                        prix = o.optDouble("prix", 0.0).coerceAtLeast(0.0),
+                        prixAchat = o.optDouble("prixAchat", 0.0).coerceAtLeast(0.0),
+                        stock = o.optInt("stock", 0).coerceAtLeast(0),
+                        color = o.optString("color", "#94A3B8").ifBlank { "#94A3B8" },
+                        colorName = o.optString("colorName", ""),
+                        image = o.optString("image", ""),
+                        finition = o.optString("finition", "Brillant"),
+                        choix = o.optString("choix", "1er Choix"),
+                        categorie = o.optString("categorie", "sol"),
+                        description = o.optString("description", ""),
+                        pricingUnit = if (o.optString("pricingUnit") == "piece") "piece" else "carton",
+                        prixPiece = o.optDouble("prixPiece", 0.0).coerceAtLeast(0.0),
+                        prixGros = o.optDouble("prixGros", 0.0).coerceAtLeast(0.0),
+                        unitsPerPalette = o.optInt("unitsPerPalette", 0).coerceAtLeast(0),
+                        hasDuoTone = o.optBoolean("hasDuoTone", false),
+                        tone1Name = o.optString("tone1Name", ""),
+                        tone1Hex = o.optString("tone1Hex", ""),
+                        tone2Name = o.optString("tone2Name", ""),
+                        tone2Hex = o.optString("tone2Hex", "")
+                    )
+                )
+            }
+            list
+        }.getOrElse { emptyList() }
+    }
+
     suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
         if (dao.getKv(KV_CLEAN_SLATE_V12) == null) {
             // One-time clean slate V12: remove ALL existing articles cleanly so Phone & PC start from 0 articles
@@ -484,6 +529,21 @@ class PosRepository(
                 dao.putKv(AppKvEntity(KV_CATALOG_CLEANUP_V10, "1"))
                 dao.putKv(AppKvEntity(KV_CLEAN_SLATE_V11, "1"))
                 dao.putKv(AppKvEntity(KV_CLEAN_SLATE_V12, "1"))
+            }
+        }
+        if (dao.getKv(KV_CATALOG_RESTORE_V11) == null) {
+            val archiveProducts = loadConsolidatedArchiveCatalogV11()
+            if (archiveProducts.isNotEmpty()) {
+                db.withTransaction {
+                    val nowTs = System.currentTimeMillis()
+                    dao.insertProducts(archiveProducts.map { it.toEntity() })
+                    val tsObj = JSONObject(dao.getKv(KV_LAN_PRODUCT_TS)?.jsonValue ?: "{}")
+                    archiveProducts.forEach { p -> tsObj.put(p.id, nowTs) }
+                    dao.putKv(AppKvEntity(KV_LAN_PRODUCT_TS, tsObj.toString()))
+                    dao.putKv(AppKvEntity(KV_CATALOG_RESTORE_V11, "1"))
+                }
+            } else {
+                dao.putKv(AppKvEntity(KV_CATALOG_RESTORE_V11, "1"))
             }
         }
         val existingUsers = dao.getUsersSnapshot()

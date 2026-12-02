@@ -467,9 +467,9 @@ fun PosScreen(
     val totalLinesCount = cart.size + freeLines.size
     val searchFocusRequester = remember { FocusRequester() }
 
-    val showroomCanvasBg = Color(0xFF070C17)
-    val showroomPanelBg = Color(0xFF0E1728)
-    val showroomBorder = Color(0xFF1E2D47)
+    val showroomCanvasBg = Slate950
+    val showroomPanelBg = Slate900
+    val showroomBorder = Slate800
 
     BoxWithConstraints(
         modifier = Modifier
@@ -1011,16 +1011,16 @@ fun PosScreen(
                         shape = RoundedCornerShape(16.dp),
                         color = when {
                             isOverCartDropZone -> Emerald950
-                            draggingProduct != null -> Color(0xFF0A2E2A)
-                            hasItems -> Color(0xFF0A2029)
+                            draggingProduct != null -> Purple950
+                            hasItems -> Amber950
                             else -> showroomPanelBg
                         },
                         border = BorderStroke(
                             width = if (draggingProduct != null) 2.5.dp else 1.6.dp,
                             color = when {
-                                isOverCartDropZone -> BannerEmerald
-                                draggingProduct != null -> Emerald400
-                                hasItems -> Emerald400
+                                isOverCartDropZone -> Emerald500
+                                draggingProduct != null -> Purple500
+                                hasItems -> Amber500
                                 else -> showroomBorder
                             }
                         ),
@@ -1046,7 +1046,7 @@ fun PosScreen(
                                     Icon(
                                         imageVector = Icons.Default.ShoppingCart,
                                         contentDescription = "Panier",
-                                        tint = if (draggingProduct != null) BannerEmerald else if (hasItems) BannerGold else Amber400,
+                                        tint = if (draggingProduct != null) Emerald500 else Amber400,
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
@@ -1060,7 +1060,7 @@ fun PosScreen(
                                             else -> "$totalLinesCount article(s) • ${cart.sumOf { it.cartons }} Ctn • ${formatM2(cart.sumOf { it.m2Total })} m²"
                                         },
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (draggingProduct != null) Emerald300 else if (hasItems) OnDark.copy(alpha = 0.9f) else Slate200,
+                                        color = if (draggingProduct != null) Emerald400 else Slate100,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1070,13 +1070,13 @@ fun PosScreen(
                                         Text(
                                             text = formatDa(barNetTotal),
                                             style = PosNumericTextStyle.copy(fontSize = if (isNarrow) 17.sp else 19.sp),
-                                            color = if (hasItems) BannerEmerald else Emerald400
+                                            color = if (hasItems) Emerald400 else Amber400
                                         )
                                         if (hasItems && returnDeductionDa > 0.01) {
                                             Text(
                                                 text = "(-${formatDa(returnDeductionDa)} ret.)",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Rose300,
+                                                color = Rose400,
                                                 fontWeight = FontWeight.Black,
                                                 maxLines = 1
                                             )
@@ -1117,10 +1117,10 @@ fun PosScreen(
                         .fillMaxHeight()
                         .onGloballyPositioned { coords -> cartDropBounds = coords.boundsInRoot() }
                         .testTag("pos_desktop_side_cart"),
-                    color = if (isOverCartDropZone) Color(0xFF0A2A24) else Slate900,
+                    color = if (isOverCartDropZone) Emerald950 else Slate900,
                     border = BorderStroke(
-                        width = if (draggingProduct != null) 2.5.dp else 1.dp,
-                        color = if (isOverCartDropZone) BannerEmerald else if (draggingProduct != null) Emerald500 else Slate800
+                        width = if (draggingProduct != null) 2.5.dp else 1.2.dp,
+                        color = if (isOverCartDropZone) Emerald500 else if (draggingProduct != null) Purple500 else Slate800
                     )
                 ) {
                     PosCartPanel(
@@ -1604,10 +1604,10 @@ private fun ProductTileCard(
     val visualColor = remember(product.id, product.name, product.colorName, designation) {
         resolvePrimaryTileVisualColor(product, designation)
     }
-    val isLightCard = !isJeton && visualColor?.isLightCard == true
+    val isLightCard = isJeton || visualColor == null || visualColor.isLightCard
     val titleBaseColor = when {
-        isJeton -> BannerGold
-        isLightCard -> Color(0xFF111827)
+        isJeton -> Amber400
+        isLightCard -> Slate100
         else -> Color(0xFFF8FAFC)
     }
     val colorizedDesignation = remember(designation, isJeton, isLightCard) {
@@ -1621,12 +1621,12 @@ private fun ProductTileCard(
     val cardBg = when {
         isJeton -> Yellow950
         visualColor != null -> visualColor.cardBackground
-        else -> Color(0xFF111B2E)
+        else -> Slate900
     }
     val cardBorder = when {
-        isJeton -> BannerGold
+        isJeton -> Yellow500
         visualColor != null -> visualColor.cardBorderColor
-        else -> Color(0xFF22334F)
+        else -> Slate800
     }
 
     Surface(
@@ -1950,8 +1950,8 @@ private fun ProductTileListRow(
     val visualColor = remember(product.id, product.name, product.colorName, designation) {
         resolvePrimaryTileVisualColor(product, designation)
     }
-    val isLightCard = visualColor?.isLightCard == true
-    val titleBaseColor = if (isLightCard) Color(0xFF111827) else Color(0xFFF8FAFC)
+    val isLightCard = visualColor == null || visualColor.isLightCard
+    val titleBaseColor = if (isLightCard) Slate100 else Color(0xFFF8FAFC)
     val colorizedDesignation = remember(designation, isLightCard) {
         buildColorizedDesignation(
             designation = designation,
@@ -1960,8 +1960,8 @@ private fun ProductTileListRow(
             isLightSurface = isLightCard
         )
     }
-    val rowBg = visualColor?.cardBackground ?: Color(0xFF111B2E)
-    val rowBorder = visualColor?.cardBorderColor ?: Color(0xFF22334F)
+    val rowBg = visualColor?.cardBackground ?: Slate900
+    val rowBorder = visualColor?.cardBorderColor ?: Slate800
     var rowRootPos by remember { mutableStateOf(Offset.Zero) }
 
     Surface(

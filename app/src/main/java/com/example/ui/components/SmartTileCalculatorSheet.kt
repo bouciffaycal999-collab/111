@@ -377,8 +377,15 @@ fun SmartTileCalculatorSheet(
 
     // 2-Tone split is proposed ONLY when the article explicitly has `hasDuoTone == true`
     val productHasDuoTone = product?.hasDuoTone == true
-    val tone1Label = product?.tone1Name?.trim().orEmpty().ifBlank { "Clair" }
-    val tone2Label = product?.tone2Name?.trim().orEmpty().ifBlank { "Foncé" }
+    val dynamicToneDefaults = remember(product?.id, product?.colorName, product?.name, product?.color) {
+        com.example.data.model.resolveDuoToneDefaultsForColor(
+            colorName = product?.colorName.orEmpty(),
+            productName = product?.name.orEmpty(),
+            fallbackHex = product?.color ?: "#94A3B8"
+        )
+    }
+    val tone1Label = product?.tone1Name?.trim().orEmpty().ifBlank { dynamicToneDefaults.tone1Name }
+    val tone2Label = product?.tone2Name?.trim().orEmpty().ifBlank { dynamicToneDefaults.tone2Name }
     var duoSplitMode by remember(product?.id, editingCartItem?.id, productHasDuoTone) {
         mutableStateOf(
             if (productHasDuoTone) DuoToneSplitMode.HALF_HALF else DuoToneSplitMode.SINGLE

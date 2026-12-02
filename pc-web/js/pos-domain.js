@@ -66,6 +66,75 @@ export const PLINTHE_DIMENSIONS = ["8/60", "8/45", "9/45", "8/33"];
 export const FRISE_DIMENSIONS = ["10/60", "15/60", "10/30", "7/60"];
 export const COURDON_MODELS = ["Simple", "Dam3a", "Versaci", "Sansla", "Pinasa", "Dolars", "Acaro", "4 Point"];
 export const MOTIF_KINDS = ["Cuisine", "Douche", "Mosaïque", "Dessin 3D", "Relief"];
+export const MOTIF_ELIGIBLE_DIMENSIONS = ["45/90", "30/60", "25/60", "25/70", "30/90", "25/75"];
+
+export function isMotifEligibleDimension(dimension) {
+  const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
+  if (!d) return false;
+  if (MOTIF_ELIGIBLE_DIMENSIONS.includes(d)) return true;
+  const parts = d.split("/");
+  if (parts.length === 2) {
+    return MOTIF_ELIGIBLE_DIMENSIONS.includes(`${parts[1]}/${parts[0]}`);
+  }
+  return false;
+}
+
+export function resolveAllowedPlintheDimsForDimension(dimension) {
+  const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
+  if (d === "60/60") return ["8/60"];
+  if (d === "45/45") return ["8/45", "9/45"];
+  return [];
+}
+
+export function resolveDuoToneDefaultsForColor(colorName = "", productName = "", fallbackHex = "") {
+  const raw = normalizeTextFr(`${colorName || ""} ${productName || ""}`);
+  if (raw.includes("gris") || raw.includes("grise") || raw.includes("grey") || raw.includes("gray") || raw.includes("anthracite") || raw.includes("perle") || raw.includes("argent")) {
+    return { tone1Name: "Gris Clair", tone1Hex: "#CBD5E1", tone2Name: "Gris Foncé", tone2Hex: "#475569" };
+  }
+  if (raw.includes("bleu") || raw.includes("blue") || raw.includes("azur") || raw.includes("marine") || raw.includes("turquoise") || raw.includes("cyan")) {
+    return { tone1Name: "Bleu Clair", tone1Hex: "#93C5FD", tone2Name: "Bleu Foncé", tone2Hex: "#1D4ED8" };
+  }
+  if (raw.includes("vert") || raw.includes("green") || raw.includes("olive") || raw.includes("emeraude") || raw.includes("sauge")) {
+    return { tone1Name: "Vert Clair", tone1Hex: "#86EFAC", tone2Name: "Vert Foncé", tone2Hex: "#15803D" };
+  }
+  if (raw.includes("marron") || raw.includes("chocolat") || raw.includes("wenge") || raw.includes("bois") || raw.includes("chene") || raw.includes("noyer") || raw.includes("miel") || raw.includes("caramel") || raw.includes("colorado") || raw.includes("tabac")) {
+    return { tone1Name: "Marron Clair", tone1Hex: "#C08457", tone2Name: "Marron Foncé", tone2Hex: "#5C3317" };
+  }
+  if (raw.includes("rose") || raw.includes("pink") || raw.includes("corail") || raw.includes("saumon")) {
+    return { tone1Name: "Rose Clair", tone1Hex: "#FBCFE8", tone2Name: "Rose Foncé", tone2Hex: "#BE185D" };
+  }
+  if (raw.includes("mauve") || raw.includes("violet") || raw.includes("lilas") || raw.includes("prune")) {
+    return { tone1Name: "Mauve Clair", tone1Hex: "#DDD6FE", tone2Name: "Mauve Foncé", tone2Hex: "#6D28D9" };
+  }
+  if (raw.includes("rouge") || raw.includes("red") || raw.includes("bordeaux") || raw.includes("terracotta")) {
+    return { tone1Name: "Rouge Clair", tone1Hex: "#FCA5A5", tone2Name: "Rouge Foncé", tone2Hex: "#B91C1C" };
+  }
+  if (raw.includes("jaune") || raw.includes("yellow") || raw.includes("dore") || raw.includes("gold") || raw.includes("ocre")) {
+    return { tone1Name: "Jaune Clair", tone1Hex: "#FEF08A", tone2Name: "Jaune Foncé", tone2Hex: "#CA8A04" };
+  }
+  if (raw.includes("noir") || raw.includes("black")) {
+    return { tone1Name: "Gris Clair", tone1Hex: "#94A3B8", tone2Name: "Noir", tone2Hex: "#111827" };
+  }
+  if (raw.includes("creme") || raw.includes("ivoire")) {
+    return { tone1Name: "Crème Clair", tone1Hex: "#FFFBEB", tone2Name: "Crème Foncé", tone2Hex: "#E5C99B" };
+  }
+  if (raw.includes("blanc") || raw.includes("white")) {
+    return { tone1Name: "Blanc", tone1Hex: "#F8FAFC", tone2Name: "Gris Clair", tone2Hex: "#CBD5E1" };
+  }
+  if (raw.includes("beige") || raw.includes("sable") || raw.includes("taupe")) {
+    return { tone1Name: "Beige Clair", tone1Hex: "#F5E6C8", tone2Name: "Beige Foncé", tone2Hex: "#A17F55" };
+  }
+  const cleanColor = String(colorName || "").replace(/\b(clair|claire|fonce|foncee|foncé|foncée)\b/gi, "").trim();
+  if (cleanColor) {
+    return {
+      tone1Name: `${cleanColor} Clair`,
+      tone1Hex: fallbackHex || "#E2E8F0",
+      tone2Name: `${cleanColor} Foncé`,
+      tone2Hex: fallbackHex || "#475569",
+    };
+  }
+  return { tone1Name: "Ton Clair", tone1Hex: "#E2E8F0", tone2Name: "Ton Foncé", tone2Hex: "#64748B" };
+}
 
 export const FACTORY_DIMENSIONS_MATRIX = {
   BATI: ["120/60", "60/60", "45/45", "30/65", "30/30", "20/75"],
@@ -1778,33 +1847,82 @@ export function parseFrNumber(value, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-export function buildGuidedFreeDesignation({ dimension = "", usine = "", modelName = "", finitions = [], colorName = "" }) {
-  const parts = [];
-  const dim = String(dimension || "").trim();
-  const u = String(usine || "").trim();
-  const m = String(modelName || "").trim();
-  const fins = (Array.isArray(finitions) ? finitions : [])
-    .map((f) => normalizeFinitionLabel(f) || String(f || "").trim())
-    .filter(Boolean);
-  const col = String(colorName || "").trim();
+export function formatProductDesignationStrict({
+  dimension = "",
+  usine = "",
+  modelName = "",
+  name = "",
+  colorName = "",
+  finitions = [],
+  finition = "",
+  categorie = "",
+  isAccessory = false,
+}) {
+  const accFlag =
+    Boolean(isAccessory) ||
+    ["plinthe", "frise", "courdon"].includes(String(categorie || "").toLowerCase());
+  let rawModel = String(modelName || name || "").trim();
+  const hasCc = /(^|[\s•/-])c\.?c\.?($|[\s•/-])/i.test(rawModel);
+  rawModel = rawModel.replace(/(^|\s)c\.?c\.?(?=\s|$)/gi, " ").replace(/\s+/g, " ").trim();
 
+  const dim = String(dimension || "").trim().replace(/[×xX]/g, "/");
+  const u = accFlag ? "" : canonicalDesktopUsine(usine);
+  const col = String(colorName || "").trim();
+  const finsList = Array.isArray(finitions) && finitions.length > 0
+    ? finitions.map((f) => normalizeFinitionLabel(f) || String(f || "").trim()).filter(Boolean)
+    : String(finition || "")
+        .split(/[,/+]/)
+        .map((f) => normalizeFinitionLabel(f) || String(f || "").trim())
+        .filter(Boolean);
+  const finStr = accFlag ? "" : finsList.join(" ");
+
+  // Strip already-embedded dim / usine / color / finition tokens from rawModel to enforce strict order
+  let cleanModel = rawModel;
+  const stripToken = (text, token) => {
+    const t = String(token || "").trim();
+    if (!t) return text;
+    const escRe = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return text.replace(new RegExp(`(^|\\s)${escRe}(?=\\s|$)`, "gi"), " ").replace(/\s+/g, " ").trim();
+  };
+  if (dim) {
+    cleanModel = stripToken(cleanModel, dim);
+    cleanModel = stripToken(cleanModel, dim.replace(/\//g, "x"));
+    cleanModel = stripToken(cleanModel, dim.replace(/\//g, "×"));
+  }
+  if (u) cleanModel = stripToken(cleanModel, u);
+  if (col) cleanModel = stripToken(cleanModel, col);
+  for (const fl of finsList) cleanModel = stripToken(cleanModel, fl);
+
+  // Strict Casaceram 1.1 order: Dimension -> Usine -> Nom article -> Couleur -> Finition -> CC
+  const parts = [];
   if (dim) parts.push(dim);
-  if (m) parts.push(m);
-  if (u && !normalizeTextFr(m).includes(normalizeTextFr(u))) parts.push(u);
-  if (col && !normalizeTextFr(m).includes(normalizeTextFr(col))) parts.push(col);
-  if (fins.length > 0) parts.push(fins.join(" / "));
-  return parts.join(" • ").trim();
+  if (u) parts.push(u);
+  if (cleanModel) parts.push(cleanModel);
+  if (col) parts.push(col);
+  if (finStr) parts.push(finStr);
+  if (hasCc) parts.push("CC");
+
+  return parts.join(" ").replace(/\s+/g, " ").trim() || rawModel;
 }
 
-// --- Plinthe & Motif Generators (Strictly Name Only — NO Usine, NO Finition, Piece-Only) ---
+export function buildGuidedFreeDesignation({ dimension = "", usine = "", modelName = "", finitions = [], colorName = "" }) {
+  return formatProductDesignationStrict({
+    dimension,
+    usine,
+    modelName,
+    colorName,
+    finitions,
+    isAccessory: false,
+  });
+}
+
+// --- Plinthe & Motif Generators (Strictly Conditional by Dimension) ---
 
 export function resolvePlintheDimForProduct(dimension, explicitDim = "") {
-  if (PLINTHE_DIMENSIONS.includes(explicitDim)) return explicitDim;
-  const d = normalizeDimensionKey(dimension).replace(/×/g, "/");
-  if (d.includes("60")) return "8/60";
-  if (d.includes("45")) return "8/45";
-  if (d.includes("33")) return "8/33";
-  return "8/60";
+  const allowed = resolveAllowedPlintheDimsForDimension(dimension);
+  if (allowed.length === 0) return "";
+  if (explicitDim && allowed.includes(explicitDim)) return explicitDim;
+  return allowed[0];
 }
 
 export function buildAssociatedDdsPlinthe(product, explicitPlintheDim = "") {
@@ -1827,13 +1945,23 @@ export function buildAssociatedDdsPlinthe(product, explicitPlintheDim = "") {
 
   if (isExplicitNonPlinthe) return null;
 
-  const baseName = String(product.name || "").trim();
+  // Strict rule: 8/60 ONLY for 60/60; 8/45 & 9/45 ONLY for 45/45
   const plintheDim = resolvePlintheDimForProduct(product.dimension, explicitPlintheDim);
+  if (!plintheDim) return null;
+
+  const baseName = String(product.name || "").trim();
   const isCartonPlinthe = isPlintheCartonDimension(plintheDim);
 
   return {
     id: makeId("p_plinthe"),
-    name: `PLINTHE ${baseName}`,
+    name: formatProductDesignationStrict({
+      dimension: plintheDim,
+      usine: "",
+      modelName: `PLINTHE ${baseName}`,
+      colorName: product.colorName || "",
+      finitions: [],
+      isAccessory: true,
+    }),
     usine: "",
     dimension: plintheDim,
     m2Carton: 1,
@@ -1857,17 +1985,26 @@ export function buildAssociatedDdsPlinthe(product, explicitPlintheDim = "") {
 
 export function buildMotifProducts(product, checkedKinds = []) {
   if (!product || !Array.isArray(checkedKinds) || checkedKinds.length === 0) return [];
-  const normDim = normalizeDimensionKey(product.dimension).replace(/×/g, "/");
-  // Strictly NO 30/65 motif as requested
-  if (normDim === "30/65" || normDim === "65/30") return [];
+  const cat = normalizeTextFr(product.categorie || "");
+  // Strict rule: DDS (sol) and 120/60 NEVER have motifs; ONLY 45/90, 30/60, 25/60, 25/70, 30/90, 25/75
+  if (cat === "sol") return [];
+  if (!isMotifEligibleDimension(product.dimension)) return [];
 
   const baseName = String(product.name || "").trim();
   const validKinds = checkedKinds.filter((k) => MOTIF_KINDS.includes(k));
+  const cleanDim = String(product.dimension || "30/60").trim().replace(/[×xX]/g, "/");
   return validKinds.map((kind) => ({
     id: makeId("p_motif"),
-    name: `MOTIF ${kind.toUpperCase()} ${baseName}`,
-    usine: "",
-    dimension: product.dimension || "30/60",
+    name: formatProductDesignationStrict({
+      dimension: cleanDim,
+      usine: product.usine || "",
+      modelName: `MOTIF ${kind.toUpperCase()} ${baseName}`,
+      colorName: product.colorName || "",
+      finitions: parseProductFinitions(product),
+      isAccessory: false,
+    }),
+    usine: product.usine || "",
+    dimension: cleanDim,
     m2Carton: 1,
     pcs: 1,
     prix: 0,
@@ -1876,8 +2013,8 @@ export function buildMotifProducts(product, checkedKinds = []) {
     color: product.color || "#94a3b8",
     colorName: product.colorName || "",
     image: "",
-    finition: "",
-    finitions: [],
+    finition: product.finition || "",
+    finitions: parseProductFinitions(product),
     choix: product.choix || "1er Choix",
     categorie: "motif",
     description: `Motif ${kind} pour ${baseName}`,
@@ -1887,25 +2024,20 @@ export function buildMotifProducts(product, checkedKinds = []) {
   }));
 }
 
-// --- Clean Single-Line Invoice Designation (no duplicate "60/60 BATI") ---
+// --- Clean Single-Line Invoice Designation (Strict Order: Dimension Usine Nom Couleur Finition [CC]) ---
 
 export function formatCleanInvoiceDesignation(article) {
-  const name = String(article?.name || "").trim();
-  const normName = normalizeTextFr(name);
-  const parts = [name];
+  if (!article) return "";
   const isAcc = isAccessoryProduct(article);
-  const usine = isAcc ? "" : canonicalDesktopUsine(article?.usine);
-  const dim = String(article?.dimension || "").trim();
-  const normDimSlash = normalizeTextFr(dim.replace(/[×xX]/g, "/"));
-  const normDimSpace = normalizeTextFr(dim.replace(/[×xX/]/g, " "));
-
-  if (dim && !normName.includes(normDimSlash) && !normName.includes(normDimSpace)) {
-    parts.push(dim);
-  }
-  if (usine && !normName.includes(normalizeTextFr(usine))) {
-    parts.push(usine);
-  }
-  return parts.filter(Boolean).join(" • ");
+  return formatProductDesignationStrict({
+    dimension: article.dimension || "",
+    usine: isAcc ? "" : article.usine || "",
+    modelName: article.name || "",
+    colorName: article.colorName || "",
+    finitions: parseProductFinitions(article),
+    finition: article.finition || "",
+    isAccessory: isAcc,
+  });
 }
 
 // --- Android-Grade Faïence + Motif + Courdon Calculator (mirrors FaienceMotifCalculator.kt) ---

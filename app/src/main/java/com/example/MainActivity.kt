@@ -305,10 +305,10 @@ private fun KaderPosSignedInContent(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CircularProgressIndicator(color = BannerGold)
+                CircularProgressIndicator(color = Amber500)
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    "Chargement Casaceram...",
+                    "Chargement Casaceram 1.1...",
                     color = Slate100,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Black
@@ -345,14 +345,16 @@ private fun KaderPosSignedInContent(
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 Surface(
-                    color = Navy950,
-                    modifier = Modifier.fillMaxWidth()
+                    color = Color.Transparent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(com.example.ui.theme.CasaceramHeaderGradient)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp)
+                                .height(48.dp)
                                 .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -363,36 +365,36 @@ private fun KaderPosSignedInContent(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(9.dp),
                                     color = Color.White,
-                                    border = BorderStroke(1.dp, BannerGold.copy(alpha = 0.7f)),
-                                    modifier = Modifier.size(30.dp)
+                                    border = BorderStroke(1.2.dp, BannerGold),
+                                    modifier = Modifier.size(32.dp)
                                 ) {
                                     Image(
                                         painter = painterResource(R.drawable.img_casaceram_minimal_logo),
-                                        contentDescription = "Logo CASACERAM",
+                                        contentDescription = "Logo Casaceram 1.1",
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier.fillMaxSize().padding(2.dp)
                                     )
                                 }
                                 Text(
-                                    text = state.storeInfo.nom.ifBlank { "CASACERAM" },
+                                    text = "Casaceram 1.1",
                                     style = if (isNarrow) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
-                                    color = BannerGold,
+                                    color = OnDark,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(7.dp),
-                                    color = Amber950,
-                                    border = BorderStroke(1.dp, BannerGold),
+                                    color = BannerGold,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
                                     modifier = Modifier.testTag("topbar_role_badge")
                                 ) {
                                     Text(
                                         text = "ADMIN",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Amber300,
+                                        color = Slate100,
                                         fontWeight = FontWeight.Black,
                                         maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)

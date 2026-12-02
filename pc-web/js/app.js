@@ -9,6 +9,11 @@ import {
   FRISE_DIMENSIONS,
   COURDON_MODELS,
   MOTIF_KINDS,
+  MOTIF_ELIGIBLE_DIMENSIONS,
+  isMotifEligibleDimension,
+  resolveAllowedPlintheDimsForDimension,
+  resolveDuoToneDefaultsForColor,
+  formatProductDesignationStrict,
   FACTORY_DIMENSIONS_MATRIX,
   FACTORY_TOKENS_ORDER,
   dimensionsForFactoryToken,
@@ -60,6 +65,7 @@ import {
   parseFrNumber,
   buildGuidedFreeDesignation,
 } from "./pos-domain.js";
+import { CATALOG_SEED_V11 } from "./catalog-seed-v11.js";
 import {
   LanSyncClient,
   mergeLanSyncState,
@@ -628,6 +634,31 @@ function runOneTimeDataMigrations() {
   if (!state.migrations.plinthe945SitcFixV1) {
     state.products = state.products.map(normalizeProductRecord);
     state.migrations.plinthe945SitcFixV1 = true;
+  }
+  if (!state.migrations.catalogRestoredV11) {
+    const seedNow = nowIso();
+    const restoredList = (Array.isArray(CATALOG_SEED_V11) ? CATALOG_SEED_V11 : []).map((raw) =>
+      normalizeProductRecord({
+        ...raw,
+        updatedAt: seedNow,
+        stockUpdatedAt: seedNow,
+      })
+    );
+    const seedById = new Set(restoredList.map((p) => p.id));
+    const seedByKey = new Set(
+      restoredList.map((p) => `${normalizeTextFr(p.name)}|${normalizeDimensionKey(p.dimension)}`)
+    );
+    // Preserve any user-created items that do not duplicate the consolidated archive catalog
+    const customExtras = (state.products || [])
+      .map(normalizeProductRecord)
+      .filter(
+        (p) =>
+          p &&
+          !seedById.has(p.id) &&
+          !seedByKey.has(`${normalizeTextFr(p.name)}|${normalizeDimensionKey(p.dimension)}`)
+      );
+    state.products = [...restoredList, ...customExtras];
+    state.migrations.catalogRestoredV11 = true;
   }
   if (!state.migrations.seedPrincipalClientsV1) {
     const existingNorm = new Set((state.customers || []).map((c) => normalizeTextFr(c.nom)));
@@ -2026,8 +2057,8 @@ function render() {
             <img src="./assets/casaceram-logo.png" alt="Casaceram" style="width:100%;height:100%;object-fit:contain;border-radius:7px" onerror="this.remove();this.parentElement.textContent='CC'" />
           </div>
           <div>
-            <div class="brand-title">${esc(state.storeInfo.nom || "CASACERAM")} <span style="font-weight:800;color:#10b981;font-size:11px;letter-spacing:0.6px">POS PRO</span></div>
-            <div class="brand-sub">Synchro Locale IP + Code • Téléphone ↔ PC (Toutes Sections)</div>
+            <div class="brand-title">Casaceram <span style="font-weight:900;background:#ffccf2;color:#00033d;font-size:11px;padding:2px 8px;border-radius:999px;letter-spacing:0.4px;vertical-align:middle">1.1</span></div>
+            <div class="brand-sub">Logiciel Showroom &amp; Dépôt • Synchro Instantanée Téléphone ↔ PC</div>
           </div>
         </div>
 
@@ -2043,7 +2074,7 @@ function render() {
             🔔${unreadNotifs > 0 ? ` <span class="nav-badge" style="margin-left:2px">${unreadNotifs}</span>` : ""}
           </button>
 
-          <div class="chip chip-ok" style="padding:6px 11px;font-size:12px">
+          <div class="chip" style="padding:6px 11px;font-size:12px;background:rgba(255,255,255,0.18);color:#ffffff;border:1px solid rgba(255,204,242,0.6)">
             👤 Kader • ADMIN
           </div>
         </div>
@@ -2109,7 +2140,7 @@ function renderFirebaseSetupScreen() {
         <div class="brand" style="margin-bottom:18px">
           <div class="brand-mark">CR</div>
           <div>
-            <div class="brand-title" style="color:var(--ink-primary);font-size:20px">CASACERAM POS Pro — Version Navigateur PC</div>
+            <div class="brand-title" style="color:var(--ink-primary);font-size:20px">Casaceram 1.1 — Version Navigateur PC</div>
             <div class="brand-sub" style="color:var(--ink-muted)">Synchronisation temps réel avec l'application Android</div>
           </div>
         </div>
@@ -2556,8 +2587,8 @@ function renderPosTab() {
       <aside class="cart-panel" id="pos-cart-dropzone">
         <div class="card-header" style="margin-bottom:0">
           <div>
-            <h2 class="card-title">${state.editingInvoice ? `Modif. #${esc(state.editingInvoice.reference)}` : "Panier Vente"}</h2>
-            <div id="cart-totals-sub" style="font-size:12.5px;color:#38bdf8;font-weight:800" class="mono">
+            <h2 class="card-title" style="color:#00033d">${state.editingInvoice ? `Modif. #${esc(state.editingInvoice.reference)}` : "Panier Vente"}</h2>
+            <div id="cart-totals-sub" style="font-size:12.5px;color:#0600ab;font-weight:800" class="mono">
               ${totalCtn} crt • ${formatM2(totalM2)} m²${totalPcs > 0 ? ` • +${totalPcs} pc` : ""}
             </div>
           </div>
@@ -2576,12 +2607,12 @@ function renderPosTab() {
           </div>
         </div>
 
-        <div id="cart-drop-hint" style="display:none;background:rgba(16,185,129,0.22);border:2px dashed #34d399;border-radius:10px;padding:10px;text-align:center;font-weight:900;color:#6ee7b7;font-size:13px">
+        <div id="cart-drop-hint" style="display:none;background:#eef2ff;border:2px dashed #0033ff;border-radius:10px;padding:10px;text-align:center;font-weight:900;color:#0600ab;font-size:13px">
           ⬇️ Relâchez l'article ici pour l'ajouter directement au Panier
         </div>
 
-        <div style="background:#101720;border:1px solid var(--border-strong);border-radius:10px;padding:7px 9px">
-          <div style="font-size:10.5px;font-weight:900;color:#8ee5cc;margin-bottom:5px;text-transform:uppercase">📍 Site / Magasin</div>
+        <div style="background:#f5effa;border:1.5px solid rgba(151,125,255,0.45);border-radius:11px;padding:7px 9px">
+          <div style="font-size:10.5px;font-weight:900;color:#0600ab;margin-bottom:5px;text-transform:uppercase">📍 Site / Magasin</div>
           <div style="display:flex;gap:5px;flex-wrap:nowrap">
             ${SITES.map(
               (site) => `<button class="filter-chip ${state.activeSaleSite === site ? "active" : ""}" data-pos-site="${esc(site)}" style="flex:1;justify-content:center">${site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site.replace("Magasin ", ""))}`}</button>`
@@ -2604,14 +2635,14 @@ function renderPosTab() {
           return `
         <div class="fav-clients-bar">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
-            <span style="font-size:10.5px;font-weight:900;color:#ffd099;text-transform:uppercase">⭐ 4 Clients Principaux &amp; Favoris ${activeClient ? `• ${esc(activeClient.nom)}` : ""}</span>
-            <button id="cart-manage-fav-clients-btn" style="font-size:11px;font-weight:800;color:#38bdf8;text-decoration:underline">+ Gérer favoris</button>
+            <span style="font-size:10.5px;font-weight:900;color:#0600ab;text-transform:uppercase">⭐ 4 Clients Principaux &amp; Favoris ${activeClient ? `• ${esc(activeClient.nom)}` : ""}</span>
+            <button id="cart-manage-fav-clients-btn" style="font-size:11px;font-weight:800;color:#0033ff;text-decoration:underline">+ Gérer favoris</button>
           </div>
           <div class="fav-clients-scroll">
             <button class="fav-client-chip ${!activeClient ? "active" : ""}" data-cart-fav-client="">👤 Client Comptoir</button>
             ${
               favClients.length === 0
-                ? `<span style="font-size:11.5px;color:#93a6bc;padding:4px 6px">Étoilez vos clients (⭐) dans Clients pour les choisir ici en 1 clic</span>`
+                ? `<span style="font-size:11.5px;color:#5a608a;padding:4px 6px">Étoilez vos clients (⭐) dans Clients pour les choisir ici en 1 clic</span>`
                 : favClients
                     .map(
                       (c) => `<button class="fav-client-chip ${state.selectedCartClientId === c.id ? "active" : ""}" data-cart-fav-client="${esc(c.id)}" title="Solde : ${formatDa(c.dette)}">⭐ ${esc(c.nom)}${Number(c.dette) > 0.01 ? ` <span class="mono" style="opacity:0.9;font-size:10.5px">(${formatDa(c.dette)})</span>` : ""}</button>`
@@ -2625,14 +2656,14 @@ function renderPosTab() {
         ${
           state.heldCarts.length > 0
             ? `<div class="held-carts-bar">
-                <div style="font-size:11.5px;font-weight:800;color:#ddd6fe">⏸ PANIERS EN ATTENTE (${state.heldCarts.length})</div>
+                <div style="font-size:11.5px;font-weight:900;color:#5b21b6">⏸ PANIERS EN ATTENTE (${state.heldCarts.length})</div>
                 ${state.heldCarts
                   .map(
                     (h) => `
                   <div class="held-cart-item">
                     <div style="min-width:0;flex:1">
-                      <div style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.label)}</div>
-                      <div class="mono" style="font-size:11px;color:#38bdf8">${formatDa(h.totalBrut)} • ${esc(formatDateTimeFr(h.createdAt).slice(11))}</div>
+                      <div style="font-weight:800;color:#00033d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.label)}</div>
+                      <div class="mono" style="font-size:11px;color:#0600ab">${formatDa(h.totalBrut)} • ${esc(formatDateTimeFr(h.createdAt).slice(11))}</div>
                     </div>
                     <button class="btn btn-emerald btn-sm" data-resume-hold="${esc(h.id)}">Reprendre</button>
                     <button class="btn btn-danger btn-sm" data-del-hold="${esc(h.id)}" style="padding:0 7px">✕</button>
@@ -2646,7 +2677,7 @@ function renderPosTab() {
         <div class="cart-items-list">
           ${
             state.cart.length === 0 && state.freeLines.length === 0
-              ? `<div style="text-align:center;padding:30px 12px;color:var(--ink-muted);font-size:13.5px">Cliquez sur un carrelage à gauche pour calculer et l'ajouter au panier (vente possible même à stock 0).</div>`
+              ? `<div style="text-align:center;padding:30px 12px;color:var(--ink-muted);font-size:13.5px;font-weight:600">Cliquez sur un carrelage à gauche pour calculer et l'ajouter au panier (vente possible même à stock 0).</div>`
               : ""
           }
           ${state.cart
@@ -2655,24 +2686,24 @@ function renderPosTab() {
               return `
             <div class="cart-line">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-                <strong style="font-size:14.5px;color:#ffffff;line-height:1.3">${esc(formatCleanInvoiceDesignation(c))}</strong>
+                <strong style="font-size:14.5px;color:#00033d;line-height:1.3">${esc(formatCleanInvoiceDesignation(c))}</strong>
                 <button class="btn btn-danger btn-sm" data-remove-cart="${esc(c.id)}" style="min-height:26px;padding:0 8px;flex-shrink:0">✕</button>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#e2e8f0;gap:6px;flex-wrap:wrap">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#1e2458;gap:6px;flex-wrap:wrap">
                 <span>
                   ${
                     f.pieceOnly
-                      ? `<strong class="mono" style="font-size:14px">${f.pieces} pc</strong>`
-                      : `<strong class="mono" style="font-size:14px">${f.cartons} crt</strong> <span data-cart-line-m2="${esc(c.id)}" style="color:#38bdf8;font-weight:800">(${formatM2(f.m2Main)} m²)</span>`
+                      ? `<strong class="mono" style="font-size:14px;color:#00033d">${f.pieces} pc</strong>`
+                      : `<strong class="mono" style="font-size:14px;color:#00033d">${f.cartons} crt</strong> <span data-cart-line-m2="${esc(c.id)}" style="color:#0600ab;font-weight:800">(${formatM2(f.m2Main)} m²)</span>`
                   }
                 </span>
                 <div class="price-adjust-group" title="Saisissez le prix librement ou ajustez ±10 DA">
                   <button type="button" class="price-step-btn" data-cart-price-step="${esc(c.id)}:main:-10">−10</button>
                   <input type="text" inputmode="decimal" class="price-inline-input mono" data-cart-price-input="${esc(c.id)}:main" value="${f.pieceOnly ? f.prixPc : f.prixM2}" />
                   <button type="button" class="price-step-btn" data-cart-price-step="${esc(c.id)}:main:10">+10</button>
-                  <span style="font-size:11px;color:#cbd5e1;font-weight:700">${f.pieceOnly ? "/pc" : "/m²"}</span>
+                  <span style="font-size:11px;color:#5a608a;font-weight:800">${f.pieceOnly ? "/pc" : "/m²"}</span>
                 </div>
-                <strong class="mono" data-cart-line-total="${esc(c.id)}:main" style="color:#00d29a;font-size:14.5px">${formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa)}</strong>
+                <strong class="mono" data-cart-line-total="${esc(c.id)}:main" style="color:#059669;font-size:15px">${formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa)}</strong>
               </div>
               ${
                 f.hasPieceBranch
@@ -2690,9 +2721,9 @@ function renderPosTab() {
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px;flex-wrap:wrap">
                 ${
                   f.pieceOnly
-                    ? `<span style="font-size:11.5px;color:var(--ink-muted)">Article pièce (pc)</span>`
+                    ? `<span style="font-size:11.5px;color:#5a608a;font-weight:700">Article pièce (pc)</span>`
                     : `<label class="cart-m2-inline" title="Modifier le métrage par carton directement dans le panier">
-                        <span style="font-size:11px;color:#93a6bc;font-weight:800">m²/crt:</span>
+                        <span style="font-size:11px;color:#5a608a;font-weight:800">m²/crt:</span>
                         <input type="text" inputmode="decimal" class="cart-m2-input mono" data-cart-m2-input="${esc(c.id)}" value="${f.m2Ctn}" />
                       </label>`
                 }
@@ -2707,32 +2738,32 @@ function renderPosTab() {
           ${state.freeLines
             .map(
               (l) => `
-            <div class="cart-line" style="border-color:rgba(167,139,250,0.6)">
+            <div class="cart-line" style="border-color:rgba(151,125,255,0.75);background:#faf6ff">
               <div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start">
-                <strong style="font-size:13.5px;color:#ede9fe;line-height:1.3">${esc(l.designation)}</strong>
+                <strong style="font-size:13.5px;color:#00033d;line-height:1.3">${esc(l.designation)}</strong>
                 <div style="display:flex;gap:4px;align-items:center;flex-shrink:0">
                   <span class="chip chip-violet" style="font-size:10px;padding:1px 6px">HORS STOCK/CAISSE</span>
                   <button class="btn btn-danger btn-sm" data-remove-free="${esc(l.id)}" style="min-height:24px;padding:0 7px">✕</button>
                 </div>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#e2e8f0;gap:6px;flex-wrap:wrap">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#1e2458;gap:6px;flex-wrap:wrap">
                 <strong class="mono">${l.quantite} ${esc(l.unite)}</strong>
                 <div class="price-adjust-group">
                   <button type="button" class="price-step-btn" data-free-price-step="${esc(l.id)}:-10">−10</button>
                   <input type="text" inputmode="decimal" class="price-inline-input mono" data-free-price-input="${esc(l.id)}" value="${l.prixUnitaire}" />
                   <button type="button" class="price-step-btn" data-free-price-step="${esc(l.id)}:10">+10</button>
                 </div>
-                <strong class="mono" data-free-line-total="${esc(l.id)}" style="color:#00d29a;font-size:14.5px">${formatDa(l.sousTotal)}</strong>
+                <strong class="mono" data-free-line-total="${esc(l.id)}" style="color:#059669;font-size:14.5px">${formatDa(l.sousTotal)}</strong>
               </div>
             </div>`
             )
             .join("")}
         </div>
 
-        <div style="border-top:1.5px solid var(--border-strong);padding-top:12px;display:flex;flex-direction:column;gap:10px">
+        <div style="border-top:2px solid rgba(151,125,255,0.45);padding-top:12px;display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;justify-content:space-between;align-items:baseline">
-            <span style="font-weight:800;color:#d5e0ec;font-size:14px">Total Brut (${esc(state.activeSaleSite)})</span>
-            <span id="cart-brut-live" class="mono" style="font-size:24px;font-weight:900;color:#00d29a">${formatDa(cartBrut)}</span>
+            <span style="font-weight:900;color:#00033d;font-size:14.5px">Total Brut (${esc(state.activeSaleSite)})</span>
+            <span id="cart-brut-live" class="mono" style="font-size:25px;font-weight:900;color:#0600ab">${formatDa(cartBrut)}</span>
           </div>
           <button id="open-checkout-btn" class="btn btn-primary" style="width:100%;min-height:48px;font-size:15.5px" ${
             state.cart.length === 0 && state.freeLines.length === 0 ? "disabled" : ""
@@ -2915,7 +2946,7 @@ function renderStockTab() {
               (fac) => `
             <button class="factory-cat-card ${fac.isAccessory ? "accessory-cat" : ""}" data-open-stock-factory="${esc(fac.name)}">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-                <span style="font-size:15.5px;font-weight:900;color:#ffffff">${fac.isAccessory ? "🧰" : "🏭"} ${esc(fac.name)}</span>
+                <span style="font-size:15.5px;font-weight:900;color:#00033d">${fac.isAccessory ? "🧰" : "🏭"} ${esc(fac.name)}</span>
                 <span class="chip ${fac.isAccessory ? "chip-amber" : "chip-teal"} mono">${fac.count}</span>
               </div>
               <div style="font-size:12px;color:var(--ink-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
@@ -2931,7 +2962,7 @@ function renderStockTab() {
         </div>`
           : `
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
-          <div style="font-size:16px;font-weight:900;color:#ffffff">
+          <div style="font-size:16px;font-weight:900;color:#00033d">
             ${activeFactory === ACCESSORY_CAT_LABEL ? `🧰 ${esc(ACCESSORY_CAT_LABEL)}` : activeFactory ? `🏭 USINE : ${esc(activeFactory)}` : "🔎 Résultats Recherche Stock"}
             <span class="chip chip-teal mono" style="margin-left:8px">${displayedProducts.length} articles</span>
           </div>
@@ -3447,13 +3478,13 @@ function renderInvoicesTab() {
       : "rgba(16,185,129,0.5)";
     const artCount = (inv.articles || []).length + (inv.lignesLibres || []).length;
     return `
-      <div style="background:#172542;border:1.5px ${isCancelled ? "dashed" : "solid"} ${borderCol};border-radius:14px;padding:11px;display:flex;flex-direction:column;gap:6px;opacity:${isCancelled ? "0.78" : "1"}">
+      <div style="background:linear-gradient(155deg,#ffffff 0%,#f7f1fc 100%);border:1.5px ${isCancelled ? "dashed" : "solid"} ${borderCol};border-radius:14px;padding:11px;display:flex;flex-direction:column;gap:6px;opacity:${isCancelled ? "0.78" : "1"};box-shadow:0 4px 12px rgba(6,0,171,0.06)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <strong class="mono" style="color:${isCancelled ? "#94a3b8" : "#fde047"};font-size:13px;${isCancelled ? "text-decoration:line-through" : ""}">#${esc(inv.reference)}</strong>
+          <strong class="mono" style="color:${isCancelled ? "#64748b" : "#0600ab"};font-size:13px;${isCancelled ? "text-decoration:line-through" : ""}">#${esc(inv.reference)}</strong>
           <span class="chip ${isCancelled ? "chip-bad" : inv.statut === "Payé" ? "chip-ok" : inv.statut === "Partiel" ? "chip-warn" : "chip-bad"}" style="font-size:10.5px;padding:1.5px 7px">${isCancelled ? "🚫 ANNULÉE" : esc(inv.statut)}</span>
         </div>
-        <div style="font-weight:900;color:#ffffff;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(inv.client?.nom || "Client Comptoir")}</div>
-        <div style="font-size:11.5px;color:#94a3b8;display:flex;justify-content:space-between">
+        <div style="font-weight:900;color:#00033d;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(inv.client?.nom || "Client Comptoir")}</div>
+        <div style="font-size:11.5px;color:#5a5f8c;display:flex;justify-content:space-between">
           <span class="mono">${esc(formatDateTimeFr(inv.date).slice(0, 10))}</span>
           <span>${artCount} art. • ${esc(inv.magasin || "Depot")}</span>
         </div>
@@ -3463,14 +3494,14 @@ function renderInvoicesTab() {
             : ""
         }
         <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:2px">
-          <strong class="mono" style="color:${isCancelled ? "#94a3b8" : "#34d399"};font-size:15px;${isCancelled ? "text-decoration:line-through" : ""}">${formatDa(inv.totalNet)}</strong>
-          ${isCredit ? `<span class="mono" style="color:#fb7185;font-size:11.5px;font-weight:900">Reste: ${formatDa(inv.resteAPayer)}</span>` : ""}
+          <strong class="mono" style="color:${isCancelled ? "#64748b" : "#059669"};font-size:15px;${isCancelled ? "text-decoration:line-through" : ""}">${formatDa(inv.totalNet)}</strong>
+          ${isCredit ? `<span class="mono" style="color:#e11d48;font-size:11.5px;font-weight:900">Reste: ${formatDa(inv.resteAPayer)}</span>` : ""}
         </div>
         <div style="display:flex;gap:5px;margin-top:auto;padding-top:4px">
           <button class="btn btn-primary btn-sm" style="flex:1" data-view-inv="${esc(inv.id)}">Voir</button>
           <button class="btn btn-emerald btn-sm" data-pdf-inv="${esc(inv.id)}" title="Télécharger copie PDF de cette facture">📄</button>
           ${perms.canEditInvoices && !isCancelled ? `<button class="btn btn-secondary btn-sm" data-edit-inv="${esc(inv.id)}" title="Modifier">✏️</button>` : ""}
-          ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelled ? `<button class="btn btn-secondary btn-sm" style="border-color:rgba(245,158,11,0.65);color:#fde68a" data-cancel-inv="${esc(inv.id)}" title="Annuler la facture (garde trace)">🚫</button>` : ""}
+          ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelled ? `<button class="btn btn-secondary btn-sm" style="border-color:rgba(217,119,6,0.55);color:#b45309" data-cancel-inv="${esc(inv.id)}" title="Annuler la facture (garde trace)">🚫</button>` : ""}
           ${perms.canDeleteInvoices ? `<button class="btn btn-danger btn-sm" data-del-inv="${esc(inv.id)}" title="Supprimer définitivement">🗑️</button>` : ""}
         </div>
       </div>`;
@@ -3499,9 +3530,9 @@ function renderInvoicesTab() {
       const label = state.invoiceGroupBy === "day" ? `📅 ${formatDayGroupLabel(key)}` : `📆 ${formatMonthGroupLabel(key)}`;
       blocks.push(`
         <div style="margin-bottom:14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 12px;border-radius:10px;background:#101a30;border:1px solid var(--border-strong);margin-bottom:8px;font-weight:900;text-transform:capitalize;color:#e2e8f0">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-radius:11px;background:linear-gradient(90deg,#f2e6ee 0%,#ece4ff 100%);border:1.5px solid rgba(151,125,255,0.45);margin-bottom:8px;font-weight:900;text-transform:capitalize;color:#00033d">
             <span>${esc(label)} — ${items.length} facture(s)</span>
-            <span class="mono" style="color:#6ee7b7">Total : ${formatDa(groupTotal)}</span>
+            <span class="mono" style="color:#059669">Total : ${formatDa(groupTotal)}</span>
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:10px">
             ${items.map(renderInvTile).join("")}
@@ -3516,7 +3547,7 @@ function renderInvoicesTab() {
       <div class="card-header" style="flex-wrap:wrap">
         <div>
           <h2 class="card-title">Historique Factures &amp; Bons (${filtered.length})</h2>
-          <div style="font-size:12px;color:#67e8f9" class="mono">Total affiché : ${formatDa(totalFilteredDa)}</div>
+          <div style="font-size:12px;color:#0600ab;font-weight:800" class="mono">Total affiché : ${formatDa(totalFilteredDa)}</div>
         </div>
         <div class="filter-bar">
           <button id="inv-pdf-day-all-btn" class="btn btn-emerald btn-sm" title="Télécharger toutes les factures du jour en un PDF">📥 Factures du Jour (PDF)</button>
@@ -3537,7 +3568,7 @@ function renderInvoicesTab() {
       </div>
 
       <div class="filter-bar" style="margin-bottom:10px">
-        <span style="font-size:11.5px;font-weight:900;color:#67e8f9">SITE :</span>
+        <span style="font-size:11.5px;font-weight:900;color:#0600ab">SITE :</span>
         ${["Tous", ...SITES]
           .map((s) => `<button class="filter-chip ${state.invoiceSiteFilter === s ? "active" : ""}" data-inv-site="${esc(s)}">${esc(s)}</button>`)
           .join("")}
@@ -3654,7 +3685,7 @@ function renderDashboardTab() {
       <div class="card-header" style="flex-wrap:wrap">
         <div>
           <h2 class="card-title">Statistiques &amp; Top Ventes ${state.statsSiteFilter !== "Tous" ? `— ${esc(state.statsSiteFilter)}` : "— Tous les Sites"}</h2>
-          <div style="font-size:12px;color:#67e8f9">Comparez Depot, Magasin Ihab &amp; Magasin Zohir</div>
+          <div style="font-size:12px;color:#0600ab;font-weight:700">Comparez Depot, Magasin Ihab &amp; Magasin Zohir</div>
         </div>
         <div class="filter-bar">
           ${[
@@ -3668,7 +3699,7 @@ function renderDashboardTab() {
       </div>
 
       <div class="filter-bar" style="margin-bottom:14px">
-        <span style="font-size:11.5px;font-weight:900;color:#67e8f9">FILTRER PAR SITE :</span>
+        <span style="font-size:11.5px;font-weight:900;color:#0600ab">FILTRER PAR SITE :</span>
         ${["Tous", ...SITES]
           .map(
             (site) => `<button class="filter-chip ${state.statsSiteFilter === site ? "active" : ""}" data-stats-site="${esc(site)}">${site === "Tous" ? "📊 Tous les Sites" : site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site)}`}</button>`
@@ -3709,11 +3740,11 @@ function renderDashboardTab() {
           const isSel = state.statsSiteFilter === site;
           return `
             <div data-stats-site="${esc(site)}" style="padding:12px 14px;border-radius:12px;border:1.5px solid ${
-            isSel ? "#22d3ee" : "var(--border-strong)"
-          };background:${isSel ? "rgba(6,182,212,0.18)" : "#1c2d4d"};margin-bottom:10px;cursor:pointer">
+            isSel ? "#0033ff" : "var(--border-strong)"
+          };background:${isSel ? "linear-gradient(135deg,#eef0ff 0%,#f5e8fb 100%)" : "#faf7fd"};margin-bottom:10px;cursor:pointer">
               <div style="display:flex;justify-content:space-between;align-items:center">
-                <strong style="font-size:14px">${site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site)}`}</strong>
-                <span class="mono" style="font-weight:900;color:#34d399;font-size:15px">${formatDa(st.ca)}</span>
+                <strong style="font-size:14px;color:#00033d">${site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site)}`}</strong>
+                <span class="mono" style="font-weight:900;color:#059669;font-size:15px">${formatDa(st.ca)}</span>
               </div>
               <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-muted);margin-top:5px">
                 <span>${st.count} facture(s) • ${formatM2(st.m2)} m²</span>
@@ -3751,19 +3782,19 @@ function renderDashboardTab() {
                         const pct = Math.max(6, Math.min(100, Math.round((metricVal / topMaxMetric) * 100)));
                         return `
                       <tr>
-                        <td class="mono" style="font-weight:900;color:${i === 0 ? "#fde047" : "#67e8f9"}">${i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1}</td>
+                        <td class="mono" style="font-weight:900;color:${i === 0 ? "#b45309" : "#0600ab"}">${i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1}</td>
                         <td>
                           <strong>${esc(tp.name)}</strong>
                           <div style="font-size:11px;color:var(--ink-muted)">${esc(tp.usine)} • ${tp.ventes} vente(s)</div>
-                          <div style="height:5px;background:#162440;border-radius:4px;margin-top:4px;overflow:hidden">
-                            <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#06b6d4,#10b981);border-radius:4px"></div>
+                          <div style="height:5px;background:#ece6f8;border-radius:4px;margin-top:4px;overflow:hidden">
+                            <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#977dff,#0033ff);border-radius:4px"></div>
                           </div>
                         </td>
                         <td class="mono">
                           ${tp.cartons > 0 ? `<strong>${tp.cartons} crt</strong> (${formatM2(tp.m2)} m²)` : ""}
                           ${tp.pieces > 0 ? `${tp.cartons > 0 ? " + " : ""}<strong>${tp.pieces} pc</strong>` : ""}
                         </td>
-                        <td class="mono" style="font-weight:900;color:#34d399">${formatDa(tp.ca)}</td>
+                        <td class="mono" style="font-weight:900;color:#059669">${formatDa(tp.ca)}</td>
                       </tr>`;
                       })
                       .join("")}
@@ -3841,13 +3872,13 @@ function renderCustomersTab() {
                     const isSel = selected?.id === c.id;
                     return `
               <div data-select-cust="${esc(c.id)}" style="padding:11px;border-radius:13px;cursor:pointer;display:flex;flex-direction:column;gap:6px;border:1.5px solid ${
-                isSel ? "#06b6d4" : c.isFavorite ? "rgba(250,204,21,0.65)" : hasDebt ? "rgba(244,63,94,0.5)" : "var(--border-strong)"
-              };background:${isSel ? "rgba(6,182,212,0.16)" : "#192948"}">
+                isSel ? "#0033ff" : c.isFavorite ? "rgba(151,125,255,0.75)" : hasDebt ? "rgba(225,29,72,0.45)" : "var(--border-strong)"
+              };background:${isSel ? "linear-gradient(135deg,#eef0ff 0%,#f5e8fb 100%)" : "#faf7fd"}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-                  <strong style="font-size:13.5px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.nom)}</strong>
+                  <strong style="font-size:13.5px;color:#00033d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.nom)}</strong>
                   <button type="button" class="btn btn-sm ${c.isFavorite ? "btn-emerald" : "btn-secondary"}" data-toggle-fav-cust="${esc(c.id)}" title="${c.isFavorite ? "Retirer favori" : "Mettre en favori"}" style="min-height:26px;padding:0 7px">${c.isFavorite ? "⭐" : "☆"}</button>
                 </div>
-                <div style="font-size:11.5px;color:#94a3b8">${esc(c.tel || "Sans tél")} • ${invCount} bon(s)</div>
+                <div style="font-size:11.5px;color:#5a5f8c">${esc(c.tel || "Sans tél")} • ${invCount} bon(s)</div>
                 ${
                   hasDebt
                     ? `<span class="voyant-red mono" style="font-size:12px;text-align:center">SOLDE : ${formatDa(solde)}</span>`
@@ -3872,7 +3903,7 @@ function renderCustomersTab() {
           <div class="card-header" style="flex-wrap:wrap">
             <div>
               <h2 class="card-title">${selected.isFavorite ? "⭐ " : ""}${esc(selected.nom)}</h2>
-              <div style="font-size:12.5px;color:#cbd5e1;margin-top:3px">📞 ${esc(selected.tel || "—")} • 📍 ${esc(selected.adresse || "—")}</div>
+              <div style="font-size:12.5px;color:#4a4f7a;margin-top:3px">📞 ${esc(selected.tel || "—")} • 📍 ${esc(selected.adresse || "—")}</div>
             </div>
             ${
               selectedSolde > 0.01
@@ -4179,7 +4210,7 @@ function renderSuppliersTab() {
         ${
           state.suppliers.length === 0
             ? `<div style="text-align:center;padding:28px 14px;color:var(--ink-muted)">
-                <div style="font-size:14px;font-weight:800;color:#ffffff;margin-bottom:6px">Aucun fournisseur enregistré</div>
+                <div style="font-size:14px;font-weight:800;color:#00033d;margin-bottom:6px">Aucun fournisseur enregistré</div>
                 <div style="font-size:12.5px;margin-bottom:12px">Ajoutez vos fournisseurs pour suivre vos chargements et versements (indépendant de la caisse).</div>
               </div>`
             : `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:9px">
@@ -4190,8 +4221,8 @@ function renderSuppliersTab() {
                     const isSel = selected?.id === s.id;
                     return `
               <div style="padding:11px;border:1.5px solid ${
-                isSel ? "#22d3ee" : owes ? "rgba(244,63,94,0.65)" : "rgba(16,185,129,0.5)"
-              };background:${isSel ? "rgba(6,182,212,0.18)" : "#192948"};border-radius:13px;cursor:pointer;display:flex;flex-direction:column;gap:6px" data-select-sup="${esc(s.id)}">
+                isSel ? "#0033ff" : owes ? "rgba(225,29,72,0.5)" : "rgba(5,150,105,0.45)"
+              };background:${isSel ? "linear-gradient(135deg,#eef0ff 0%,#f5e8fb 100%)" : "#faf7fd"};border-radius:13px;cursor:pointer;display:flex;flex-direction:column;gap:6px" data-select-sup="${esc(s.id)}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
                   <span class="chip chip-violet" style="font-size:10px;padding:1px 6px">${esc(s.usineRepresentee || "USINE")}</span>
                   <div style="display:flex;gap:3px">
@@ -4199,7 +4230,7 @@ function renderSuppliersTab() {
                     <button type="button" class="btn btn-danger btn-sm" data-delete-sup="${esc(s.id)}" style="min-height:24px;padding:0 6px">🗑️</button>
                   </div>
                 </div>
-                <strong style="font-size:13.5px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.nom)}</strong>
+                <strong style="font-size:13.5px;color:#00033d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.nom)}</strong>
                 ${
                   owes
                     ? `<span class="voyant-red mono" style="font-size:12px;text-align:center">${esc(formatSupplierSignedBalance(s.soldeDette))}</span>`
@@ -4207,7 +4238,7 @@ function renderSuppliersTab() {
                     ? `<span class="voyant-green mono" style="font-size:12px;text-align:center">${esc(formatSupplierSignedBalance(s.soldeDette))}</span>`
                     : `<span class="voyant-green" style="font-size:11.5px;text-align:center">0 DA (Soldé)</span>`
                 }
-                <div class="mono" style="font-size:11px;color:#94a3b8">Chg: ${formatDa(s.totalAchats || 0)}</div>
+                <div class="mono" style="font-size:11px;color:#5a5f8c">Chg: ${formatDa(s.totalAchats || 0)}</div>
               </div>`;
                   })
                   .join("")}
@@ -4493,29 +4524,29 @@ function renderCaisseTab() {
   const zohirRecu = round2(zohirInvs.reduce((s, i) => s + (Number(i.montantPaye) || 0), 0));
 
   return `
-    <div class="card" style="padding:14px 16px;border:1.5px solid rgba(34,211,238,0.5);background:linear-gradient(135deg,rgba(15,23,42,0.95),rgba(14,46,72,0.75))">
+    <div class="card" style="padding:14px 16px;border:1.5px solid rgba(151,125,255,0.55);background:linear-gradient(135deg,#ffffff 0%,#f5effa 65%,#ffccf2 135%)">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
         <div>
-          <h2 class="card-title" style="margin:0;color:#67e8f9">📄 Compte Rendu Fin de Journée — Magasins Ihab &amp; Zohir (PDF Minimaliste)</h2>
-          <div style="font-size:12px;color:#cbd5e1;margin-top:2px">Un PDF épuré par magasin avant clôture : Bon N°1, articles vendus, montant reçu et Chiffre d'Affaires du jour</div>
+          <h2 class="card-title" style="margin:0;color:#0600ab">📄 Compte Rendu Fin de Journée — Magasins Ihab &amp; Zohir (PDF Minimaliste)</h2>
+          <div style="font-size:12px;color:#5a608a;margin-top:2px">Un PDF épuré par magasin avant clôture : Bon N°1, articles vendus, montant reçu et Chiffre d'Affaires du jour</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
-          <label style="font-size:12px;font-weight:800;color:#94a3b8">Date :</label>
+          <label style="font-size:12px;font-weight:800;color:#0600ab">Date :</label>
           <input id="partner-report-date" type="date" class="input mono" style="width:155px" value="${esc(reportDate)}" />
         </div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-        <div style="background:#101d36;border:1px solid rgba(56,189,248,0.45);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div style="background:#ffffff;border:1.5px solid rgba(0,51,255,0.3);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;box-shadow:var(--shadow-sm)">
           <div>
-            <div style="font-weight:900;font-size:14.5px;color:#ffffff">🏪 IHAB — ${ihabInvs.length} bon(s)</div>
-            <div class="mono" style="font-size:12.5px;color:#34d399;margin-top:3px">CA : <strong>${formatDa(ihabCa)}</strong> • Reçu : <strong>${formatDa(ihabRecu)}</strong></div>
+            <div style="font-weight:900;font-size:14.5px;color:#00033d">🏪 IHAB — ${ihabInvs.length} bon(s)</div>
+            <div class="mono" style="font-size:12.5px;color:#059669;margin-top:3px">CA : <strong>${formatDa(ihabCa)}</strong> • Reçu : <strong>${formatDa(ihabRecu)}</strong></div>
           </div>
           <button id="caisse-pdf-ihab-btn" class="btn btn-primary btn-sm" style="font-weight:900">🖨️ PDF Ihab</button>
         </div>
-        <div style="background:#101d36;border:1px solid rgba(250,204,21,0.45);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div style="background:#ffffff;border:1.5px solid rgba(151,125,255,0.5);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;box-shadow:var(--shadow-sm)">
           <div>
-            <div style="font-weight:900;font-size:14.5px;color:#ffffff">🏪 ZOHIR — ${zohirInvs.length} bon(s)</div>
-            <div class="mono" style="font-size:12.5px;color:#fde047;margin-top:3px">CA : <strong>${formatDa(zohirCa)}</strong> • Reçu : <strong>${formatDa(zohirRecu)}</strong></div>
+            <div style="font-weight:900;font-size:14.5px;color:#00033d">🏪 ZOHIR — ${zohirInvs.length} bon(s)</div>
+            <div class="mono" style="font-size:12.5px;color:#0600ab;margin-top:3px">CA : <strong>${formatDa(zohirCa)}</strong> • Reçu : <strong>${formatDa(zohirRecu)}</strong></div>
           </div>
           <button id="caisse-pdf-zohir-btn" class="btn btn-emerald btn-sm" style="font-weight:900">🖨️ PDF Zohir</button>
         </div>
@@ -4525,7 +4556,7 @@ function renderCaisseTab() {
     <div class="card" style="padding:12px 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
         <div class="filter-bar">
-          <span style="font-size:11.5px;font-weight:900;color:#67e8f9">CAISSE PAR SITE :</span>
+          <span style="font-size:11.5px;font-weight:900;color:#0600ab">CAISSE PAR SITE :</span>
           ${["Tous", ...SITES]
             .map(
               (site) => `<button class="filter-chip ${state.caisseSiteFilter === site ? "active" : ""}" data-caisse-site="${esc(site)}">${site === "Tous" ? "💰 Toutes les Caisses" : site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site)}`}</button>`
@@ -4856,15 +4887,25 @@ function renderCalculatorTab() {
   const linkedSol = state.products.find((p) => p.id === c.linkedProductId) || null;
   const estSolTotal = linkedSol ? round2(solDeliveredM2 * linkedSol.prix) : 0;
 
-  const faienceProducts = state.products.filter((p) => !isPieceOnlyProduct(p)).slice(0, 220);
+  const faienceProducts = state.products.filter((p) => !isPieceOnlyProduct(p)).slice(0, 320);
   const motifProducts = state.products.filter(isMotifProduct).slice(0, 220);
+  const packDuoDefaults = linkedFaience
+    ? resolveDuoToneDefaultsForColor(linkedFaience.colorName, linkedFaience.name, linkedFaience.color)
+    : { tone1Name: "Ton Clair", tone2Name: "Ton Foncé" };
+  const packTone1Label = (linkedFaience?.tone1Name || "").trim() || packDuoDefaults.tone1Name;
+  const packTone2Label = (linkedFaience?.tone2Name || "").trim() || packDuoDefaults.tone2Name;
+  const packUseDuoTone = c.packUseDuoTone !== undefined ? Boolean(c.packUseDuoTone) : Boolean(linkedFaience?.hasDuoTone);
+  const defaultT1Crt = Math.ceil(faienceCartons / 2);
+  const defaultT2Crt = Math.max(0, faienceCartons - defaultT1Crt);
+  const packT1Crt = c.packTone1Crt != null && c.packTone1Crt >= 0 ? c.packTone1Crt : defaultT1Crt;
+  const packT2Crt = c.packTone2Crt != null && c.packTone2Crt >= 0 ? c.packTone2Crt : defaultT2Crt;
 
   return `
     <div class="card">
       <div class="card-header" style="flex-wrap:wrap">
         <div>
           <h2 class="card-title">📐 Calculateur Pro — Faïence, Motifs, Courdons &amp; Sol</h2>
-          <div style="font-size:12px;color:#67e8f9">Identique à l'application Android : calcul automatique selon dimensions &amp; hauteur</div>
+          <div style="font-size:12px;color:#0600ab;font-weight:700">Identique à Casaceram 1.1 Android : calcul automatique + Pack 1 Ton ou 2 Tons</div>
         </div>
         <div class="filter-bar">
           <button class="pill-tab ${isFaience ? "active" : ""}" data-calc-tab="faience">🧱 Faïence + Motifs + Courdons</button>
@@ -4933,7 +4974,7 @@ function renderCalculatorTab() {
               </select>
             </div>
             <div>
-              <label class="field-label">Prix Courdon (DA/pc — pour ajout panier)</label>
+              <label class="field-label">Prix Courdon (DA/pc — modifiable)</label>
               <input id="fc-courdon-prix" type="text" inputmode="decimal" class="input mono" value="${c.courdonPrice}" />
             </div>
           </div>
@@ -4943,8 +4984,8 @@ function renderCalculatorTab() {
           ${renderCalcFaienceResultsInner(c, faiencePlan)}
         </div>
 
-        <div class="card" style="background:#162440">
-          <div style="font-weight:800;margin-bottom:10px;color:#67e8f9">🛒 Optionnel : Lier aux articles du catalogue &amp; envoyer le Pack au Panier</div>
+        <div class="card" style="background:linear-gradient(135deg,#faf6fe 0%,#f2e6ee 100%);border:1.5px solid rgba(151,125,255,0.5)">
+          <div style="font-weight:900;margin-bottom:10px;color:#0600ab">🛒 Lier aux articles du catalogue &amp; envoyer le Pack au Panier (1 Ton ou 2 Tons)</div>
           <div class="form-grid">
             <div>
               <label class="field-label" id="fc-faience-lbl">Modèle Faïence (${faienceCartons > 0 ? `${faienceCartons} crt = ${formatM2(faienceDeliveredM2)} m²` : "optionnel"})</label>
@@ -4952,7 +4993,7 @@ function renderCalculatorTab() {
                 <option value="">-- Sélectionner une faïence --</option>
                 ${faienceProducts
                   .map(
-                    (p) => `<option value="${esc(p.id)}" ${p.id === c.linkedFaienceId ? "selected" : ""}>${esc(p.name)} (${formatM2(p.m2Carton)} m²/crt • ${formatDa(p.prix)}/m²)</option>`
+                    (p) => `<option value="${esc(p.id)}" ${p.id === c.linkedFaienceId ? "selected" : ""}>${esc(p.name)}${p.hasDuoTone ? " ◐ 2 Tons" : ""} (${formatM2(p.m2Carton)} m²/crt • ${formatDa(p.prix)}/m²)</option>`
                   )
                   .join("")}
               </select>
@@ -4969,6 +5010,38 @@ function renderCalculatorTab() {
               </select>
             </div>
           </div>
+
+          ${
+            linkedFaience && faienceCartons > 0
+              ? `
+          <div style="margin-top:12px;background:#ffffff;border:1.5px solid rgba(151,125,255,0.55);border-radius:12px;padding:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <div style="font-weight:900;color:#0600ab;font-size:12.5px">🎨 MODE COULEUR DU PACK FAÏENCE (${faienceCartons} crt)</div>
+              <div style="display:flex;gap:6px">
+                <button type="button" id="fc-tone-1-btn" class="pill-tab ${!packUseDuoTone ? "active" : ""}">● 1 Seul Ton</button>
+                <button type="button" id="fc-tone-2-btn" class="pill-tab ${packUseDuoTone ? "active" : ""}">◐ 2 Tons (${esc(packTone1Label)} / ${esc(packTone2Label)})</button>
+                ${packUseDuoTone ? `<button type="button" id="fc-tone-5050-btn" class="btn btn-secondary btn-sm">⚖️ 50 / 50</button>` : ""}
+              </div>
+            </div>
+            ${
+              packUseDuoTone
+                ? `
+            <div class="form-grid">
+              <div>
+                <label class="field-label">Ton 1 : ${esc(packTone1Label)} (crt)</label>
+                <input id="fc-tone1-crt" type="text" inputmode="numeric" class="input mono" style="font-weight:900" value="${packT1Crt}" />
+              </div>
+              <div>
+                <label class="field-label">Ton 2 : ${esc(packTone2Label)} (crt)</label>
+                <input id="fc-tone2-crt" type="text" inputmode="numeric" class="input mono" style="font-weight:900" value="${packT2Crt}" />
+              </div>
+            </div>`
+                : ""
+            }
+          </div>`
+              : ""
+          }
+
           <div style="display:flex;justify-content:flex-end;margin-top:12px">
             <button id="fc-add-pack-btn" class="btn btn-emerald" ${!linkedFaience && !linkedMotif && faiencePlan.totalCourdonPieces <= 0 ? "disabled" : ""}>
               🛒 Ajouter le Pack Calculé au Panier
@@ -5016,24 +5089,24 @@ function renderCalculatorTab() {
 function renderCalcFaienceResultsInner(c, faiencePlan) {
   return `
     <div class="kpi-grid">
-      <div class="kpi-card" style="border-color:#06b6d4">
+      <div class="kpi-card" style="border-color:#0033ff">
         <div class="kpi-label">Faïence Nette Nécessaire</div>
-        <div class="kpi-value mono" style="color:#67e8f9;font-size:26px">${formatM2(faiencePlan.netFaienceM2)} m²</div>
+        <div class="kpi-value mono" style="color:#0600ab;font-size:28px">${formatM2(faiencePlan.netFaienceM2)} m²</div>
         <div class="kpi-sub">Total mur: ${formatM2(faiencePlan.totalSurfaceM2)} m² − Motifs: ${formatM2(faiencePlan.motifCoveredM2)} m²</div>
       </div>
-      <div class="kpi-card" style="border-color:#a855f7">
+      <div class="kpi-card" style="border-color:#977dff">
         <div class="kpi-label">Motifs Nécessaires (${c.motifHeightCm}×${c.motifLengthCm})</div>
-        <div class="kpi-value mono" style="color:#d8b4fe;font-size:26px">${faiencePlan.totalMotifPieces} pc</div>
+        <div class="kpi-value mono" style="color:#6d28d9;font-size:28px">${faiencePlan.totalMotifPieces} pc</div>
         <div class="kpi-sub">${faiencePlan.motifPiecesPerRow} pc/rangée × ${faiencePlan.motifRows} rangée(s)</div>
       </div>
       <div class="kpi-card" style="border-color:#10b981">
         <div class="kpi-label">Courdons Nécessaires (${faiencePlan.courdonLengthCm} cm)</div>
-        <div class="kpi-value mono" style="color:#34d399;font-size:26px">${faiencePlan.totalCourdonPieces} pc</div>
+        <div class="kpi-value mono" style="color:#059669;font-size:28px">${faiencePlan.totalCourdonPieces} pc</div>
         <div class="kpi-sub">${faiencePlan.courdonPiecesPerLine} pc/ligne × ${faiencePlan.courdonsPerRow} × ${faiencePlan.motifRows}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Mètre Linéaire Calculé</div>
-        <div class="kpi-value mono" style="font-size:26px">${formatM2(faiencePlan.linearMetersMl)} ml</div>
+        <div class="kpi-value mono" style="color:#00033d;font-size:28px">${formatM2(faiencePlan.linearMetersMl)} ml</div>
         <div class="kpi-sub">Hauteur : ${formatM2(faiencePlan.wallHeightM)} m</div>
       </div>
     </div>`;
@@ -5043,12 +5116,12 @@ function renderCalcSolResultsInner({ solCartonsAdjusted, solDeliveredM2, solPlan
   return `
     <div class="carton-stepper-row">
       <div>
-        <div class="kpi-label">RÉSULTAT CARTONS &amp; SURFACE</div>
-        <div class="mono" style="font-size:28px;font-weight:900;color:#ffffff">
-          ${solCartonsAdjusted} crt <span style="color:#67e8f9">= ${formatM2(solDeliveredM2)} m²</span>
+        <div class="kpi-label" style="color:#0600ab">RÉSULTAT CARTONS &amp; SURFACE</div>
+        <div class="mono" style="font-size:30px;font-weight:900;color:#00033d">
+          ${solCartonsAdjusted} crt <span style="color:#0033ff">= ${formatM2(solDeliveredM2)} m²</span>
         </div>
-        <div style="font-size:13px;color:#cbd5e1;margin-top:2px">
-          Surface pièce : <strong>${formatM2(solPlan.totalAreaM2)} m²</strong> • Écart : <strong class="mono" style="color:${solDiffM2 >= 0 ? "#34d399" : "#fb7185"}">${solDiffM2 >= 0 ? "+" : ""}${formatM2(solDiffM2)} m²</strong>
+        <div style="font-size:13px;color:#1e2458;margin-top:2px">
+          Surface pièce : <strong>${formatM2(solPlan.totalAreaM2)} m²</strong> • Écart : <strong class="mono" style="color:${solDiffM2 >= 0 ? "#059669" : "#e11d48"}">${solDiffM2 >= 0 ? "+" : ""}${formatM2(solDiffM2)} m²</strong>
         </div>
       </div>
       <div style="display:flex;gap:10px;align-items:center">
@@ -5058,8 +5131,8 @@ function renderCalcSolResultsInner({ solCartonsAdjusted, solDeliveredM2, solPlan
     </div>
     ${
       linkedSol
-        ? `<div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12)">
-            <div class="mono" style="font-size:20px;font-weight:900;color:#34d399">Montant Estimé : ${formatDa(estSolTotal)}</div>
+        ? `<div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1.5px solid rgba(151,125,255,0.45)">
+            <div class="mono" style="font-size:21px;font-weight:900;color:#059669">Montant Estimé : ${formatDa(estSolTotal)}</div>
             <button type="button" id="calc-add-cart-btn" class="btn btn-emerald">Ajouter ${solCartonsAdjusted} crt au Panier</button>
           </div>`
         : ""
@@ -5090,6 +5163,9 @@ function renderModal() {
         ? Number(p.prix) || 0
         : Math.round((Number(p.prix) || 0) * ((Number(p.m2Carton) || 1) / Math.max(1, Number(p.pcs) || 1)));
     const finLbl = parseProductFinitions(p).join(" • ");
+    const duoFallback = resolveDuoToneDefaultsForColor(p.colorName, p.name, p.color);
+    const tileTone1Lbl = (p.tone1Name || "").trim() || duoFallback.tone1Name;
+    const tileTone2Lbl = (p.tone2Name || "").trim() || duoFallback.tone2Name;
 
     html = `
       <div class="modal-backdrop" id="modal-backdrop">
@@ -5097,7 +5173,7 @@ function renderModal() {
           <div class="card-header">
             <div>
               <h2 class="card-title">${esc(formatCleanInvoiceDesignation(p))}</h2>
-              <div style="font-size:12.5px;color:#67e8f9;font-weight:700">
+              <div style="font-size:12.5px;color:#0600ab;font-weight:800">
                 ${
                   pieceOnly
                     ? `Article vendu à la pièce (pc)${isLargeFormatPieceDimension(p.dimension) ? ` • ${formatM2(p.m2Carton)} m²/crt (${p.pcs} pc/crt)` : ""}`
@@ -5114,14 +5190,18 @@ function renderModal() {
             <div class="form-grid" style="margin-bottom:14px">
               <div>
                 <label class="field-label">Quantité en Pièces (pc)</label>
-                <input id="mc-pieces" type="text" inputmode="numeric" autocomplete="off" class="input mono" style="font-size:20px;font-weight:900" value="1" autofocus />
+                <input id="mc-pieces" type="text" inputmode="numeric" autocomplete="off" class="input mono" style="font-size:22px;font-weight:900" value="1" autofocus />
               </div>
               <div>
-                <label class="field-label">Prix par Pièce (DA/pc) — Pas ±10 DA</label>
-                <div style="display:flex;gap:5px;align-items:center">
-                  <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:-10" style="min-height:42px;padding:0 10px">−10</button>
-                  <input id="mc-prix-piece" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:20px;font-weight:900;text-align:center" value="${defaultPiecePrice}" />
-                  <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:10" style="min-height:42px;padding:0 10px">+10</button>
+                <label class="field-label" style="color:#0600ab">💰 Prix Unitaire (DA/pc) — <span style="color:#059669">PRIX MODIFIABLE</span></label>
+                <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+                  <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:-100" style="min-height:42px;padding:0 8px">−100</button>
+                  <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:-50" style="min-height:42px;padding:0 8px">−50</button>
+                  <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:-10" style="min-height:42px;padding:0 8px">−10</button>
+                  <input id="mc-prix-piece" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:20px;font-weight:900;text-align:center;flex:1;min-width:90px;border-color:#0033ff" value="${defaultPiecePrice}" />
+                  <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:10" style="min-height:42px;padding:0 8px">+10</button>
+                  <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:50" style="min-height:42px;padding:0 8px">+50</button>
+                  <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:100" style="min-height:42px;padding:0 8px">+100</button>
                 </div>
               </div>
             </div>
@@ -5132,8 +5212,8 @@ function renderModal() {
               : `
             <div class="form-grid" style="margin-bottom:14px">
               <div>
-                <label class="field-label" style="color:#67e8f9;font-size:13px">📐 MÈTRE VOULU (m²)</label>
-                <input id="mc-surface" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:22px;font-weight:900;border-color:#06b6d4" placeholder="Ex: 24.5" autofocus />
+                <label class="field-label" style="color:#0600ab;font-size:13px">📐 MÈTRE VOULU (m²)</label>
+                <input id="mc-surface" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:22px;font-weight:900;border-color:#0033ff" placeholder="Ex: 24.5" autofocus />
               </div>
               <div>
                 <label class="field-label">Marge perte (%)</label>
@@ -5142,11 +5222,13 @@ function renderModal() {
                 </select>
               </div>
               <div>
-                <label class="field-label">Prix Vente / m² (DA) — Pas ±10 DA</label>
-                <div style="display:flex;gap:5px;align-items:center">
-                  <button type="button" class="price-step-btn" data-mc-step="mc-prix:-10" style="min-height:40px;padding:0 9px">−10</button>
+                <label class="field-label">Prix Vente / m² (DA) — PRIX MODIFIABLE</label>
+                <div style="display:flex;gap:4px;align-items:center">
+                  <button type="button" class="price-step-btn" data-mc-step="mc-prix:-50" style="min-height:40px;padding:0 7px">−50</button>
+                  <button type="button" class="price-step-btn" data-mc-step="mc-prix:-10" style="min-height:40px;padding:0 8px">−10</button>
                   <input id="mc-prix" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:18px;font-weight:900;text-align:center" value="${p.prix}" />
-                  <button type="button" class="price-step-btn" data-mc-step="mc-prix:10" style="min-height:40px;padding:0 9px">+10</button>
+                  <button type="button" class="price-step-btn" data-mc-step="mc-prix:10" style="min-height:40px;padding:0 8px">+10</button>
+                  <button type="button" class="price-step-btn" data-mc-step="mc-prix:50" style="min-height:40px;padding:0 7px">+50</button>
                 </div>
               </div>
               <div>
@@ -5154,7 +5236,7 @@ function renderModal() {
                 <input id="mc-cartons" type="text" inputmode="numeric" autocomplete="off" class="input mono" style="font-size:18px;font-weight:900" value="1" />
               </div>
               <div style="grid-column:1/-1">
-                <label class="field-label" style="color:#fde047">📦 Métrage / Carton (m²/crt — modifiable ici en cas d'erreur)</label>
+                <label class="field-label" style="color:#b45309">📦 Métrage / Carton (m²/crt — modifiable ici en cas d'erreur)</label>
                 <input id="mc-m2-crt" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:16px;font-weight:800" value="${formatM2(p.m2Carton)}" />
               </div>
             </div>
@@ -5170,21 +5252,21 @@ function renderModal() {
             ${
               p.hasDuoTone
                 ? `
-            <div style="background:rgba(6,182,212,0.12);border:1.5px solid rgba(6,182,212,0.5);border-radius:12px;padding:12px;margin-bottom:14px">
+            <div style="background:linear-gradient(135deg,#eef0ff 0%,#f5e8fb 100%);border:1.5px solid rgba(151,125,255,0.65);border-radius:12px;padding:12px;margin-bottom:14px">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-                <label style="display:flex;align-items:center;gap:8px;font-weight:900;color:#67e8f9;cursor:pointer;margin:0">
+                <label style="display:flex;align-items:center;gap:8px;font-weight:900;color:#0600ab;cursor:pointer;margin:0">
                   <input type="checkbox" id="mc-duotone-enable" checked />
-                  <span>🎨 Répartir en 2 Tons (${esc(p.tone1Name || "Ton 1")} / ${esc(p.tone2Name || "Ton 2")})</span>
+                  <span>🎨 Répartir en 2 Tons (${esc(tileTone1Lbl)} / ${esc(tileTone2Lbl)})</span>
                 </label>
                 <button type="button" id="mc-duotone-5050-btn" class="btn btn-secondary btn-sm">⚖️ 50 / 50</button>
               </div>
               <div id="mc-duotone-grid" class="form-grid">
                 <div>
-                  <label class="field-label">Ton 1 : ${esc(p.tone1Name || "Clair")} (crt)</label>
+                  <label class="field-label">Ton 1 : ${esc(tileTone1Lbl)} (crt)</label>
                   <input id="mc-tone1-crt" type="text" inputmode="numeric" autocomplete="off" class="input mono" value="1" />
                 </div>
                 <div>
-                  <label class="field-label">Ton 2 : ${esc(p.tone2Name || "Foncé")} (crt)</label>
+                  <label class="field-label">Ton 2 : ${esc(tileTone2Lbl)} (crt)</label>
                   <input id="mc-tone2-crt" type="text" inputmode="numeric" autocomplete="off" class="input mono" value="0" />
                 </div>
               </div>
@@ -5192,8 +5274,8 @@ function renderModal() {
                 : ""
             }
 
-            <div style="background:rgba(168,85,247,0.14);border:1.5px solid rgba(168,85,247,0.5);border-radius:12px;padding:12px;margin-bottom:14px">
-              <div style="font-weight:900;color:#e9d5ff;font-size:12.5px;margin-bottom:8px">
+            <div style="background:#f5effa;border:1.5px solid rgba(151,125,255,0.55);border-radius:12px;padding:12px;margin-bottom:14px">
+              <div style="font-weight:900;color:#6d28d9;font-size:12.5px;margin-bottom:8px">
                 ↳ BRANCHE PIÈCES DÉTACHÉES (pc) — Optionnel (n'affecte PAS les m² principaux)
               </div>
               <div class="form-grid">
@@ -5210,10 +5292,10 @@ function renderModal() {
                   </div>
                 </div>
               </div>
-              <div id="mc-piece-branch-summary" style="margin-top:8px;font-size:12.5px;color:#d8b4fe;font-weight:800"></div>
+              <div id="mc-piece-branch-summary" style="margin-top:8px;font-size:12.5px;color:#6d28d9;font-weight:800"></div>
             </div>
 
-            <div id="mc-summary" class="kpi-card" style="margin-bottom:14px;border-color:#10b981"></div>
+            <div id="mc-summary" class="kpi-card" style="margin-bottom:14px;border-color:#059669"></div>
           `
           }
 
@@ -5262,7 +5344,7 @@ function renderModal() {
           <div class="card-header" style="margin-bottom:10px">
             <div>
               <h2 class="card-title">⚡ Article Libre Guidé (Usage Unique)</h2>
-              <div style="font-size:12px;color:#67e8f9;font-weight:700">Sélectionnez Dimension → Usine → Finition → Couleur → Mode (m²/crt ou Pièce) → Nom</div>
+              <div style="font-size:12px;color:#0600ab;font-weight:800">Ordre facture : Dimension → Usine → Nom → Couleur → Finition (CC à la fin)</div>
             </div>
             <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button>
           </div>
@@ -5273,7 +5355,7 @@ function renderModal() {
 
           <div class="guided-section">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
-              <label class="field-label" style="margin:0;color:#67e8f9">1. DIMENSION</label>
+              <label class="field-label" style="margin:0;color:#0600ab">1. DIMENSION</label>
               <input id="fl-dim-custom" class="input" style="width:160px;padding:5px 9px;font-size:12.5px" placeholder="Autre dim..." value="${esc(freeDims.includes(flState.dimension) ? "" : flState.dimension)}" />
             </div>
             <div class="guided-chips-scroll">
@@ -5288,7 +5370,7 @@ function renderModal() {
 
           <div class="guided-section">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
-              <label class="field-label" style="margin:0;color:#67e8f9">2. USINE / MARQUE</label>
+              <label class="field-label" style="margin:0;color:#0600ab">2. USINE / MARQUE</label>
               <input id="fl-usine-custom" class="input" style="width:180px;padding:5px 9px;font-size:12.5px" placeholder="Saisir autre usine..." value="${esc(catalogUsines.includes(flState.usine) ? "" : flState.usine)}" />
             </div>
             <div class="guided-chips-scroll">
@@ -5303,7 +5385,7 @@ function renderModal() {
           </div>
 
           <div class="guided-section">
-            <label class="field-label" style="margin-bottom:6px;color:#67e8f9">3. FINITION (Multi-choix)</label>
+            <label class="field-label" style="margin-bottom:6px;color:#0600ab">3. FINITION (Multi-choix)</label>
             <div class="guided-chips-scroll">
               ${FINISH_OPTIONS.map((f) => {
                 const on = flState.finitions.includes(f.label);
@@ -5313,7 +5395,7 @@ function renderModal() {
           </div>
 
           <div class="guided-section">
-            <label class="field-label" style="margin-bottom:6px;color:#67e8f9">4. COULEUR</label>
+            <label class="field-label" style="margin-bottom:6px;color:#0600ab">4. COULEUR</label>
             <div class="guided-chips-scroll">
               <button type="button" class="filter-chip ${!flState.colorName ? "active" : ""}" data-fl-color="">Sans couleur</button>
               ${COLOR_FORM_OPTIONS.map((cName) => {
@@ -5325,16 +5407,16 @@ function renderModal() {
           </div>
 
           <div class="guided-section">
-            <label class="field-label" style="color:#67e8f9">5. NOM DU MODÈLE (Saisie manuelle)</label>
+            <label class="field-label" style="color:#0600ab">5. NOM DU MODÈLE (Saisie manuelle)</label>
             <input id="fl-model-name" class="input" style="font-size:15px;font-weight:800" placeholder="Ex: ARBERO, STATUARIO, MARBRE ROYAL..." value="${esc(flState.modelName)}" autofocus />
-            <div style="margin-top:6px;font-size:12.5px;color:#cbd5e1">
-              Aperçu facture : <strong id="fl-live-desig" style="color:#ffffff"></strong>
+            <div style="margin-top:6px;font-size:12.5px;color:#4a4f7a">
+              Aperçu facture : <strong id="fl-live-desig" style="color:#00033d"></strong>
             </div>
           </div>
 
           <div class="guided-section">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-              <label class="field-label" style="margin:0;color:#67e8f9">6. MODE DE VENTE &amp; QUANTITÉ</label>
+              <label class="field-label" style="margin:0;color:#0600ab">6. MODE DE VENTE &amp; QUANTITÉ</label>
               <div style="display:flex;gap:6px">
                 <button type="button" class="pill-tab ${flState.saleMode === "carton" ? "active" : ""}" data-fl-mode="carton">📦 Par Carton (m² / crt)</button>
                 <button type="button" class="pill-tab ${flState.saleMode === "piece" ? "active" : ""}" data-fl-mode="piece">🧩 À la Pièce (pc)</button>
@@ -5348,23 +5430,25 @@ function renderModal() {
                   <input id="fl-m2-crt" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${flState.m2Carton}" />
                 </div>
                 <div>
-                  <label class="field-label" style="color:#67e8f9">📐 Mètre voulu (m²)</label>
-                  <input id="fl-surface" type="text" inputmode="decimal" autocomplete="off" class="input mono" placeholder="Ex: 20" />
+                  <label class="field-label" style="color:#0600ab">📐 Mètre voulu (m²)</label>
+                  <input id="fl-surface" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:18px;font-weight:900;border-color:#0033ff" placeholder="Ex: 20" />
                 </div>
                 <div>
                   <label class="field-label">Cartons (crt)</label>
                   <div style="display:flex;gap:5px;align-items:center">
                     <button type="button" class="price-step-btn" id="fl-minus-crt" style="min-height:40px;padding:0 10px">−1</button>
-                    <input id="fl-cartons" type="text" inputmode="numeric" autocomplete="off" class="input mono" style="text-align:center;font-size:17px;font-weight:900" value="${flState.cartons}" />
+                    <input id="fl-cartons" type="text" inputmode="numeric" autocomplete="off" class="input mono" style="text-align:center;font-size:18px;font-weight:900" value="${flState.cartons}" />
                     <button type="button" class="price-step-btn" id="fl-plus-crt" style="min-height:40px;padding:0 10px">+1</button>
                   </div>
                 </div>
                 <div>
-                  <label class="field-label">Prix Vente / m² (DA — ±10)</label>
-                  <div style="display:flex;gap:5px;align-items:center">
-                    <button type="button" class="price-step-btn" data-mc-step="fl-prix:-10" style="min-height:40px;padding:0 10px">−10</button>
+                  <label class="field-label">Prix Vente / m² (DA — PRIX MODIFIABLE)</label>
+                  <div style="display:flex;gap:4px;align-items:center">
+                    <button type="button" class="price-step-btn" data-mc-step="fl-prix:-50" style="min-height:40px;padding:0 7px">−50</button>
+                    <button type="button" class="price-step-btn" data-mc-step="fl-prix:-10" style="min-height:40px;padding:0 8px">−10</button>
                     <input id="fl-prix" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="text-align:center;font-size:17px;font-weight:900" value="${flState.prixM2}" />
-                    <button type="button" class="price-step-btn" data-mc-step="fl-prix:10" style="min-height:40px;padding:0 10px">+10</button>
+                    <button type="button" class="price-step-btn" data-mc-step="fl-prix:10" style="min-height:40px;padding:0 8px">+10</button>
+                    <button type="button" class="price-step-btn" data-mc-step="fl-prix:50" style="min-height:40px;padding:0 7px">+50</button>
                   </div>
                 </div>
               </div>
@@ -5377,11 +5461,13 @@ function renderModal() {
                   <input id="fl-pieces" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:18px;font-weight:900" value="${flState.pieces}" />
                 </div>
                 <div>
-                  <label class="field-label">Prix Unitaire / pc (DA — ±10)</label>
-                  <div style="display:flex;gap:5px;align-items:center">
-                    <button type="button" class="price-step-btn" data-mc-step="fl-prix-pc:-10" style="min-height:40px;padding:0 10px">−10</button>
+                  <label class="field-label">Prix Unitaire / pc (DA — PRIX MODIFIABLE)</label>
+                  <div style="display:flex;gap:4px;align-items:center">
+                    <button type="button" class="price-step-btn" data-mc-step="fl-prix-pc:-50" style="min-height:40px;padding:0 7px">−50</button>
+                    <button type="button" class="price-step-btn" data-mc-step="fl-prix-pc:-10" style="min-height:40px;padding:0 8px">−10</button>
                     <input id="fl-prix-pc" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="text-align:center;font-size:17px;font-weight:900" value="${flState.prixPiece}" />
-                    <button type="button" class="price-step-btn" data-mc-step="fl-prix-pc:10" style="min-height:40px;padding:0 10px">+10</button>
+                    <button type="button" class="price-step-btn" data-mc-step="fl-prix-pc:10" style="min-height:40px;padding:0 8px">+10</button>
+                    <button type="button" class="price-step-btn" data-mc-step="fl-prix-pc:50" style="min-height:40px;padding:0 7px">+50</button>
                   </div>
                 </div>
               </div>
@@ -5470,7 +5556,7 @@ function renderModal() {
                   .join("")}
               </div>
               <input type="hidden" id="co-client-id" value="${esc(preClientId || "")}" />
-              <div id="co-client-link-badge" style="font-size:11.5px;color:#67e8f9;font-weight:700">
+              <div id="co-client-link-badge" style="font-size:11.5px;color:#0600ab;font-weight:700">
                 ${
                   preClient
                     ? `✓ Client lié : ${esc(preClient.nom)} (Solde: ${formatDa(preClient.dette)})`
@@ -5481,7 +5567,7 @@ function renderModal() {
             <div style="position:relative">
               <label class="field-label">Nom Client (taper pour chercher ou créer)</label>
               <input id="co-client-nom" class="input" autocomplete="off" value="${esc(ed?.client?.nom || preClient?.nom || "Client Comptoir")}" placeholder="Tapez le nom du client..." />
-              <div id="co-client-suggestions" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:40;background:#0f1d36;border:1.5px solid #22d3ee;border-radius:10px;max-height:210px;overflow-y:auto;box-shadow:0 12px 26px rgba(0,0,0,0.6);margin-top:4px"></div>
+              <div id="co-client-suggestions" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:40;background:#ffffff;border:1.5px solid #977dff;border-radius:10px;max-height:210px;overflow-y:auto;box-shadow:0 12px 26px rgba(6,0,171,0.18);margin-top:4px"></div>
             </div>
             <div><label class="field-label">Téléphone</label><input id="co-client-tel" class="input" value="${esc(ed?.client?.tel || preClient?.tel || "")}" /></div>
             <div>
@@ -5506,7 +5592,7 @@ function renderModal() {
             </div>
             <div>
               <label class="field-label">Total Net Facture</label>
-              <div id="co-net-display" class="mono" style="font-size:22px;font-weight:900;padding-top:4px;color:#34d399">${formatDa(brut)}</div>
+              <div id="co-net-display" class="mono" style="font-size:22px;font-weight:900;padding-top:4px;color:#059669">${formatDa(brut)}</div>
             </div>
             <div style="grid-column:1/-1" id="co-solde-preview"></div>
             <div style="grid-column:1/-1">
@@ -5561,25 +5647,25 @@ function renderModal() {
               <button id="inv-pdf-btn" class="btn btn-secondary btn-sm">📄 PDF ${effTpl.paperSize}</button>
               <button id="inv-wa-btn" class="btn btn-accent btn-sm">📸 WhatsApp</button>
               <button id="inv-print-btn" class="btn btn-emerald btn-sm">🖨️ Imprimer (${orientation === "landscape" ? "Paysage" : "Portrait"})</button>
-              ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelledInv ? `<button id="inv-cancel-btn" class="btn btn-secondary btn-sm" style="border-color:rgba(245,158,11,0.7);color:#fde68a">🚫 Annuler</button>` : ""}
+              ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelledInv ? `<button id="inv-cancel-btn" class="btn btn-secondary btn-sm" style="border-color:rgba(217,119,6,0.6);color:#b45309">🚫 Annuler</button>` : ""}
               ${perms.canDeleteInvoices ? `<button id="inv-delete-btn" class="btn btn-danger btn-sm">🗑️ Supprimer</button>` : ""}
               <button id="modal-close-btn" class="btn btn-secondary btn-sm">Fermer</button>
             </div>
           </div>
 
-          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding:10px 12px;background:#121722;border:1px solid var(--border-strong);border-radius:12px">
-            <span style="font-size:12px;font-weight:800;color:#f7ca5c">MODE :</span>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding:10px 12px;background:#f5effa;border:1.5px solid var(--border-strong);border-radius:12px">
+            <span style="font-size:12px;font-weight:900;color:#0600ab">MODE :</span>
             <button class="pill-tab ${printMode === "complet" ? "active" : ""}" data-inv-print-mode="complet">📄 Complet</button>
             <button class="pill-tab ${printMode === "bon_depot" ? "active" : ""}" data-inv-print-mode="bon_depot">📦 Masquer Prix (Dépôt)</button>
             <button class="pill-tab ${printMode === "client_simple" ? "active" : ""}" data-inv-print-mode="client_simple">🧾 Sans crt / m²/crt / P.U</button>
-            <span style="width:1px;height:20px;background:rgba(255,255,255,0.18);margin:0 4px"></span>
-            <span style="font-size:12px;font-weight:800;color:#fde68a">ORIENTATION :</span>
+            <span style="width:1px;height:20px;background:rgba(6,0,171,0.18);margin:0 4px"></span>
+            <span style="font-size:12px;font-weight:900;color:#0600ab">ORIENTATION :</span>
             <button class="pill-tab ${orientation === "portrait" ? "active" : ""}" data-inv-orient="portrait">📄 Portrait</button>
             <button class="pill-tab ${orientation === "landscape" ? "active" : ""}" data-inv-orient="landscape">🖼️ Paysage</button>
           </div>
 
-          <div class="no-print" style="margin-bottom:12px;padding:9px 12px;background:#0f141e;border:1px solid var(--border);border-radius:10px">
-            <label class="field-label" style="margin-bottom:4px;color:#f7ca5c">📝 Note rapide avant impression (s'affiche sur cette facture imprimée / PDF)</label>
+          <div class="no-print" style="margin-bottom:12px;padding:9px 12px;background:#faf7fd;border:1px solid var(--border);border-radius:10px">
+            <label class="field-label" style="margin-bottom:4px;color:#0600ab">📝 Note rapide avant impression (s'affiche sur cette facture imprimée / PDF)</label>
             <input id="inv-preprint-note-input" class="input" placeholder="Tapez une note avant d'imprimer (ex : Livraison chauffeur Ali, reste 2 cartons demain)..." value="${esc(prePrintNote)}" />
           </div>
 
@@ -5606,7 +5692,7 @@ function renderModal() {
       prixAchat: 900,
       stock: 0,
       color: "#94a3b8",
-      colorName: "Beige Clair",
+      colorName: "Blanc",
       finition: "Brillant",
       finitions: ["Brillant"],
       choix: "1er Choix",
@@ -5624,6 +5710,14 @@ function renderModal() {
     }
     const isAccCat = isAccessoryProduct(p) || ["plinthe", "frise", "courdon"].includes(String(p.categorie || "").toLowerCase());
     const isPieceBannerShown = isPieceOnlyProduct(p) || isLargeFormatPieceDimension(p.dimension);
+    const allowedPlintheDims = resolveAllowedPlintheDimsForDimension(p.dimension);
+    const showAutoPlintheInit = isNew && !isAccCat && allowedPlintheDims.length > 0;
+    const showAutoMotifInit = isNew && !isAccCat && String(p.categorie || "").toLowerCase() !== "sol" && isMotifEligibleDimension(p.dimension);
+    const initDuo = resolveDuoToneDefaultsForColor(p.colorName, p.name, p.color);
+    const initTone1 = (p.tone1Name || "").trim() || initDuo.tone1Name;
+    const initTone2 = (p.tone2Name || "").trim() || initDuo.tone2Name;
+    const tone1Options = Array.from(new Set([initTone1, ...COLOR_FORM_OPTIONS].filter(Boolean)));
+    const tone2Options = Array.from(new Set([initTone2, ...COLOR_FORM_OPTIONS].filter(Boolean)));
 
     const allFinChoices = new Set(FINISH_OPTIONS.map((f) => f.label));
     for (const prod of state.products) {
@@ -5647,24 +5741,24 @@ function renderModal() {
             <h2 class="card-title">${isNew ? "Nouvel Article Catalogue" : "Modifier Produit"}</h2>
             <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button>
           </div>
-          <div id="pe-dds-banner" class="alert-banner info" style="margin-bottom:12px;display:${isNew && p.categorie === "sol" ? "flex" : "none"};flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+          <div id="pe-dds-banner" class="alert-banner info" style="margin-bottom:12px;display:${showAutoPlintheInit ? "flex" : "none"};flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;margin:0">
               <input type="checkbox" id="pe-auto-plinthe" checked />
-              <span>✨ Créer la <strong>PLINTHE dédiée</strong> (nom seul, sans usine/finition • 8/45 &amp; 9/45 en carton 800 DA, autres en pièce)</span>
+              <span id="pe-auto-plinthe-label">✨ Créer la <strong>PLINTHE dédiée</strong> (8/60 pour 60/60 • 8/45 ou 9/45 pour 45/45)</span>
             </label>
             <select id="pe-auto-plinthe-dim" class="select" style="width:110px;min-height:32px;padding:4px 8px">
-              ${PLINTHE_DIMENSIONS.map((d) => `<option value="${d}" ${d === "8/60" ? "selected" : ""}>${d}</option>`).join("")}
+              ${(allowedPlintheDims.length > 0 ? allowedPlintheDims : ["8/60"]).map((d, idx) => `<option value="${d}" ${idx === 0 ? "selected" : ""}>${d}</option>`).join("")}
             </select>
           </div>
-          <div id="pe-motif-auto-box" class="alert-banner info" style="margin-bottom:12px;display:${isNew && (p.categorie === "faience" || p.categorie === "sol") && normalizeDimensionKey(p.dimension).replace(/×/g, "/") !== "30/65" ? "flex" : "none"};flex-wrap:wrap;gap:10px;align-items:center">
-            <span style="font-weight:800">🎨 Créer Motifs associés (pièce pc, inclut 45/90, sans 30/65) :</span>
+          <div id="pe-motif-auto-box" class="alert-banner info" style="margin-bottom:12px;display:${showAutoMotifInit ? "flex" : "none"};flex-wrap:wrap;gap:10px;align-items:center">
+            <span style="font-weight:800">🎨 Créer Motifs associés (pièce pc — 45/90, 30/60, 25/60, 25/70, 30/90, 25/75 uniquement) :</span>
             ${MOTIF_KINDS.map((mk) => `<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:800;margin:0"><input type="checkbox" class="pe-auto-motif-cb" value="${mk}" /> ${mk}</label>`).join("")}
           </div>
           <div id="pe-acc-banner" class="alert-banner info" style="margin-bottom:12px;display:${isAccCat ? "flex" : "none"}">
             <span>🧰 Accessoire (Plinthe / Frise / Courdon) : <strong>pas d'usine ni finition</strong> — Plinthes 8/45 &amp; 9/45 vendues par <strong>carton (20 pc/crt • 800 DA)</strong>, autres à la pièce (pc).</span>
           </div>
           <div id="pe-piece-dim-banner" class="alert-banner info" style="margin-bottom:12px;display:${isPieceBannerShown ? "flex" : "none"}">
-            <span>📐 Article vendu automatiquement à la <strong>Pièce (pc)</strong> (120/60, 80/80, 90/90, Plinthe 8/60·8/33, Motif, Frise, Courdon). 45/90 : 3 pc = 1.21 m²/crt (carton ou pièce).</span>
+            <span>📐 Article vendu automatiquement à la <strong>Pièce (pc)</strong> (120/60, 80/80, 90/90, Plinthe 8/60·8/33, Motif, Frise, Courdon). 60/60 &amp; 45/45 toujours en m².</span>
           </div>
 
           <div class="photo-upload-box" style="margin-bottom:14px">
@@ -5676,7 +5770,7 @@ function renderModal() {
               }
             </div>
             <div style="flex:1;min-width:180px">
-              <div style="font-size:13px;font-weight:800;color:#ffffff">Photo de l'article (affichée sur le carreau)</div>
+              <div style="font-size:13px;font-weight:800;color:#00033d">Photo de l'article (affichée sur le carreau)</div>
               <div style="font-size:11.5px;color:var(--ink-muted);margin:3px 0 8px">Compressée automatiquement pour une fluidité maximale</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <label class="btn btn-secondary btn-sm" style="cursor:pointer">
@@ -5694,7 +5788,7 @@ function renderModal() {
               <select id="pe-cat" class="select" style="font-weight:900">
                 ${[
                   ["faience", "🧱 Faïence Murale"],
-                  ["sol", "⬜ Dalle de Sol (DDS — crée Plinthe auto)"],
+                  ["sol", "⬜ Dalle de Sol (DDS — Plinthe 8/60 si 60/60, 8/45·9/45 si 45/45)"],
                   ["motif", "🎨 Motif / Décor (pièce pc)"],
                   ["plinthe", "📏 Plinthe (8/60, 8/45, 9/45, 8/33 — sans usine/finition)"],
                   ["frise", "〰️ Frise (10/60, 15/60, 10/30, 7/60 — sans usine)"],
@@ -5705,7 +5799,7 @@ function renderModal() {
                   .join("")}
               </select>
             </div>
-            <div style="grid-column:1/-1"><label class="field-label">Nom / Désignation</label><input id="pe-name" class="input" value="${esc(p.name)}" placeholder="Ex: LISHBONA, STORM, LUNA, Dam3a..." autofocus /></div>
+            <div style="grid-column:1/-1"><label class="field-label">Nom / Désignation (Ordre auto : Dim + Usine + Nom + Couleur + Finition + CC)</label><input id="pe-name" class="input" value="${esc(p.name)}" placeholder="Ex: LISHBONA, STORM, LUNA, Dam3a..." autofocus /></div>
             <div id="pe-usine-wrap" style="grid-column:1/-1;display:${isAccCat ? "none" : "block"}">
               <label class="field-label">🏭 Usine / Marque (Jetons rapides — choisissez ou saisissez)</label>
               <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:7px" id="pe-usine-chips">
@@ -5728,7 +5822,7 @@ function renderModal() {
                   .join("")}
               </div>
               <div id="pe-ncm45-quick" style="display:none;gap:6px;align-items:center;margin-bottom:7px">
-                <span style="font-size:11.5px;font-weight:800;color:#fde68a">NCM 45/45 colisage :</span>
+                <span style="font-size:11.5px;font-weight:800;color:#b45309">NCM 45/45 colisage :</span>
                 <button type="button" class="btn btn-secondary btn-sm" data-pe-ncm-m2="1.42">1.42 m²/crt</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-pe-ncm-m2="1.21">1.21 m²/crt</button>
               </div>
@@ -5751,7 +5845,7 @@ function renderModal() {
               </div>
             </div>
             <div>
-              <label class="field-label">Couleur (21 couleurs + personnalisée)</label>
+              <label class="field-label">Couleur (suit la désignation + adapte les 2 tons)</label>
               <select id="pe-colorname" class="select">
                 ${COLOR_FORM_OPTIONS.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(p.colorName) ? "selected" : ""}>${esc(cName)}</option>`).join("")}
               </select>
@@ -5760,14 +5854,14 @@ function renderModal() {
               <label class="field-label">Ou Autre Couleur (apparaît dans filtres)</label>
               <input id="pe-custom-color" class="input" placeholder="Laisser vide si choisie à gauche" value="${COLOR_FORM_OPTIONS.some((c) => normalizeTextFr(c) === normalizeTextFr(p.colorName)) ? "" : esc(p.colorName || "")}" />
             </div>
-            <div style="grid-column:1/-1;background:rgba(6,182,212,0.12);border:2px solid rgba(34,211,238,0.55);border-radius:12px;padding:12px">
-              <div style="font-size:12.5px;font-weight:900;color:#67e8f9;margin-bottom:8px;letter-spacing:0.3px">🎨 CONFIGURATION COULEUR DU MODÈLE (1 COULEUR OU 2 TONS)</div>
+            <div style="grid-column:1/-1;background:linear-gradient(135deg,#eef0ff 0%,#f5e8fb 100%);border:2px solid rgba(151,125,255,0.65);border-radius:12px;padding:12px">
+              <div style="font-size:12.5px;font-weight:900;color:#0600ab;margin-bottom:8px;letter-spacing:0.3px">🎨 CONFIGURATION COULEUR DU MODÈLE (1 COULEUR OU 2 TONS — ADAPTÉ À LA COULEUR)</div>
               <input type="hidden" id="pe-duotone" value="${p.hasDuoTone ? "1" : "0"}" />
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-                <button type="button" id="pe-tone-single-btn" style="min-height:46px;border-radius:10px;font-weight:900;font-size:13px;cursor:pointer;border:2px solid ${!p.hasDuoTone ? "#34d399" : "rgba(148,163,184,0.35)"};background:${!p.hasDuoTone ? "rgba(16,185,129,0.28)" : "#101d36"};color:${!p.hasDuoTone ? "#ffffff" : "#94a3b8"}">
+                <button type="button" id="pe-tone-single-btn" style="min-height:46px;border-radius:10px;font-weight:900;font-size:13px;cursor:pointer;border:2px solid ${!p.hasDuoTone ? "#059669" : "rgba(151,125,255,0.38)"};background:${!p.hasDuoTone ? "rgba(5,150,105,0.14)" : "#ffffff"};color:${!p.hasDuoTone ? "#047857" : "#4a4f7a"}">
                   ● 1 SEULE COULEUR
                 </button>
-                <button type="button" id="pe-tone-duo-btn" style="min-height:46px;border-radius:10px;font-weight:900;font-size:13px;cursor:pointer;border:2px solid ${p.hasDuoTone ? "#22d3ee" : "rgba(148,163,184,0.35)"};background:${p.hasDuoTone ? "rgba(6,182,212,0.32)" : "#101d36"};color:${p.hasDuoTone ? "#ffffff" : "#94a3b8"}">
+                <button type="button" id="pe-tone-duo-btn" style="min-height:46px;border-radius:10px;font-weight:900;font-size:13px;cursor:pointer;border:2px solid ${p.hasDuoTone ? "#0033ff" : "rgba(151,125,255,0.38)"};background:${p.hasDuoTone ? "rgba(0,51,255,0.14)" : "#ffffff"};color:${p.hasDuoTone ? "#0600ab" : "#4a4f7a"}">
                   ◐ 2 TONS (CLAIR + FONCÉ)
                 </button>
               </div>
@@ -5775,13 +5869,13 @@ function renderModal() {
                 <div>
                   <label class="field-label">Ton 1 (Clair / Principal)</label>
                   <select id="pe-tone1" class="select">
-                    ${COLOR_FORM_OPTIONS.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(p.tone1Name || "Blanc") ? "selected" : ""}>${esc(cName)}</option>`).join("")}
+                    ${tone1Options.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(initTone1) ? "selected" : ""}>${esc(cName)}</option>`).join("")}
                   </select>
                 </div>
                 <div>
                   <label class="field-label">Ton 2 (Foncé / Associé)</label>
                   <select id="pe-tone2" class="select">
-                    ${COLOR_FORM_OPTIONS.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(p.tone2Name || "Beige Foncé") ? "selected" : ""}>${esc(cName)}</option>`).join("")}
+                    ${tone2Options.map((cName) => `<option value="${esc(cName)}" ${normalizeTextFr(cName) === normalizeTextFr(initTone2) ? "selected" : ""}>${esc(cName)}</option>`).join("")}
                   </select>
                 </div>
               </div>
@@ -5831,7 +5925,7 @@ function renderModal() {
           <div class="card-header no-print" style="flex-wrap:wrap;gap:8px">
             <div>
               <h2 class="card-title">📋 Fiche Inventaire Dépôt — Écono &amp; Compact (N&amp;B)</h2>
-              <div style="font-size:12px;color:#67e8f9">${scoped.length} articles à compter (Plinthes &amp; Frises exclues automatiquement) • 2 colonnes économie papier/encre</div>
+              <div style="font-size:12px;color:#0600ab;font-weight:700">${scoped.length} articles à compter (Plinthes &amp; Frises exclues automatiquement) • 2 colonnes économie papier/encre</div>
             </div>
             <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
               <select id="eco-inv-usine" class="select" style="width:170px">
@@ -5923,7 +6017,7 @@ function renderModal() {
           <div class="card-header no-print" style="flex-wrap:wrap;gap:8px">
             <div>
               <h2 class="card-title">📦 Sauvegarde PDF du Jour — Factures &amp; Versements</h2>
-              <div style="font-size:12px;color:#67e8f9">Archive sécurisée &amp; double papier/PDF pour le ${esc(targetDate)}</div>
+              <div style="font-size:12px;color:#0600ab;font-weight:700">Archive sécurisée &amp; double papier/PDF pour le ${esc(targetDate)}</div>
             </div>
             <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
               <input id="archive-date-input" type="date" class="input mono" style="width:165px" value="${esc(targetDate)}" />
@@ -6090,12 +6184,12 @@ function renderModal() {
             </div>
           </div>
 
-          <div class="no-print" style="margin-top:14px;padding:12px;border-radius:12px;border:1px solid var(--border-strong);background:rgba(15,23,42,0.5)">
+          <div class="no-print" style="margin-top:14px;padding:12px;border-radius:12px;border:1px solid var(--border-strong);background:#f5effa">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
-              <strong style="color:#67e8f9">📱 Archives PDF Automatiques du Téléphone (Hotspot/LAN)</strong>
+              <strong style="color:#0600ab">📱 Archives PDF Automatiques du Téléphone (Hotspot/LAN)</strong>
               <button type="button" id="archive-load-phone-btn" class="btn btn-secondary btn-sm">🔄 Actualiser Archives Téléphone</button>
             </div>
-            <div id="archive-phone-list" style="font-size:12.5px;color:#cbd5e1">
+            <div id="archive-phone-list" style="font-size:12.5px;color:#4a4f7a">
               ${
                 m.phoneArchivesLoading
                   ? "Chargement des archives PDF du téléphone..."
@@ -6103,7 +6197,7 @@ function renderModal() {
                   ? m.phoneArchives
                       .map(
                         (f) =>
-                          `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.08)">
+                          `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(6,0,171,0.1)">
                             <span class="mono">${esc(f.date || "")} • ${esc(f.name || f.path)}</span>
                             <a href="${esc(lanSyncClient.getPhoneArchivePdfUrl(f.path))}" target="_blank" rel="noopener" class="btn btn-primary btn-sm" style="text-decoration:none">📄 Ouvrir PDF</a>
                           </div>`
@@ -6129,7 +6223,7 @@ function renderModal() {
             <div><label class="field-label">Adresse</label><input id="ce-addr" class="input" value="${esc(c.adresse)}" /></div>
             <div><label class="field-label">Dette actuelle (DA)</label><input id="ce-dette" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${c.dette}" /></div>
             <div style="display:flex;align-items:center;padding-top:18px">
-              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;color:#fde68a">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;color:#0600ab">
                 <input type="checkbox" id="ce-fav" ${c.isFavorite ? "checked" : ""} />
                 <span>⭐ Client Favori (accès rapide Panier)</span>
               </label>
@@ -6373,7 +6467,7 @@ function renderModal() {
           </div>
 
           <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:12px;padding:12px;font-size:12.5px;color:var(--ink-secondary);line-height:1.5">
-            <strong style="color:#ffffff">Comment ça marche avec votre partage de connexion (Hotspot) :</strong>
+            <strong style="color:#00033d">Comment ça marche avec votre partage de connexion (Hotspot) :</strong>
             <ol style="margin:6px 0 0 18px;padding:0">
               <li>Activez le <strong>Point d'accès mobile (Hotspot)</strong> sur votre téléphone et connectez votre PC dessus.</li>
               <li>Sur l'application téléphone Casaceram, appuyez sur <strong>📡 Synchro PC</strong> en haut à droite pour voir l'IP et le code 4 chiffres.</li>
@@ -7749,7 +7843,7 @@ function bindActiveTabHandlers() {
         courdonLengthMode: c.courdonLengthMode,
       });
       const resBox = document.getElementById("calc-faience-results-live");
-      if (resBox) resBox.innerHTML = renderCalcFaienceResultsInner(fp);
+      if (resBox) resBox.innerHTML = renderCalcFaienceResultsInner(c, fp);
       const lf = state.products.find((p) => p.id === c.linkedFaienceId);
       const faienceCartons = lf && fp.netFaienceM2 > 0 ? Math.max(1, Math.ceil(fp.netFaienceM2 / Math.max(0.01, lf.m2Carton) - 1e-9)) : 0;
       const faienceDeliveredM2 = lf ? round2(faienceCartons * lf.m2Carton) : 0;
@@ -7757,6 +7851,16 @@ function bindActiveTabHandlers() {
       if (fLbl) fLbl.textContent = `Modèle Faïence (${faienceCartons > 0 ? `${faienceCartons} crt = ${formatM2(faienceDeliveredM2)} m²` : "optionnel"})`;
       const mLbl = document.getElementById("fc-motif-lbl");
       if (mLbl) mLbl.textContent = `Modèle Motif (${fp.totalMotifPieces} pc)`;
+      if (lf && faienceCartons > 0 && c.packUseDuoTone) {
+        const t1 = Math.ceil(faienceCartons / 2);
+        const t2 = Math.max(0, faienceCartons - t1);
+        c.packTone1Crt = t1;
+        c.packTone2Crt = t2;
+        const t1Inp = document.getElementById("fc-tone1-crt");
+        const t2Inp = document.getElementById("fc-tone2-crt");
+        if (t1Inp) t1Inp.value = String(t1);
+        if (t2Inp) t2Inp.value = String(t2);
+      }
     };
 
     const bindSolResultButtons = () => {
@@ -7842,11 +7946,56 @@ function bindActiveTabHandlers() {
     });
     document.getElementById("fc-link-faience")?.addEventListener("change", (e) => {
       state.calcState.linkedFaienceId = e.target.value;
-      refreshFaienceCalcLive();
+      const lf = state.products.find((p) => p.id === e.target.value);
+      state.calcState.packUseDuoTone = Boolean(lf?.hasDuoTone);
+      state.calcState.packTone1Crt = null;
+      state.calcState.packTone2Crt = null;
+      render();
     });
     document.getElementById("fc-link-motif")?.addEventListener("change", (e) => {
       state.calcState.linkedMotifId = e.target.value;
       refreshFaienceCalcLive();
+    });
+    document.getElementById("fc-tone-1-btn")?.addEventListener("click", () => {
+      state.calcState.packUseDuoTone = false;
+      render();
+    });
+    document.getElementById("fc-tone-2-btn")?.addEventListener("click", () => {
+      state.calcState.packUseDuoTone = true;
+      state.calcState.packTone1Crt = null;
+      state.calcState.packTone2Crt = null;
+      render();
+    });
+    document.getElementById("fc-tone-5050-btn")?.addEventListener("click", () => {
+      const c = state.calcState;
+      const lf = state.products.find((p) => p.id === c.linkedFaienceId);
+      if (!lf) return;
+      const fp = calculateFaienceMotifPlan({
+        inputMode: c.inputMode,
+        totalSurfaceInputM2: c.totalSurfaceM2,
+        wallHeightM: c.wallHeightM,
+        linearMeterInputMl: c.linearMetersMl,
+        motifHeightCm: c.motifHeightCm,
+        motifLengthCm: c.motifLengthCm,
+        motifRows: c.motifRows,
+        courdonsPerRow: c.courdonsPerRow,
+        courdonLengthMode: c.courdonLengthMode,
+      });
+      const totalCrt = fp.netFaienceM2 > 0 ? Math.max(1, Math.ceil(fp.netFaienceM2 / Math.max(0.01, lf.m2Carton) - 1e-9)) : 1;
+      const t1 = Math.ceil(totalCrt / 2);
+      const t2 = Math.max(0, totalCrt - t1);
+      c.packTone1Crt = t1;
+      c.packTone2Crt = t2;
+      const t1Inp = document.getElementById("fc-tone1-crt");
+      const t2Inp = document.getElementById("fc-tone2-crt");
+      if (t1Inp) t1Inp.value = String(t1);
+      if (t2Inp) t2Inp.value = String(t2);
+    });
+    document.getElementById("fc-tone1-crt")?.addEventListener("input", (e) => {
+      state.calcState.packTone1Crt = Math.max(0, Math.trunc(parseFrNumber(e.target.value, 0)));
+    });
+    document.getElementById("fc-tone2-crt")?.addEventListener("input", (e) => {
+      state.calcState.packTone2Crt = Math.max(0, Math.trunc(parseFrNumber(e.target.value, 0)));
     });
     document.getElementById("fc-add-pack-btn")?.addEventListener("click", () => {
       const c = state.calcState;
@@ -7865,7 +8014,32 @@ function bindActiveTabHandlers() {
       const lm = state.products.find((p) => p.id === c.linkedMotifId);
       if (lf && fp.netFaienceM2 > 0) {
         const crt = Math.max(1, Math.ceil(fp.netFaienceM2 / Math.max(0.01, lf.m2Carton) - 1e-9));
-        addOrUpdateCartItemFromModal(lf, { cartons: crt, loosePieces: 0, prixUnitaire: lf.prix, prixPiece: lf.prixPiece });
+        const useDuo = c.packUseDuoTone !== undefined ? Boolean(c.packUseDuoTone) : Boolean(lf.hasDuoTone);
+        if (useDuo) {
+          const duoDef = resolveDuoToneDefaultsForColor(lf.colorName, lf.name, lf.color);
+          const t1Lbl = (lf.tone1Name || "").trim() || duoDef.tone1Name;
+          const t2Lbl = (lf.tone2Name || "").trim() || duoDef.tone2Name;
+          const t1Crt = Math.max(0, Math.trunc(parseFrNumber(document.getElementById("fc-tone1-crt")?.value, Math.ceil(crt / 2))));
+          const t2Crt = Math.max(0, Math.trunc(parseFrNumber(document.getElementById("fc-tone2-crt")?.value, Math.max(0, crt - Math.ceil(crt / 2)))));
+          if (t1Crt > 0 && t2Crt > 0) {
+            addOrUpdateCartItemFromModal(
+              { ...lf, id: `${lf.id}_t1`, name: `${lf.name} (${t1Lbl})` },
+              { cartons: t1Crt, loosePieces: 0, prixUnitaire: lf.prix, prixPiece: lf.prixPiece }
+            );
+            addOrUpdateCartItemFromModal(
+              { ...lf, id: `${lf.id}_t2`, name: `${lf.name} (${t2Lbl})` },
+              { cartons: t2Crt, loosePieces: 0, prixUnitaire: lf.prix, prixPiece: lf.prixPiece }
+            );
+          } else if (t1Crt > 0 || t2Crt > 0) {
+            const lbl = t1Crt > 0 ? t1Lbl : t2Lbl;
+            addOrUpdateCartItemFromModal(
+              { ...lf, name: `${lf.name} (${lbl})` },
+              { cartons: Math.max(t1Crt, t2Crt), loosePieces: 0, prixUnitaire: lf.prix, prixPiece: lf.prixPiece }
+            );
+          }
+        } else {
+          addOrUpdateCartItemFromModal(lf, { cartons: crt, loosePieces: 0, prixUnitaire: lf.prix, prixPiece: lf.prixPiece });
+        }
       }
       if (lm && fp.totalMotifPieces > 0) {
         addOrUpdateCartItemFromModal(lm, {
@@ -7969,11 +8143,11 @@ function bindModalHandlers() {
             <div style="display:flex;justify-content:space-between;align-items:center">
               <div>
                 <div class="kpi-label">Quantité Pièces</div>
-                <div class="mono" style="font-size:26px;font-weight:900;color:#ffffff">${pcs} pc</div>
+                <div class="mono" style="font-size:28px;font-weight:900;color:#00033d">${pcs} pc</div>
               </div>
               <div style="text-align:right">
                 <div class="kpi-label">Total à Payer</div>
-                <div class="mono" style="font-size:26px;font-weight:900;color:#34d399">${formatDa(res.totalDa)}</div>
+                <div class="mono" style="font-size:28px;font-weight:900;color:#059669">${formatDa(res.totalDa)}</div>
               </div>
             </div>`;
         }
@@ -7984,16 +8158,16 @@ function bindModalHandlers() {
       const diff = wantedSurf > 0 ? round2(res.deliveredM2 - wantedSurf) : null;
       if (heroEl) {
         heroEl.innerHTML = `
-          <div style="font-size:11.5px;font-weight:800;color:#67e8f9;letter-spacing:0.5px">RÉSULTAT CARTONS (${formatM2(activeM2)} m²/crt)</div>
-          <div class="mono" style="font-size:28px;font-weight:900;color:#ffffff;line-height:1.15">
-            ${crt} crt <span style="color:#34d399">= ${formatM2(res.deliveredM2)} m²</span>
+          <div style="font-size:11.5px;font-weight:900;color:#0600ab;letter-spacing:0.5px">RÉSULTAT CARTONS (${formatM2(activeM2)} m²/crt)</div>
+          <div class="mono" style="font-size:30px;font-weight:900;color:#00033d;line-height:1.15">
+            ${crt} crt <span style="color:#0033ff">= ${formatM2(res.deliveredM2)} m²</span>
           </div>
           ${
             diff !== null
-              ? `<div style="font-size:13px;font-weight:800;margin-top:4px;color:${diff >= 0 ? "#6ee7b7" : "#fda4af"}">
+              ? `<div style="font-size:13px;font-weight:800;margin-top:4px;color:${diff >= 0 ? "#059669" : "#e11d48"}">
                   ${diff >= 0 ? `+${formatM2(diff)} m² au-dessus` : `${formatM2(diff)} m² en-dessous`} de ${formatM2(wantedSurf)} m² voulus
                 </div>`
-              : `<div style="font-size:12px;color:#cbd5e1;margin-top:3px">Utilisez − 1 crt ou + 1 crt pour ajuster</div>`
+              : `<div style="font-size:12px;color:#4a4f7a;margin-top:3px">Utilisez − 1 crt ou + 1 crt pour ajuster</div>`
           }`;
       }
       if (branchEl) {
@@ -8006,12 +8180,12 @@ function bindModalHandlers() {
         sumEl.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
             <div>
-              <div style="font-size:12.5px;color:#cbd5e1">Principal : <strong class="mono" style="color:#ffffff">${crt} crt (${formatM2(res.deliveredM2)} m²) = ${formatDa(res.cartonsTotalDa)}</strong></div>
-              ${pcs > 0 ? `<div style="font-size:12.5px;color:#d8b4fe">↳ + ${pcs} pc = <strong class="mono">${formatDa(res.piecesTotalDa)}</strong></div>` : ""}
+              <div style="font-size:12.5px;color:#4a4f7a">Principal : <strong class="mono" style="color:#00033d">${crt} crt (${formatM2(res.deliveredM2)} m²) = ${formatDa(res.cartonsTotalDa)}</strong></div>
+              ${pcs > 0 ? `<div style="font-size:12.5px;color:#6d28d9">↳ + ${pcs} pc = <strong class="mono">${formatDa(res.piecesTotalDa)}</strong></div>` : ""}
             </div>
             <div style="text-align:right">
               <div class="kpi-label">TOTAL LIGNE</div>
-              <div class="mono" style="color:#34d399;font-size:22px;font-weight:900">${formatDa(res.totalDa)}</div>
+              <div class="mono" style="color:#059669;font-size:24px;font-weight:900">${formatDa(res.totalDa)}</div>
             </div>
           </div>`;
       }
@@ -8042,21 +8216,24 @@ function bindModalHandlers() {
       const loosePcs = Math.max(0, Math.trunc(parseFrNumber(pcsEl?.value, 0)));
 
       if (!pieceOnly && p.hasDuoTone && duoEnableEl?.checked) {
+        const duoDef = resolveDuoToneDefaultsForColor(p.colorName, p.name, p.color);
+        const t1Label = (p.tone1Name || "").trim() || duoDef.tone1Name;
+        const t2Label = (p.tone2Name || "").trim() || duoDef.tone2Name;
         const t1Crt = Math.max(0, Math.trunc(parseFrNumber(tone1El?.value, 0)));
         const t2Crt = Math.max(0, Math.trunc(parseFrNumber(tone2El?.value, 0)));
         if (t1Crt > 0 && t2Crt > 0) {
           addOrUpdateCartItemFromModal(
-            { ...prodWithM2, id: `${p.id}_t1`, name: `${p.name} (${p.tone1Name || "Ton 1"})` },
+            { ...prodWithM2, id: `${p.id}_t1`, name: `${p.name} (${t1Label})` },
             { cartons: t1Crt, loosePieces: loosePcs, prixUnitaire: pxM2, prixPiece: pxPc }
           );
           addOrUpdateCartItemFromModal(
-            { ...prodWithM2, id: `${p.id}_t2`, name: `${p.name} (${p.tone2Name || "Ton 2"})` },
+            { ...prodWithM2, id: `${p.id}_t2`, name: `${p.name} (${t2Label})` },
             { cartons: t2Crt, loosePieces: 0, prixUnitaire: pxM2, prixPiece: pxPc }
           );
           return;
         }
         if (t1Crt > 0 || t2Crt > 0) {
-          const singleToneName = t1Crt > 0 ? p.tone1Name || "Ton 1" : p.tone2Name || "Ton 2";
+          const singleToneName = t1Crt > 0 ? t1Label : t2Label;
           addOrUpdateCartItemFromModal(
             { ...prodWithM2, name: `${p.name} (${singleToneName})` },
             { cartons: Math.max(t1Crt, t2Crt), loosePieces: loosePcs, prixUnitaire: pxM2, prixPiece: pxPc }
@@ -8200,28 +8377,28 @@ function bindModalHandlers() {
       if (liveSumEl) {
         liveSumEl.innerHTML =
           fl.saleMode === "carton"
-            ? `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            ? `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
                 <div>
-                  <div class="kpi-label">SURFACE &amp; CARTONS (ARTICLE LIBRE)</div>
-                  <div class="mono" style="font-size:22px;font-weight:900;color:#ffffff">
-                    ${line.cartons} crt <span style="color:#67e8f9">= ${formatM2(line.quantite)} m²</span>
+                  <div class="kpi-label" style="color:#0600ab;font-size:12px">RÉSULTAT MÉTRAGE &amp; CARTONS (ARTICLE LIBRE)</div>
+                  <div class="mono" style="font-size:32px;font-weight:900;color:#00033d;line-height:1.15;margin-top:2px">
+                    ${line.cartons} crt <span style="color:#0033ff">= ${formatM2(line.quantite)} m²</span>
                   </div>
-                  <div style="font-size:12px;color:#cbd5e1">${formatM2(line.m2Carton)} m²/crt × ${formatDa(line.prixUnitaire)}/m²</div>
+                  <div style="font-size:13px;color:#1e2458;font-weight:700;margin-top:3px">${formatM2(line.m2Carton)} m²/crt × ${formatDa(line.prixUnitaire)}/m²</div>
                 </div>
                 <div style="text-align:right">
-                  <div class="kpi-label">TOTAL AUTONOME</div>
-                  <div class="mono" style="font-size:24px;font-weight:900;color:#34d399">${formatDa(line.sousTotal)}</div>
+                  <div class="kpi-label" style="color:#059669">TOTAL AUTONOME</div>
+                  <div class="mono" style="font-size:30px;font-weight:900;color:#059669;line-height:1.15">${formatDa(line.sousTotal)}</div>
                 </div>
               </div>`
-            : `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            : `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
                 <div>
-                  <div class="kpi-label">QUANTITÉ PIÈCE (ARTICLE LIBRE)</div>
-                  <div class="mono" style="font-size:22px;font-weight:900;color:#ffffff">${line.quantite} ${esc(line.unite)}</div>
-                  <div style="font-size:12px;color:#cbd5e1">${formatDa(line.prixUnitaire)} / ${esc(line.unite)}</div>
+                  <div class="kpi-label" style="color:#0600ab;font-size:12px">QUANTITÉ PIÈCE (ARTICLE LIBRE)</div>
+                  <div class="mono" style="font-size:32px;font-weight:900;color:#00033d;line-height:1.15;margin-top:2px">${line.quantite} ${esc(line.unite)}</div>
+                  <div style="font-size:13px;color:#1e2458;font-weight:700;margin-top:3px">${formatDa(line.prixUnitaire)} / ${esc(line.unite)}</div>
                 </div>
                 <div style="text-align:right">
-                  <div class="kpi-label">TOTAL AUTONOME</div>
-                  <div class="mono" style="font-size:24px;font-weight:900;color:#34d399">${formatDa(line.sousTotal)}</div>
+                  <div class="kpi-label" style="color:#059669">TOTAL AUTONOME</div>
+                  <div class="mono" style="font-size:30px;font-weight:900;color:#059669;line-height:1.15">${formatDa(line.sousTotal)}</div>
                 </div>
               </div>`;
       }
@@ -8397,13 +8574,13 @@ function bindModalHandlers() {
       if (linkBadgeEl) {
         if (c) {
           linkBadgeEl.innerHTML = `✓ Client lié : <strong>${esc(c.nom)}</strong> (Solde: ${formatDa(c.dette)})`;
-          linkBadgeEl.style.color = "#34d399";
+          linkBadgeEl.style.color = "#059669";
         } else if (customLabel) {
           linkBadgeEl.textContent = customLabel;
-          linkBadgeEl.style.color = "#fde68a";
+          linkBadgeEl.style.color = "#b45309";
         } else {
           linkBadgeEl.textContent = "💡 Tapez un nom ci-dessous : les clients existants apparaissent automatiquement";
-          linkBadgeEl.style.color = "#67e8f9";
+          linkBadgeEl.style.color = "#0600ab";
         }
       }
       updateSoldePreview();
@@ -8420,12 +8597,12 @@ function bindModalHandlers() {
       if (!soldePreviewEl) return;
       if (reste > 0.01 || modeEl?.value === "À Terme" || modeEl?.value === "Partiel") {
         soldePreviewEl.innerHTML = `
-          <div style="background:rgba(244,63,94,0.14);border:1.5px solid rgba(244,63,94,0.5);border-radius:10px;padding:10px 12px;font-size:13px">
-            <div style="font-weight:900;color:#fda4af">📋 CALCUL SOLDE CLIENT (À TERME)</div>
-            <div class="mono" style="margin-top:4px;color:#ffffff">
-              Ancien Solde : <strong>${formatDa(oldSolde)}</strong> + Reste Facture : <strong style="color:#fb7185">${formatDa(reste)}</strong> = Nouveau Solde : <strong style="color:#ff6b81;font-size:15px">${formatDa(nextSolde)}</strong>
+          <div style="background:rgba(225,29,72,0.08);border:1.5px solid rgba(225,29,72,0.45);border-radius:10px;padding:10px 12px;font-size:13px">
+            <div style="font-weight:900;color:#be123c">📋 CALCUL SOLDE CLIENT (À TERME)</div>
+            <div class="mono" style="margin-top:4px;color:#00033d">
+              Ancien Solde : <strong>${formatDa(oldSolde)}</strong> + Reste Facture : <strong style="color:#e11d48">${formatDa(reste)}</strong> = Nouveau Solde : <strong style="color:#be123c;font-size:15px">${formatDa(nextSolde)}</strong>
             </div>
-            ${!c ? `<div style="font-size:11.5px;color:#cbd5e1;margin-top:3px">💡 Si vous saisissez un nom de client ci-dessus, sa fiche &amp; son solde seront créés automatiquement dans Clients.</div>` : ""}
+            ${!c ? `<div style="font-size:11.5px;color:#4a4f7a;margin-top:3px">💡 Si vous saisissez un nom de client ci-dessus, sa fiche &amp; son solde seront créés automatiquement dans Clients.</div>` : ""}
           </div>`;
       } else {
         soldePreviewEl.innerHTML = "";
@@ -8449,12 +8626,12 @@ function bindModalHandlers() {
       const itemsHtml = [
         ...matches.map(
           (c) => `
-          <button type="button" data-co-pick-existing="${esc(c.id)}" style="width:100%;text-align:left;padding:9px 12px;background:transparent;border:none;border-bottom:1px solid rgba(148,163,184,0.18);color:#fff;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <span><strong>${c.isFavorite ? "⭐ " : ""}${esc(c.nom)}</strong> <span style="font-size:11px;color:#94a3b8">${esc(c.tel || "")}</span></span>
-            <span class="mono" style="font-size:11px;color:${Number(c.dette) > 0.01 ? "#fb7185" : "#34d399"}">${Number(c.dette) > 0.01 ? formatDa(c.dette) : "0 DA"}</span>
+          <button type="button" data-co-pick-existing="${esc(c.id)}" style="width:100%;text-align:left;padding:9px 12px;background:transparent;border:none;border-bottom:1px solid rgba(151,125,255,0.22);color:#00033d;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <span><strong>${c.isFavorite ? "⭐ " : ""}${esc(c.nom)}</strong> <span style="font-size:11px;color:#5a5f8c">${esc(c.tel || "")}</span></span>
+            <span class="mono" style="font-size:11px;font-weight:800;color:${Number(c.dette) > 0.01 ? "#e11d48" : "#059669"}">${Number(c.dette) > 0.01 ? formatDa(c.dette) : "0 DA"}</span>
           </button>`
         ),
-        `<button type="button" id="co-pick-new-same-name" style="width:100%;text-align:left;padding:9px 12px;background:rgba(250,204,21,0.12);border:none;color:#fde68a;font-weight:800;cursor:pointer;font-size:12px">
+        `<button type="button" id="co-pick-new-same-name" style="width:100%;text-align:left;padding:9px 12px;background:#f5effa;border:none;color:#0600ab;font-weight:800;cursor:pointer;font-size:12px">
           ➕ Autre client « ${esc(raw)} » (nouveau, même nom)
         </button>`,
       ].join("");
@@ -8677,18 +8854,57 @@ function bindModalHandlers() {
     const toneSingleBtn = document.getElementById("pe-tone-single-btn");
     const toneDuoBtn = document.getElementById("pe-tone-duo-btn");
 
+    const tone1Select = document.getElementById("pe-tone1");
+    const tone2Select = document.getElementById("pe-tone2");
+    const colorNameSelect = document.getElementById("pe-colorname");
+    const customColorInput = document.getElementById("pe-custom-color");
+    const nameInputEl = document.getElementById("pe-name");
+    let tonesManuallyEdited = Boolean(m.product?.hasDuoTone && (m.product?.tone1Name || m.product?.tone2Name));
+
+    const ensureSelectValue = (sel, val) => {
+      if (!sel || !val) return;
+      let opt = Array.from(sel.options).find((o) => normalizeTextFr(o.value) === normalizeTextFr(val));
+      if (!opt) {
+        opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = val;
+        sel.insertBefore(opt, sel.firstChild);
+      }
+      sel.value = opt.value;
+    };
+
+    const syncDynamicDuoTones = (force = false) => {
+      if (tonesManuallyEdited && !force) return;
+      const curColor = (customColorInput?.value || "").trim() || colorNameSelect?.value || "";
+      const curName = (nameInputEl?.value || "").trim();
+      const duo = resolveDuoToneDefaultsForColor(curColor, curName, m.product?.color || "");
+      ensureSelectValue(tone1Select, duo.tone1Name);
+      ensureSelectValue(tone2Select, duo.tone2Name);
+    };
+
+    tone1Select?.addEventListener("change", () => {
+      tonesManuallyEdited = true;
+    });
+    tone2Select?.addEventListener("change", () => {
+      tonesManuallyEdited = true;
+    });
+    colorNameSelect?.addEventListener("change", () => syncDynamicDuoTones(false));
+    customColorInput?.addEventListener("input", () => syncDynamicDuoTones(false));
+    nameInputEl?.addEventListener("input", () => syncDynamicDuoTones(false));
+
     const setDuoToneMode = (isDuo) => {
       if (duoValEl) duoValEl.value = isDuo ? "1" : "0";
       if (duoFields) duoFields.style.display = isDuo ? "grid" : "none";
+      if (isDuo) syncDynamicDuoTones(false);
       if (toneSingleBtn) {
-        toneSingleBtn.style.borderColor = !isDuo ? "#34d399" : "rgba(148,163,184,0.35)";
-        toneSingleBtn.style.background = !isDuo ? "rgba(16,185,129,0.28)" : "#101d36";
-        toneSingleBtn.style.color = !isDuo ? "#ffffff" : "#94a3b8";
+        toneSingleBtn.style.borderColor = !isDuo ? "#059669" : "rgba(151,125,255,0.38)";
+        toneSingleBtn.style.background = !isDuo ? "rgba(5,150,105,0.14)" : "#ffffff";
+        toneSingleBtn.style.color = !isDuo ? "#047857" : "#4a4f7a";
       }
       if (toneDuoBtn) {
-        toneDuoBtn.style.borderColor = isDuo ? "#22d3ee" : "rgba(148,163,184,0.35)";
-        toneDuoBtn.style.background = isDuo ? "rgba(6,182,212,0.32)" : "#101d36";
-        toneDuoBtn.style.color = isDuo ? "#ffffff" : "#94a3b8";
+        toneDuoBtn.style.borderColor = isDuo ? "#0033ff" : "rgba(151,125,255,0.38)";
+        toneDuoBtn.style.background = isDuo ? "rgba(0,51,255,0.14)" : "#ffffff";
+        toneDuoBtn.style.color = isDuo ? "#0600ab" : "#4a4f7a";
       }
     };
     toneSingleBtn?.addEventListener("click", () => setDuoToneMode(false));
@@ -8753,17 +8969,41 @@ function bindModalHandlers() {
     const refreshCategoryUi = () => {
       const c = catEl?.value || "faience";
       const acc = isAccessoryCat(c);
-      const normD = normalizeDimensionKey(dimEl?.value || "").replace(/×/g, "/");
-      const isPlCrt = isPlintheCartonDimension(dimEl?.value || "");
-      if (ddsBanner && isNew) ddsBanner.style.display = c === "sol" ? "flex" : "none";
+      const rawDim = dimEl?.value || "";
+      const normD = normalizeDimensionKey(rawDim).replace(/×/g, "/");
+      const isPlCrt = isPlintheCartonDimension(rawDim);
+      const allowedPlinthes = resolveAllowedPlintheDimsForDimension(rawDim);
+      if (ddsBanner && isNew) {
+        const showPlinthe = !acc && allowedPlinthes.length > 0;
+        ddsBanner.style.display = showPlinthe ? "flex" : "none";
+        const plSel = document.getElementById("pe-auto-plinthe-dim");
+        if (showPlinthe && plSel) {
+          const curVal = plSel.value;
+          plSel.innerHTML = allowedPlinthes.map((d) => `<option value="${d}">${d}</option>`).join("");
+          plSel.value = allowedPlinthes.includes(curVal) ? curVal : allowedPlinthes[0];
+        }
+        const plLbl = document.getElementById("pe-auto-plinthe-label");
+        if (showPlinthe && plLbl) {
+          plLbl.innerHTML =
+            normD === "60/60"
+              ? `✨ Créer la <strong>PLINTHE dédiée 8/60</strong> (pièce pc, sans usine/finition)`
+              : `✨ Créer la <strong>PLINTHE dédiée 8/45 ou 9/45</strong> (carton 20 pc • 800 DA)`;
+        }
+      }
       if (motifBox && isNew) {
-        motifBox.style.display = (c === "faience" || c === "sol") && normD !== "30/65" ? "flex" : "none";
+        const showMotif = !acc && c !== "sol" && isMotifEligibleDimension(rawDim);
+        motifBox.style.display = showMotif ? "flex" : "none";
+        if (!showMotif) {
+          document.querySelectorAll(".pe-auto-motif-cb").forEach((cb) => {
+            cb.checked = false;
+          });
+        }
       }
       if (accBanner) accBanner.style.display = acc ? "flex" : "none";
       if (usineWrap) usineWrap.style.display = acc ? "none" : "block";
       if (finWrap) finWrap.style.display = acc ? "none" : "block";
       if (acc && usineEl) usineEl.value = "";
-      const pieceForced = isPieceCat(c, dimEl?.value || "");
+      const pieceForced = isPieceCat(c, rawDim);
       if (pieceDimBanner) pieceDimBanner.style.display = pieceForced ? "flex" : "none";
       if (isPlCrt && unitEl) {
         unitEl.value = "carton";
@@ -8963,10 +9203,19 @@ function bindModalHandlers() {
       const tone1Hex = POS_COLOR_OPTIONS.find((c) => c.label === tone1Name)?.hex || "";
       const tone2Hex = POS_COLOR_OPTIONS.find((c) => c.label === tone2Name)?.hex || "";
       const stamp = nowIso();
-      const prod = normalizeProductRecord({
+      const rawNameInput = document.getElementById("pe-name").value.trim();
+      const usineValClean = acc ? "" : document.getElementById("pe-usine").value.trim();
+      const duoResolved = hasDuoTone
+        ? resolveDuoToneDefaultsForColor(colorName, rawNameInput, posColorObj?.hex || spec?.railColor || "")
+        : null;
+      const finalTone1Name = hasDuoTone ? (tone1Name || duoResolved?.tone1Name || "") : "";
+      const finalTone2Name = hasDuoTone ? (tone2Name || duoResolved?.tone2Name || "") : "";
+      const finalTone1Hex = hasDuoTone ? (tone1Hex || duoResolved?.tone1Hex || "") : "";
+      const finalTone2Hex = hasDuoTone ? (tone2Hex || duoResolved?.tone2Hex || "") : "";
+      const draftProd = {
         ...base,
-        name: document.getElementById("pe-name").value.trim(),
-        usine: acc ? "" : document.getElementById("pe-usine").value.trim(),
+        name: rawNameInput,
+        usine: usineValClean,
         dimension: dimVal,
         finitions: chosenFins,
         finition: acc ? "" : chosenFins.join(", "),
@@ -8979,10 +9228,10 @@ function bindModalHandlers() {
         pcs: pcsVal,
         unitsPerPalette: palVal,
         hasDuoTone,
-        tone1Name,
-        tone1Hex,
-        tone2Name,
-        tone2Hex,
+        tone1Name: finalTone1Name,
+        tone1Hex: finalTone1Hex,
+        tone2Name: finalTone2Name,
+        tone2Hex: finalTone2Hex,
         prix: Math.max(0, parseFrNumber(document.getElementById("pe-prix").value, 0)),
         prixPiece: Math.max(0, parseFrNumber(document.getElementById("pe-prix-pc")?.value, 0)),
         prixAchat: Math.max(0, parseFrNumber(document.getElementById("pe-achat").value, 0)),
@@ -8991,15 +9240,19 @@ function bindModalHandlers() {
         image: m.draftImage !== undefined ? m.draftImage : base.image || "",
         updatedAt: stamp,
         stockUpdatedAt: stamp,
-      });
-      if (!prod.name) return showToast("Le nom de l'article est obligatoire.");
+      };
+      if (!rawNameInput) return showToast("Le nom de l'article est obligatoire.");
+      const formattedName = formatProductDesignationStrict(draftProd) || rawNameInput;
+      const prod = normalizeProductRecord({ ...draftProd, name: formattedName });
 
-      const wantAutoPlinthe = isNew && catVal === "sol" && Boolean(document.getElementById("pe-auto-plinthe")?.checked);
-      const explicitPlintheDim = document.getElementById("pe-auto-plinthe-dim")?.value || "";
+      const allowedPl = resolveAllowedPlintheDimsForDimension(dimVal);
+      const wantAutoPlinthe = isNew && !acc && allowedPl.length > 0 && Boolean(document.getElementById("pe-auto-plinthe")?.checked);
+      const explicitPlintheDim = document.getElementById("pe-auto-plinthe-dim")?.value || allowedPl[0] || "";
       const autoPlinthe = wantAutoPlinthe ? buildAssociatedDdsPlinthe(prod, explicitPlintheDim) : null;
-      const checkedMotifKinds = isNew
-        ? Array.from(document.querySelectorAll(".pe-auto-motif-cb:checked")).map((cb) => cb.value)
-        : [];
+      const checkedMotifKinds =
+        isNew && !acc && catVal !== "sol" && isMotifEligibleDimension(dimVal)
+          ? Array.from(document.querySelectorAll(".pe-auto-motif-cb:checked")).map((cb) => cb.value)
+          : [];
       const autoMotifs = buildMotifProducts(prod, checkedMotifKinds);
       const extras = [...(autoPlinthe ? [autoPlinthe] : []), ...autoMotifs];
 
@@ -9440,6 +9693,17 @@ window.addEventListener("keydown", (e) => {
       e.preventDefault();
       state.modal = { type: "checkout" };
       renderModal();
+    }
+  } else if (e.key === "Escape") {
+    if (state.modal) {
+      e.preventDefault();
+      document.body.classList.remove("print-landscape");
+      state.modal = null;
+      renderModal();
+    } else if (state.drawer) {
+      e.preventDefault();
+      state.drawer = null;
+      renderDrawer();
     }
   }
 });

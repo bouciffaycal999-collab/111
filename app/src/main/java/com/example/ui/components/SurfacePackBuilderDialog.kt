@@ -159,7 +159,12 @@ fun buildFaiencePackCartItems(
     courdonPreset: CourdonPackPreset,
     courdonColor: String,
     courdonPieces: Int,
-    courdonPricePerPiece: Double
+    courdonPricePerPiece: Double,
+    useDuoTone: Boolean = false,
+    tone1Name: String = "",
+    tone2Name: String = "",
+    tone1Cartons: Int = 0,
+    tone2Cartons: Int = 0
 ): List<CartItem> {
     val result = mutableListOf<CartItem>()
 
@@ -168,59 +173,179 @@ fun buildFaiencePackCartItems(
         if (selectedFaienceProduct != null) {
             val m2Ctn = selectedFaienceProduct.m2Carton.coerceAtLeast(0.01)
             val safeCartons = faienceCartons.coerceAtLeast(1)
-            val deliveredM2 = packRound2(safeCartons * m2Ctn)
-            val totalDa = packRound2(deliveredM2 * safePrice)
             val initialChoix = if (selectedFaienceProduct.choix.contains("2", ignoreCase = true) ||
                 selectedFaienceProduct.choix.equals("CC", ignoreCase = true)
             ) "CC" else ""
-            result.add(
-                CartItem(
-                    id = "line_${UUID.randomUUID().toString().take(8)}",
-                    productId = selectedFaienceProduct.id,
-                    name = selectedFaienceProduct.name,
-                    usine = selectedFaienceProduct.usine,
-                    dimension = selectedFaienceProduct.dimension,
-                    m2Carton = m2Ctn,
-                    pcs = selectedFaienceProduct.pcs.coerceAtLeast(1),
-                    prixUnitaire = safePrice,
-                    prixAchat = selectedFaienceProduct.prixAchat,
-                    cartons = safeCartons,
-                    pieces = 0,
-                    m2Total = deliveredM2,
-                    sousTotal = totalDa,
-                    bain = selectedFaienceProduct.bain,
-                    calibre = selectedFaienceProduct.calibre,
-                    color = selectedFaienceProduct.color,
+            if (useDuoTone && safeCartons >= 1) {
+                val defaults = com.example.data.model.resolveDuoToneDefaultsForColor(
                     colorName = selectedFaienceProduct.colorName,
-                    image = selectedFaienceProduct.image,
-                    prixPiece = selectedFaienceProduct.prixPiece,
-                    pricingUnit = "carton",
-                    choix = initialChoix
+                    productName = selectedFaienceProduct.name,
+                    fallbackHex = selectedFaienceProduct.color
                 )
-            )
+                val t1Label = tone1Name.trim().ifBlank { selectedFaienceProduct.tone1Name.ifBlank { defaults.tone1Name } }
+                val t2Label = tone2Name.trim().ifBlank { selectedFaienceProduct.tone2Name.ifBlank { defaults.tone2Name } }
+                val c1 = if (tone1Cartons + tone2Cartons > 0) tone1Cartons.coerceAtLeast(0) else (safeCartons + 1) / 2
+                val c2 = if (tone1Cartons + tone2Cartons > 0) tone2Cartons.coerceAtLeast(0) else (safeCartons - c1).coerceAtLeast(0)
+                if (c1 > 0) {
+                    val m2_1 = packRound2(c1 * m2Ctn)
+                    result.add(
+                        CartItem(
+                            id = "line_${UUID.randomUUID().toString().take(8)}",
+                            productId = selectedFaienceProduct.id,
+                            name = "${selectedFaienceProduct.name} ($t1Label)",
+                            usine = selectedFaienceProduct.usine,
+                            dimension = selectedFaienceProduct.dimension,
+                            m2Carton = m2Ctn,
+                            pcs = selectedFaienceProduct.pcs.coerceAtLeast(1),
+                            prixUnitaire = safePrice,
+                            prixAchat = selectedFaienceProduct.prixAchat,
+                            cartons = c1,
+                            pieces = 0,
+                            m2Total = m2_1,
+                            sousTotal = packRound2(m2_1 * safePrice),
+                            bain = selectedFaienceProduct.bain,
+                            calibre = selectedFaienceProduct.calibre,
+                            color = selectedFaienceProduct.tone1Hex.ifBlank { defaults.tone1Hex },
+                            colorName = t1Label,
+                            image = selectedFaienceProduct.image,
+                            prixPiece = selectedFaienceProduct.prixPiece,
+                            pricingUnit = "carton",
+                            choix = initialChoix
+                        )
+                    )
+                }
+                if (c2 > 0) {
+                    val m2_2 = packRound2(c2 * m2Ctn)
+                    result.add(
+                        CartItem(
+                            id = "line_${UUID.randomUUID().toString().take(8)}",
+                            productId = selectedFaienceProduct.id,
+                            name = "${selectedFaienceProduct.name} ($t2Label)",
+                            usine = selectedFaienceProduct.usine,
+                            dimension = selectedFaienceProduct.dimension,
+                            m2Carton = m2Ctn,
+                            pcs = selectedFaienceProduct.pcs.coerceAtLeast(1),
+                            prixUnitaire = safePrice,
+                            prixAchat = selectedFaienceProduct.prixAchat,
+                            cartons = c2,
+                            pieces = 0,
+                            m2Total = m2_2,
+                            sousTotal = packRound2(m2_2 * safePrice),
+                            bain = selectedFaienceProduct.bain,
+                            calibre = selectedFaienceProduct.calibre,
+                            color = selectedFaienceProduct.tone2Hex.ifBlank { defaults.tone2Hex },
+                            colorName = t2Label,
+                            image = selectedFaienceProduct.image,
+                            prixPiece = selectedFaienceProduct.prixPiece,
+                            pricingUnit = "carton",
+                            choix = initialChoix
+                        )
+                    )
+                }
+            } else {
+                val deliveredM2 = packRound2(safeCartons * m2Ctn)
+                val totalDa = packRound2(deliveredM2 * safePrice)
+                result.add(
+                    CartItem(
+                        id = "line_${UUID.randomUUID().toString().take(8)}",
+                        productId = selectedFaienceProduct.id,
+                        name = selectedFaienceProduct.name,
+                        usine = selectedFaienceProduct.usine,
+                        dimension = selectedFaienceProduct.dimension,
+                        m2Carton = m2Ctn,
+                        pcs = selectedFaienceProduct.pcs.coerceAtLeast(1),
+                        prixUnitaire = safePrice,
+                        prixAchat = selectedFaienceProduct.prixAchat,
+                        cartons = safeCartons,
+                        pieces = 0,
+                        m2Total = deliveredM2,
+                        sousTotal = totalDa,
+                        bain = selectedFaienceProduct.bain,
+                        calibre = selectedFaienceProduct.calibre,
+                        color = selectedFaienceProduct.color,
+                        colorName = selectedFaienceProduct.colorName,
+                        image = selectedFaienceProduct.image,
+                        prixPiece = selectedFaienceProduct.prixPiece,
+                        pricingUnit = "carton",
+                        choix = initialChoix
+                    )
+                )
+            }
         } else if (faienceNetM2 > 0.0) {
             val exactM2 = packRound2(faienceNetM2)
-            val totalDa = packRound2(exactM2 * safePrice)
             val finalName = customFaienceName.trim().ifBlank { "FAÏENCE $formatLabel" }
-            result.add(
-                CartItem(
-                    id = "line_${UUID.randomUUID().toString().take(8)}",
-                    productId = "onetime_pack_faience_${UUID.randomUUID().toString().take(6)}",
-                    name = finalName,
-                    usine = "",
-                    dimension = formatLabel,
-                    m2Carton = 1.0,
-                    pcs = 1,
-                    prixUnitaire = safePrice,
-                    prixAchat = 0.0,
-                    cartons = 0,
-                    pieces = 0,
-                    m2Total = exactM2,
-                    sousTotal = totalDa,
-                    color = "#06b6d4",
-                    pricingUnit = "carton"
+            if (useDuoTone) {
+                val defaults = com.example.data.model.resolveDuoToneDefaultsForColor("", finalName)
+                val t1Label = tone1Name.trim().ifBlank { defaults.tone1Name }
+                val t2Label = tone2Name.trim().ifBlank { defaults.tone2Name }
+                val half1 = packRound2(exactM2 / 2.0)
+                val half2 = packRound2((exactM2 - half1).coerceAtLeast(0.0))
+                if (half1 > 0.0) {
+                    result.add(
+                        CartItem(
+                            id = "line_${UUID.randomUUID().toString().take(8)}",
+                            productId = "onetime_pack_faience_t1_${UUID.randomUUID().toString().take(6)}",
+                            name = "$finalName ($t1Label)",
+                            usine = "",
+                            dimension = formatLabel,
+                            m2Carton = 1.0,
+                            pcs = 1,
+                            prixUnitaire = safePrice,
+                            prixAchat = 0.0,
+                            cartons = 0,
+                            pieces = 0,
+                            m2Total = half1,
+                            sousTotal = packRound2(half1 * safePrice),
+                            color = defaults.tone1Hex,
+                            colorName = t1Label,
+                            pricingUnit = "carton"
+                        )
+                    )
+                }
+                if (half2 > 0.0) {
+                    result.add(
+                        CartItem(
+                            id = "line_${UUID.randomUUID().toString().take(8)}",
+                            productId = "onetime_pack_faience_t2_${UUID.randomUUID().toString().take(6)}",
+                            name = "$finalName ($t2Label)",
+                            usine = "",
+                            dimension = formatLabel,
+                            m2Carton = 1.0,
+                            pcs = 1,
+                            prixUnitaire = safePrice,
+                            prixAchat = 0.0,
+                            cartons = 0,
+                            pieces = 0,
+                            m2Total = half2,
+                            sousTotal = packRound2(half2 * safePrice),
+                            color = defaults.tone2Hex,
+                            colorName = t2Label,
+                            pricingUnit = "carton"
+                        )
+                    )
+                }
+            } else {
+                val totalDa = packRound2(exactM2 * safePrice)
+                result.add(
+                    CartItem(
+                        id = "line_${UUID.randomUUID().toString().take(8)}",
+                        productId = "onetime_pack_faience_${UUID.randomUUID().toString().take(6)}",
+                        name = finalName,
+                        usine = "",
+                        dimension = formatLabel,
+                        m2Carton = 1.0,
+                        pcs = 1,
+                        prixUnitaire = safePrice,
+                        prixAchat = 0.0,
+                        cartons = 0,
+                        pieces = 0,
+                        m2Total = exactM2,
+                        sousTotal = totalDa,
+                        color = "#06b6d4",
+                        pricingUnit = "carton"
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -360,6 +485,22 @@ fun SurfacePackBuilderDialog(
     var faiencePricePerM2 by remember {
         mutableDoubleStateOf(selectedFaience?.prix?.takeIf { it > 0.0 } ?: 750.0)
     }
+    var useDuoTonePack by remember { mutableStateOf(selectedFaience?.hasDuoTone == true) }
+    var duoTone1Cartons by remember { mutableIntStateOf((faienceCartons + 1) / 2) }
+    val activeDuoDefaults = remember(selectedFaience?.id, customFaienceName, useLibreFaience) {
+        val prod = if (useLibreFaience) null else selectedFaience
+        com.example.data.model.resolveDuoToneDefaultsForColor(
+            colorName = prod?.colorName.orEmpty(),
+            productName = prod?.name ?: customFaienceName,
+            fallbackHex = prod?.color ?: "#94A3B8"
+        )
+    }
+    val packTone1Label = (if (!useLibreFaience) selectedFaience?.tone1Name else null)
+        ?.trim().orEmpty().ifBlank { activeDuoDefaults.tone1Name }
+    val packTone2Label = (if (!useLibreFaience) selectedFaience?.tone2Name else null)
+        ?.trim().orEmpty().ifBlank { activeDuoDefaults.tone2Name }
+    val safePackTone1Cartons = duoTone1Cartons.coerceIn(0, faienceCartons)
+    val safePackTone2Cartons = (faienceCartons - safePackTone1Cartons).coerceAtLeast(0)
 
     // Step 2 — Motif state
     var includeMotif by remember { mutableStateOf(plan.totalMotifPieces > 0) }
@@ -676,6 +817,33 @@ fun SurfacePackBuilderDialog(
                                                 stepAmount = 50.0,
                                                 accent = Emerald500
                                             )
+                                            // 2-Tone Toggle for Libre Faïence in Pack
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                listOf(false to "1 Ton", true to "2 Tons ($packTone1Label / $packTone2Label)").forEach { (duo, lbl) ->
+                                                    val sel = useDuoTonePack == duo
+                                                    Surface(
+                                                        onClick = { useDuoTonePack = duo },
+                                                        modifier = Modifier.weight(1f).height(38.dp),
+                                                        shape = RoundedCornerShape(9.dp),
+                                                        color = if (sel) Purple500 else Navy900,
+                                                        border = BorderStroke(1.2.dp, if (sel) Purple300 else Slate700)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                                            Text(
+                                                                text = lbl,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (sel) OnDark else Slate200,
+                                                                fontWeight = FontWeight.Black,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     Spacer(modifier = Modifier.weight(1f))
@@ -730,6 +898,8 @@ fun SurfacePackBuilderDialog(
                                                         includeFaience = true
                                                         selectedFaience = prod
                                                         faienceCartons = autoCtns
+                                                        useDuoTonePack = prod.hasDuoTone
+                                                        duoTone1Cartons = (autoCtns + 1) / 2
                                                         if (prod.prix > 0.0) faiencePricePerM2 = prod.prix
                                                     },
                                                     testTag = "pack_faience_model_${prod.id}"
@@ -773,16 +943,100 @@ fun SurfacePackBuilderDialog(
                                                             icon = Icons.Default.Remove,
                                                             contentDescription = "Moins carton",
                                                             enabled = faienceCartons > 1,
-                                                            onClick = { if (faienceCartons > 1) faienceCartons -= 1 },
+                                                            onClick = {
+                                                                if (faienceCartons > 1) {
+                                                                    faienceCartons -= 1
+                                                                    duoTone1Cartons = (faienceCartons + 1) / 2
+                                                                }
+                                                            },
                                                             testTag = "pack_faience_ctn_minus"
                                                         )
                                                         PackStepperBtn(
                                                             icon = Icons.Default.Add,
                                                             contentDescription = "Plus carton",
                                                             enabled = true,
-                                                            onClick = { faienceCartons += 1 },
+                                                            onClick = {
+                                                                faienceCartons += 1
+                                                                duoTone1Cartons = (faienceCartons + 1) / 2
+                                                            },
                                                             testTag = "pack_faience_ctn_plus"
                                                         )
+                                                    }
+                                                }
+                                                // 1 Ton vs 2 Tons (Clair + Foncé) Split Controls inside Pack Builder
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Surface(
+                                                        onClick = { useDuoTonePack = false },
+                                                        modifier = Modifier.weight(0.8f).height(34.dp).testTag("pack_tone_single_btn"),
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = if (!useDuoTonePack) Cyan500 else Slate900,
+                                                        border = BorderStroke(1.dp, if (!useDuoTonePack) Cyan300 else Slate700)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = "1 Ton",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (!useDuoTonePack) OnDark else Slate200,
+                                                                fontWeight = FontWeight.Black
+                                                            )
+                                                        }
+                                                    }
+                                                    Surface(
+                                                        onClick = {
+                                                            useDuoTonePack = true
+                                                            duoTone1Cartons = (faienceCartons + 1) / 2
+                                                        },
+                                                        modifier = Modifier.weight(1.4f).height(34.dp).testTag("pack_tone_duo_btn"),
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = if (useDuoTonePack) Purple500 else Slate900,
+                                                        border = BorderStroke(1.dp, if (useDuoTonePack) Purple300 else Slate700)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                                            Text(
+                                                                text = "2 Tons (50/50) • $packTone1Label / $packTone2Label",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (useDuoTonePack) OnDark else Slate200,
+                                                                fontWeight = FontWeight.Black,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (useDuoTonePack) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text(
+                                                            text = "$packTone1Label: $safePackTone1Cartons crt  •  $packTone2Label: $safePackTone2Cartons crt",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = BannerGold,
+                                                            fontWeight = FontWeight.Black,
+                                                            modifier = Modifier.weight(1f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            PackStepperBtn(
+                                                                icon = Icons.Default.Remove,
+                                                                contentDescription = "Moins Ton 1",
+                                                                enabled = safePackTone1Cartons > 0,
+                                                                onClick = { if (duoTone1Cartons > 0) duoTone1Cartons -= 1 },
+                                                                testTag = "pack_duo_t1_minus"
+                                                            )
+                                                            PackStepperBtn(
+                                                                icon = Icons.Default.Add,
+                                                                contentDescription = "Plus Ton 1",
+                                                                enabled = safePackTone1Cartons < faienceCartons,
+                                                                onClick = { if (duoTone1Cartons < faienceCartons) duoTone1Cartons += 1 },
+                                                                testTag = "pack_duo_t1_plus"
+                                                            )
+                                                        }
                                                     }
                                                 }
                                                 if (canModifyPrices || prod.prix <= 0.0) {
@@ -1399,7 +1653,12 @@ fun SurfacePackBuilderDialog(
                                             courdonPreset = selectedCourdonPreset,
                                             courdonColor = selectedCourdonColor,
                                             courdonPieces = courdonQty,
-                                            courdonPricePerPiece = courdonPrice
+                                            courdonPricePerPiece = courdonPrice,
+                                            useDuoTone = useDuoTonePack,
+                                            tone1Name = packTone1Label,
+                                            tone2Name = packTone2Label,
+                                            tone1Cartons = safePackTone1Cartons,
+                                            tone2Cartons = safePackTone2Cartons
                                         )
                                         if (items.isNotEmpty()) {
                                             val parts = buildList {

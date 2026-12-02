@@ -435,7 +435,7 @@ function createDesktopMenu() {
           },
         },
         { type: "separator" },
-        { label: "Quitter Casaceram POS", role: "quit" },
+        { label: "Quitter Casaceram 1.1", role: "quit" },
       ],
     },
     {
@@ -474,14 +474,14 @@ function createDesktopMenu() {
           },
         },
         {
-          label: "À propos de Casaceram POS Pro",
+          label: "À propos de Casaceram 1.1",
           click: () => {
             if (!mainWindow) return;
             dialog
               .showMessageBox(mainWindow, {
                 type: "info",
-                title: "Casaceram POS Pro",
-                message: `Casaceram POS Pro v${app.getVersion()}`,
+                title: "Casaceram 1.1",
+                message: `Casaceram 1.1 (v${app.getVersion()})`,
                 detail: `Logiciel complet de gestion Showroom & Dépôt Céramique.\nDonnées : ${APP_DATA_DIR}\nFactures PDF : ${INVOICES_PDF_DIR}`,
               })
               .finally(restoreMainWindowFocus);
@@ -524,8 +524,8 @@ async function createMainWindow() {
     minWidth: 1024,
     minHeight: 680,
     show: false,
-    title: "CASACERAM POS Pro",
-    backgroundColor: "#080a0f",
+    title: "Casaceram 1.1",
+    backgroundColor: "#f5f0fa",
     icon: appIcon,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -578,7 +578,7 @@ async function createMainWindow() {
       }, 500 * loadRetries);
     } else if (mainWindow && !mainWindow.isDestroyed()) {
       const recoveryHtml = `data:text/html;charset=utf-8,${encodeURIComponent(
-        `<html><body style="background:#080a0f;color:#f8fafc;font-family:Segoe UI,Arial,sans-serif;display:grid;place-items:center;height:100vh;margin:0"><div style="max-width:480px;background:#12161f;border:1px solid #f0b429;border-radius:14px;padding:24px;text-align:center"><h2 style="color:#f0b429;margin-top:0">CASACERAM POS Pro — Récupération</h2><p style="color:#cbd5e1">L'interface a rencontré un souci au chargement (${errorDesc}). Vos données sont intactes.</p><button onclick="location.href='${url}'" style="background:#f0b429;color:#080a0f;border:none;padding:10px 20px;border-radius:8px;font-weight:800;cursor:pointer">Relancer l'interface</button></div></body></html>`
+        `<html><body style="background:#f5f0fa;color:#00033d;font-family:Segoe UI,Arial,sans-serif;display:grid;place-items:center;height:100vh;margin:0"><div style="max-width:480px;background:#ffffff;border:2px solid #977dff;border-radius:16px;padding:24px;text-align:center;box-shadow:0 16px 40px rgba(6,0,171,0.12)"><h2 style="color:#0600ab;margin-top:0">Casaceram 1.1 — Récupération</h2><p style="color:#2b3161">L'interface a rencontré un souci au chargement (${errorDesc}). Vos données sont intactes.</p><button onclick="location.href='${url}'" style="background:linear-gradient(135deg,#977dff,#0033ff);color:#ffffff;border:none;padding:10px 22px;border-radius:10px;font-weight:800;cursor:pointer">Relancer l'interface</button></div></body></html>`
       )}`;
       mainWindow.loadURL(recoveryHtml).catch(() => {});
     }
@@ -896,7 +896,7 @@ if (!gotLock) {
       writeLog("FATAL", "Failed to start Casaceram Desktop", err);
       try {
         dialog.showErrorBox(
-          "Casaceram POS Pro — Erreur de démarrage",
+          "Casaceram 1.1 — Erreur de démarrage",
           `Impossible de démarrer le logiciel :\n${err?.message || String(err)}\n\nJournal : ${LOG_FILE || "Casaceram/logs"}`
         );
       } catch {

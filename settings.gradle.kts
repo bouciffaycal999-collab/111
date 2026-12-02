@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Casaceram"
+rootProject.name = "Casaceram 1.1"
 
 include(":app")

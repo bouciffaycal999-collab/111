@@ -1,96 +1,104 @@
 package com.example.ui.theme
 
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-// CASACERAM Ceramic Showroom POS — Final Edition: Obsidian Marble Charcoal & Champagne Architectural Gold
-// Crafted to harmonize with the official CASACERAM DDS FAI DECO black-marble emblem:
-// • Deep Obsidian Marble surfaces (crisp, zero glare, ultra-clean card separation)
-// • Luminous Champagne Architectural Gold for brand identity, totals & active selection
-// • Vivid Cerulean Sky for m²/Carton metrics, search, Usines & Devis
-// • Crisp Emerald Green for Add / Validate / Checkout / Paid / WhatsApp
-// • Rich Ruby Rose for Delete, Credits, Returns & Articles Zéro
+// CASACERAM 1.1 — Luminous Lavender, Electric Violet & Royal Cobalt Gradient Edition
+// Inspired by the signature 4-Gradient Palette:
+// • #F2E6EE (Soft Lavender Porcelain Surface)
+// • #FFCCF2 (Luminous Pastel Lilac-Pink Highlight)
+// • #977DFF (Electric Periwinkle Violet)
+// • #0033FF (Vivid Royal Cobalt Blue)
+// • #0600AB (Deep Electric Indigo)
+// • #00033D (Midnight Royal Navy Typography)
+
+// Signature Brand Gradient Anchors
+val BrandLavenderLight = Color(0xFFF2E6EE)
+val BrandPinkLilac = Color(0xFFFFCCF2)
+val BrandElectricViolet = Color(0xFF977DFF)
+val BrandRoyalCobalt = Color(0xFF0033FF)
+val BrandDeepIndigo = Color(0xFF0600AB)
+val BrandMidnightNavy = Color(0xFF00033D)
+
+val CasaceramHeaderGradient: Brush = Brush.horizontalGradient(
+    colors = listOf(Color(0xFF00033D), Color(0xFF0600AB), Color(0xFF0033FF))
+)
+
+val CasaceramPrimaryGradient: Brush = Brush.horizontalGradient(
+    colors = listOf(Color(0xFF977DFF), Color(0xFF0033FF), Color(0xFF0600AB))
+)
+
+val CasaceramSoftGradient: Brush = Brush.horizontalGradient(
+    colors = listOf(Color(0xFFF2E6EE), Color(0xFFFFCCF2), Color(0xFFE5DBFF))
+)
 
 // Anchor Header, Navigation & Elevated Surfaces
-val Navy950 = Color(0xFF0C0F16)      // Top/Bottom Bar Anchor: Deep Obsidian Marble
-val Navy900 = Color(0xFF131823)      // Elevated Panel Header
-val Navy800 = Color(0xFF1E2534)      // Active Pill / Subtle Elevated Container
-val OnDark = Color(0xFFFFFFFF)       // Pure Crisp White Ink on Dark Surfaces & Saturated CTAs
-val OnGold = Color(0xFF100D08)       // Deep Marble-Obsidian Ink on Champagne Gold Accents
+val Navy950 = Color(0xFF0600AB)      // Top/Bottom Bar Anchor: Deep Electric Indigo
+val Navy900 = Color(0xFFEDE5F7)      // Elevated Light-Lavender Surface / Pill Container
+val Navy800 = Color(0xFFE1D6FA)      // Active Soft Violet Pill Container
+val OnDark = Color(0xFFFFFFFF)       // Pure Crisp White Ink on Indigo Headers & Saturated CTAs
+val OnGold = Color(0xFFFFFFFF)       // Pure Crisp White Ink on Primary Cobalt-Violet CTAs
 
-// Signature Showroom Highlights
-val BannerGold = Color(0xFFF0B429)   // Luminous Champagne Architectural Gold
-val BannerCyan = Color(0xFF38BDF8)   // Crisp Ceramic Sky for m²/Carton & Subtitles
-val BannerEmerald = Color(0xFF34D399)// Crisp Emerald Highlight on Live Totals
-val BannerRose = Color(0xFFFB7185)   // Soft Ruby-Rose Highlight
+// Signature Showroom Highlights (on Indigo Header Bars)
+val BannerGold = Color(0xFFFFCCF2)   // Luminous Pastel Lilac-Pink Accent on Header
+val BannerCyan = Color(0xFFC9BCFF)   // Luminous Electric Lavender Accent on Header
+val BannerEmerald = Color(0xFF6EE7B7)// Crisp Mint-Emerald Highlight on Header
+val BannerRose = Color(0xFFFDA4AF)   // Soft Rose Highlight on Header
 
-// Clean Obsidian-Charcoal Neutrals (Crisp layered depth between canvas, cards, and inputs)
-val Slate950 = Color(0xFF080A0F)     // Main Canvas: Pure Obsidian Showroom Base
-val Slate900 = Color(0xFF12161F)     // Cards & Panels: Elevated Matte Onyx
-val Slate850 = Color(0xFF1A202D)     // Recessed Inputs / Keypad Wells / Tracks
-val Slate800 = Color(0xFF283142)     // Borders & Dividers: Defined Hairline Onyx
-val Slate700 = Color(0xFF3A465C)     // Defined Interactive Outline
-val Slate500 = Color(0xFF6B7B93)     // Muted Hint Ink
-val Slate400 = Color(0xFF9AA8BE)     // Secondary Text: Clean Silver Stone
-val Slate200 = Color(0xFFE2E8F0)     // Body Copy: Bright Porcelain Mist
-val Slate100 = Color(0xFFF8FAFC)     // Primary Text: Pure Ceramic White
+// Bright Luminous Light-Lavender Neutrals (Airy, Crisp, High-Contrast Showroom Surfaces)
+val Slate950 = Color(0xFFF6F1FA)     // Main Canvas: Luminous Soft Lavender-Porcelain
+val Slate900 = Color(0xFFFFFFFF)     // Cards, Cart & Panels: Pure Bright Porcelain White
+val Slate850 = Color(0xFFF2E6EE)     // Recessed Inputs / Keypad Wells / Tracks (#F2E6EE)
+val Slate800 = Color(0xFFDCD0EB)     // Borders & Dividers: Crisp Lavender Hairline
+val Slate700 = Color(0xFFC1AFE0)     // Defined Interactive Outline
+val Slate500 = Color(0xFF6E6899)     // Muted Hint Ink
+val Slate400 = Color(0xFF4C477A)     // Secondary Text: Clean Deep Slate-Violet
+val Slate200 = Color(0xFF1A1652)     // Body Copy: Rich Royal Navy Ink
+val Slate100 = Color(0xFF00033D)     // Primary Text: Midnight Royal Navy (#00033D)
 
-// Primary Brand Accent — Champagne Architectural Gold (#F0B429)
-val Amber500 = Color(0xFFF0B429)     // Warm Architectural Gold Primary CTA & Active Filter
-val Amber400 = Color(0xFFF7CA5C)     // Luminous Champagne Gold Ink/Icon
-val Amber300 = Color(0xFFFDE68A)     // Soft Sand-Gold Text on Container
-val Amber950 = Color(0xFF2B2009)     // Deep Burnished Gold Container
+// Primary Brand Accent — Vivid Royal Cobalt-Violet (#243BFF)
+val Amber500 = Color(0xFF243BFF)     // Primary Cobalt CTA & Active Selection
+val Amber400 = Color(0xFF0600AB)     // Deep Electric Indigo Ink/Icon on Light Cards
+val Amber300 = Color(0xFF19158A)     // Crisp Indigo Text on Pastel Container
+val Amber950 = Color(0xFFEBE7FF)     // Soft Luminous Periwinkle Container
 
-// Highlight Accent — Warm Terracotta-Amber (#F97316)
-val Yellow500 = Color(0xFFF59E0B)    // Warm Amber Badge / Jeton Accent
-val Yellow400 = Color(0xFFFBBF24)    // Vivid Gold-Amber Readout
-val Yellow300 = Color(0xFFFEF08A)    // Soft Warm Cream-Gold Text on Container
-val Yellow950 = Color(0xFF2E1B08)    // Deep Bronze-Amber Container
+// Highlight Accent — Electric Violet-Lilac (#7C5CFF / #FFCCF2)
+val Yellow500 = Color(0xFF7C5CFF)    // Electric Violet Badge / Jeton Accent
+val Yellow400 = Color(0xFF5B35E5)    // Deep Violet Readout on Light Surface
+val Yellow300 = Color(0xFF3E1EB8)    // Crisp Violet Text on Pastel Container
+val Yellow950 = Color(0xFFF7E4F9)    // Soft Pink-Lilac Container (#FFCCF2 mist)
 
-// Secondary Metric Accent — Vivid Cerulean Sky (#0EA5E9)
-val Cyan500 = Color(0xFF0EA5E9)      // Cerulean Blue (Format, m²/Carton, Devis, Libre)
-val Cyan400 = Color(0xFF38BDF8)      // Crisp Sky-Blue Readout
-val Cyan300 = Color(0xFFBAE6FD)      // Soft Glacier-Blue Text on Container
-val Cyan950 = Color(0xFF092236)      // Deep Sapphire-Blue Container
+// Secondary Metric Accent — Vivid Royal Cobalt Sky (#0055FF)
+val Cyan500 = Color(0xFF0055FF)      // Royal Sky Blue (Format, m²/Carton, Devis, Libre)
+val Cyan400 = Color(0xFF0038CC)      // Crisp Cobalt Readout on Light Surface
+val Cyan300 = Color(0xFF062A8A)      // Deep Cobalt Text on Pastel Container
+val Cyan950 = Color(0xFFE4EEFF)      // Soft Airy Sky-Blue Container
 
-// Validation & Checkout Accent — Crisp POS Emerald (#10B981)
-val Emerald500 = Color(0xFF10B981)   // Vivid Emerald CTA (Valider, Encaisser, Ajouter)
-val Emerald400 = Color(0xFF34D399)   // Luminous Emerald Readout
-val Emerald300 = Color(0xFFA7F3D0)   // Soft Mint-Emerald Text on Container
-val Emerald950 = Color(0xFF06261D)   // Deep Jade Container
+// Validation & Checkout Accent — Crisp POS Emerald (#059669)
+val Emerald500 = Color(0xFF059669)   // Vivid Emerald CTA (Valider, Encaisser, Ajouter)
+val Emerald400 = Color(0xFF047857)   // Crisp Emerald Readout on Light Surface
+val Emerald300 = Color(0xFF065F46)   // Deep Jade Text on Mint Container
+val Emerald950 = Color(0xFFDCFCE7)   // Luminous Soft Mint Container
 
-// Alert, Delete & Deduction Accent — Rich Ruby Rose (#F43F5E)
-val Rose500 = Color(0xFFF43F5E)      // Crisp Ruby-Rose CTA (Supprimer, Retour, Crédit, Zéro)
-val Rose400 = Color(0xFFFB7185)      // Soft Ruby Ink
-val Rose300 = Color(0xFFFECDD3)      // Light Rose Ink on Container
-val Rose950 = Color(0xFF350C17)      // Deep Ruby Container
+// Alert, Delete & Deduction Accent — Crisp Ruby Rose (#E11D48)
+val Rose500 = Color(0xFFE11D48)      // Crisp Ruby-Rose CTA (Supprimer, Retour, Crédit, Zéro)
+val Rose400 = Color(0xFFBE123C)      // Deep Ruby Ink on Light Surface
+val Rose300 = Color(0xFF9F1239)      // Rich Crimson Ink on Pastel Container
+val Rose950 = Color(0xFFFFE4EC)      // Soft Blush-Rose Container
 
-// Refined Violet Accent (Accessoires, Finitions, Pièces, Fournisseurs)
-val Purple500 = Color(0xFF8B5CF6)    // Clean Violet CTA
-val Purple400 = Color(0xFFA78BFA)    // Soft Lavender Ink
-val Purple300 = Color(0xFFDDD6FE)    // Pale Lavender Ink on Container
-val Purple950 = Color(0xFF1E1438)    // Deep Violet Container
+// Luminous Electric Violet Accent (Accessoires, Finitions, Pièces, Fournisseurs)
+val Purple500 = Color(0xFF8360FF)    // Electric Periwinkle Violet (#977DFF deepened for crisp contrast)
+val Purple400 = Color(0xFF5D34D9)    // Deep Royal Violet Ink
+val Purple300 = Color(0xFF421FA8)    // Crisp Violet Ink on Container
+val Purple950 = Color(0xFFF6E6FC)    // Soft Lilac-Pink Container
 
-// Royal Cobalt Accent (Quick Delta Chips & Settings)
-val Indigo500 = Color(0xFF3B82F6)    // Clean Royal Blue
-val Indigo400 = Color(0xFF60A5FA)    // Soft Blue Label
-val Indigo950 = Color(0xFF121F3F)    // Deep Royal Container
+// Royal Indigo Accent (Quick Delta Chips & Settings)
+val Indigo500 = Color(0xFF0033FF)    // Exact Vivid Royal Cobalt (#0033FF)
+val Indigo400 = Color(0xFF0600AB)    // Exact Deep Electric Indigo (#0600AB)
+val Indigo950 = Color(0xFFE5EAFF)    // Luminous Soft Cobalt Container
 
 /**
- * Visual badge & chip color styling per dimension.
- * Allows showroom sellers to instantly spot dimensions by color memory:
- * - 60/60: Emerald Green
- * - 45/45: Warm Amber / Gold
- * - 30/60: Sky / Cyan Blue
- * - 30/65: Teal
- * - 25/60: Deep Indigo
- * - 25/70 & 25/75: Royal Purple
- * - 120/60: Vivid Crimson / Rose
- * - 80/80: Magenta / Fuchsia
- * - 45/90: Coral / Orange
- * - 15/60: Lime Parquet
- * - 30/30 & 33/33: Cool Steel Slate
- * - Plinthes 8/45 & 9/45: Warm Brown
- * - Plinthes 8/60, 7/60, 10/60: Ochre Stone
+ * Bright, crisp pastel badge & chip color styling per dimension for light luminous theme.
  */
 data class DimensionVisualTheme(
     val containerColor: Color,
@@ -102,74 +110,74 @@ fun dimensionBadgeTheme(dimension: String): DimensionVisualTheme {
     val norm = com.example.data.model.normalizeDimensionKey(dimension)
     return when {
         norm == "60/60" -> DimensionVisualTheme(
-            containerColor = Color(0xFF064E3B), // Emerald 900
-            borderColor = Color(0xFF10B981),    // Emerald 500
-            textColor = Color(0xFF6EE7B7)       // Emerald 300
+            containerColor = Color(0xFFD1FAE5), // Crisp Emerald Pastel
+            borderColor = Color(0xFF059669),
+            textColor = Color(0xFF065F46)
         )
         norm == "45/45" -> DimensionVisualTheme(
-            containerColor = Color(0xFF451A03), // Amber 950
-            borderColor = Color(0xFFF59E0B),    // Amber 500
-            textColor = Color(0xFFFCD34D)       // Amber 300
+            containerColor = Color(0xFFFEF3C7), // Warm Amber Pastel
+            borderColor = Color(0xFFD97706),
+            textColor = Color(0xFF92400E)
         )
         norm == "30/60" -> DimensionVisualTheme(
-            containerColor = Color(0xFF0C4A6E), // Sky/Cyan 950
-            borderColor = Color(0xFF0284C7),    // Sky 600
-            textColor = Color(0xFF7DD3FC)       // Sky 300
+            containerColor = Color(0xFFE0F2FE), // Sky Cobalt Pastel
+            borderColor = Color(0xFF0284C7),
+            textColor = Color(0xFF075985)
         )
         norm == "30/65" -> DimensionVisualTheme(
-            containerColor = Color(0xFF134E4A), // Teal 900
-            borderColor = Color(0xFF14B8A6),    // Teal 500
-            textColor = Color(0xFF5EEAD4)       // Teal 300
+            containerColor = Color(0xFFCCFBF1), // Teal Pastel
+            borderColor = Color(0xFF0D9488),
+            textColor = Color(0xFF115E59)
         )
         norm == "25/60" -> DimensionVisualTheme(
-            containerColor = Color(0xFF1E1B4B), // Indigo 950
-            borderColor = Color(0xFF6366F1),    // Indigo 500
-            textColor = Color(0xFFA5B4FC)       // Indigo 300
+            containerColor = Color(0xFFE8E4FF), // Luminous Indigo-Violet Pastel
+            borderColor = Color(0xFF4F46E5),
+            textColor = Color(0xFF281F9E)
         )
         norm in setOf("25/70", "25/75") -> DimensionVisualTheme(
-            containerColor = Color(0xFF3B0764), // Purple 950
-            borderColor = Color(0xFFA855F7),    // Purple 500
-            textColor = Color(0xFFE9D5FF)       // Purple 300
+            containerColor = Color(0xFFF7E2FF), // Electric Lilac Pastel
+            borderColor = Color(0xFF9333EA),
+            textColor = Color(0xFF581C87)
         )
         norm in setOf("120/60", "60/120") -> DimensionVisualTheme(
-            containerColor = Color(0xFF4C0519), // Rose 950
-            borderColor = Color(0xFFF43F5E),    // Rose 500
-            textColor = Color(0xFFFDA4AF)       // Rose 300
+            containerColor = Color(0xFFFFE4E6), // Vivid Rose Pastel
+            borderColor = Color(0xFFE11D48),
+            textColor = Color(0xFF9F1239)
         )
         norm == "80/80" -> DimensionVisualTheme(
-            containerColor = Color(0xFF701A75), // Fuchsia 900
-            borderColor = Color(0xFFD946EF),    // Fuchsia 500
-            textColor = Color(0xFFF0ABFC)       // Fuchsia 300
+            containerColor = Color(0xFFFAE8FF), // Fuchsia Pastel
+            borderColor = Color(0xFFC026D3),
+            textColor = Color(0xFF701A75)
         )
         norm in setOf("45/90", "90/45") -> DimensionVisualTheme(
-            containerColor = Color(0xFF7C2D12), // Orange 900
-            borderColor = Color(0xFFEA580C),    // Orange 600
-            textColor = Color(0xFFFDBA74)       // Orange 300
+            containerColor = Color(0xFFFFEDD5), // Coral-Orange Pastel
+            borderColor = Color(0xFFEA580C),
+            textColor = Color(0xFF9A3412)
         )
         norm in setOf("15/60", "60/15") -> DimensionVisualTheme(
-            containerColor = Color(0xFF1A2E05), // Lime 950
-            borderColor = Color(0xFF84CC16),    // Lime 500
-            textColor = Color(0xFFBEF264)       // Lime 300
+            containerColor = Color(0xFFECFCCB), // Lime Parquet Pastel
+            borderColor = Color(0xFF65A30D),
+            textColor = Color(0xFF3F6212)
         )
         norm in setOf("30/30", "33/33") -> DimensionVisualTheme(
-            containerColor = Color(0xFF1E293B), // Slate 800
-            borderColor = Color(0xFF94A3B8),    // Slate 400
-            textColor = Color(0xFFE2E8F0)       // Slate 200
+            containerColor = Color(0xFFE2E8F0), // Cool Slate Pastel
+            borderColor = Color(0xFF64748B),
+            textColor = Color(0xFF1E293B)
         )
         norm in setOf("8/45", "9/45") -> DimensionVisualTheme(
-            containerColor = Color(0xFF3B1D0E), // Warm Brown
-            borderColor = Color(0xFFB45309),    // Ochre 700
-            textColor = Color(0xFFFDE68A)       // Warm Sand
+            containerColor = Color(0xFFFEF0D6), // Warm Sand Pastel
+            borderColor = Color(0xFFB45309),
+            textColor = Color(0xFF78350F)
         )
         norm in setOf("8/60", "7/60", "10/60") -> DimensionVisualTheme(
-            containerColor = Color(0xFF292524), // Stone 800
-            borderColor = Color(0xFFD97706),    // Amber 600
-            textColor = Color(0xFFFBBF24)       // Amber 400
+            containerColor = Color(0xFFF3E8FF), // Soft Plinthe Violet Pastel
+            borderColor = Color(0xFF7C3AED),
+            textColor = Color(0xFF4C1D95)
         )
         else -> DimensionVisualTheme(
-            containerColor = Color(0xFF0F172A), // Slate 900
-            borderColor = Color(0xFF475569),    // Slate 600
-            textColor = Color(0xFFCBD5E1)       // Slate 300
+            containerColor = Color(0xFFEDE6F7),
+            borderColor = Color(0xFF8B7AC9),
+            textColor = Color(0xFF1E1B5E)
         )
     }
 }

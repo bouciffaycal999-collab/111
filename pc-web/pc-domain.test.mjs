@@ -347,7 +347,9 @@ test("PC app.js parses as valid ES module and boots cleanly into #app-root", asy
     await import("./js/app.js");
     await new Promise((r) => setTimeout(r, 120));
     assert.equal(splashHidden, true, "Boot splash must be hidden after render()");
-    assert.ok(elements.get("app-root").innerHTML.includes("CASACERAM"), "#app-root must render CASACERAM UI");
+    const renderedHtml = elements.get("app-root").innerHTML;
+    assert.ok(renderedHtml.toUpperCase().includes("CASACERAM"), "#app-root must render Casaceram 1.1 UI");
+    assert.ok(renderedHtml.includes("1.1"), "#app-root must display Casaceram 1.1 version");
   } finally {
     globalThis.window = prevWindow;
     globalThis.document = prevDocument;
@@ -356,5 +358,62 @@ test("PC app.js parses as valid ES module and boots cleanly into #app-root", asy
     globalThis.fetch = prevFetch;
   }
 });
+
+test("Casaceram 1.1 catalog seed, strict designation order, conditional plinthe/motif, and dynamic duo-tones", async () => {
+  const { CATALOG_SEED_V11 } = await import("./js/catalog-seed-v11.js");
+  const {
+    isMotifEligibleDimension,
+    resolveAllowedPlintheDimsForDimension,
+    resolveDuoToneDefaultsForColor,
+    formatProductDesignationStrict,
+    buildGuidedFreeDesignation,
+  } = await import("./js/pos-domain.js");
+
+  assert.equal(CATALOG_SEED_V11.length, 442, "Consolidated archive catalog must have 442 clean products");
+  const duoCount = CATALOG_SEED_V11.filter((p) => p.hasDuoTone).length;
+  assert.ok(duoCount >= 40, `Expected >=40 consolidated duo-tone models, got ${duoCount}`);
+
+  // Strict designation order: Dimension Usine Nom Couleur Finition [CC]
+  const d1 = formatProductDesignationStrict({
+    dimension: "60/60",
+    usine: "CERAM",
+    name: "CC LUNA",
+    colorName: "Beige",
+    finition: "Brillant",
+  });
+  assert.equal(d1, "60/60 CERAM LUNA Beige Brillant CC");
+
+  const d2 = buildGuidedFreeDesignation({
+    dimension: "30×60",
+    usine: "NCM",
+    modelName: "STATUARIO",
+    colorName: "Blanc",
+    finitions: ["Mat", "Rectifié"],
+  });
+  assert.equal(d2, "30/60 NCM STATUARIO Blanc Mat Rectifié");
+
+  // Conditional Plinthe creation
+  assert.deepEqual(resolveAllowedPlintheDimsForDimension("60/60"), ["8/60"]);
+  assert.deepEqual(resolveAllowedPlintheDimsForDimension("45/45"), ["8/45", "9/45"]);
+  assert.deepEqual(resolveAllowedPlintheDimsForDimension("30/60"), []);
+  assert.deepEqual(resolveAllowedPlintheDimsForDimension("120/60"), []);
+
+  // Conditional Motif creation
+  for (const okDim of ["45/90", "30/60", "25/60", "25/70", "30/90", "25/75"]) {
+    assert.equal(isMotifEligibleDimension(okDim), true, `${okDim} must allow motifs`);
+  }
+  for (const noDim of ["60/60", "45/45", "33/33", "120/60", "30/65"]) {
+    assert.equal(isMotifEligibleDimension(noDim), false, `${noDim} must NOT allow motifs`);
+  }
+
+  // Dynamic Duo-Tone colors (not hardcoded Beige)
+  const grisDuo = resolveDuoToneDefaultsForColor("Gris");
+  assert.equal(grisDuo.tone1Name, "Gris Clair");
+  assert.equal(grisDuo.tone2Name, "Gris Foncé");
+  const bleuDuo = resolveDuoToneDefaultsForColor("Bleu");
+  assert.equal(bleuDuo.tone1Name, "Bleu Clair");
+  assert.equal(bleuDuo.tone2Name, "Bleu Foncé");
+});
+
 
 

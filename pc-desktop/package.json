@@ -1,7 +1,7 @@
 {
-  "name": "casaceram-pos-desktop",
-  "version": "2.0.0",
-  "description": "Casaceram POS Pro — Logiciel Complet Showroom & Dépôt Céramique (Vente, Stock, Factures PDF Personnalisables, Clients, Fournisseurs, Caisse, Synchro Téléphone LAN)",
+  "name": "casaceram-desktop",
+  "version": "1.1.0",
+  "description": "Casaceram 1.1 — Logiciel Complet Showroom & Dépôt Céramique (Vente, Stock, Factures PDF Personnalisables, Clients, Fournisseurs, Caisse, Synchro Téléphone LAN)",
   "main": "main.js",
   "author": "CASACERAM DDS FAI DECO",
   "license": "UNLICENSED",
@@ -18,7 +18,7 @@
   },
   "build": {
     "appId": "com.casaceram.pos.desktop",
-    "productName": "Casaceram POS Pro",
+    "productName": "Casaceram 1.1",
     "copyright": "Copyright © CASACERAM DDS FAI DECO",
     "directories": {
       "output": "dist",
@@ -58,14 +58,14 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "menuCategory": "Casaceram",
-      "shortcutName": "Casaceram POS Pro",
-      "uninstallDisplayName": "Casaceram POS Pro",
+      "shortcutName": "Casaceram 1.1",
+      "uninstallDisplayName": "Casaceram 1.1",
       "deleteAppDataOnUninstall": false,
       "runAfterFinish": true,
-      "artifactName": "Casaceram-PC-Setup.exe"
+      "artifactName": "Casaceram-1.1-Setup.exe"
     },
     "portable": {
-      "artifactName": "Casaceram-PC-Portable.exe"
+      "artifactName": "Casaceram-1.1-Portable.exe"
     }
   }
 }

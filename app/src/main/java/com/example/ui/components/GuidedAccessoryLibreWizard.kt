@@ -1096,15 +1096,15 @@ fun GuidedAccessoryLibreWizardDialog(
                                             verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Text(
-                                                text = "CIMENT COLLE 25 KG • 500 DA / SAC",
+                                                text = "CIMENT COLLE 25 KG • PRIX MODIFIABLE",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = Emerald300,
                                                 fontWeight = FontWeight.Black
                                             )
                                             val surfaceHint = if (totalCartTileM2 > 0.1) {
-                                                "Surface carrelage détectée : ${formatM2(totalCartTileM2)} m² → ${estimateCimentColleBags(totalCartTileM2)} sac(s) recommandés."
+                                                "Surface carrelage détectée : ${formatM2(totalCartTileM2)} m² → ${estimateCimentColleBags(totalCartTileM2)} sac(s) recommandés. Prix modifiable librement ci-dessous."
                                             } else {
-                                                "Ajustez rapidement le nombre de sacs ci-dessous."
+                                                "Ajustez la quantité et le prix unitaire librement ci-dessous."
                                             }
                                             Text(
                                                 text = surfaceHint,
@@ -1117,7 +1117,7 @@ fun GuidedAccessoryLibreWizardDialog(
 
                                 AccessoryCategory.PATE_A_JOINT -> {
                                     AccessorySectionHeader(
-                                        title = "COULEUR PÂTE À JOINT (5 KG • 700 DA/SAC)",
+                                        title = "COULEUR PÂTE À JOINT (5 KG • Prix modifiable)",
                                         accentColor = Cyan400
                                     )
                                     AccessoryColorGrid(
@@ -1184,13 +1184,14 @@ fun GuidedAccessoryLibreWizardDialog(
                                             testTag = "guided_acc_qty_field"
                                         )
                                         NumericDisplayField(
-                                            label = "Prix Unitaire",
+                                            label = "Prix Unitaire (modifiable)",
                                             value = priceStr,
                                             isActive = showNumericKeypad && activeNumField == AccNumericField.PRICE,
                                             onSelect = {
                                                 focusManager.clearFocus(force = true)
                                                 keyboardController?.hide()
                                                 activeNumField = AccNumericField.PRICE
+                                                pricePristine = true
                                                 showNumericKeypad = true
                                             },
                                             suffix = priceSuffix,
@@ -1199,6 +1200,68 @@ fun GuidedAccessoryLibreWizardDialog(
                                             modifier = Modifier.weight(1f),
                                             testTag = "guided_acc_price_field"
                                         )
+                                    }
+
+                                    // Fast 1-tap Unit Price Adjuster Row (always visible so sellers know price is 100% editable!)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Prix :",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Emerald400,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                        listOf(-100 to "-100", -50 to "-50", 50 to "+50", 100 to "+100").forEach { (delta, lbl) ->
+                                            val isPos = delta > 0
+                                            Surface(
+                                                onClick = {
+                                                    val nextVal = (unitPrice.toInt() + delta).coerceAtLeast(0)
+                                                    priceStr = nextVal.toString()
+                                                    pricePristine = false
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp),
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (isPos) Emerald950 else Slate900,
+                                                border = BorderStroke(1.dp, if (isPos) Emerald500 else Slate700)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = lbl,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isPos) Emerald300 else Slate200,
+                                                        fontWeight = FontWeight.Black
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                focusManager.clearFocus(force = true)
+                                                keyboardController?.hide()
+                                                activeNumField = AccNumericField.PRICE
+                                                pricePristine = true
+                                                showNumericKeypad = true
+                                            },
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .testTag("guided_acc_edit_price_btn"),
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Emerald500
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                                Text(
+                                                    text = "Saisir",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = OnDark,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                            }
+                                        }
                                     }
 
                                     // Fast 1-tap Quantity Stepper + Keypad Toggle (works without even opening the keypad!)
