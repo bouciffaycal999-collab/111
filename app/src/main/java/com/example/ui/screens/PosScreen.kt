@@ -474,7 +474,7 @@ fun PosScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(showroomCanvasBg)
+            .background(com.example.ui.theme.CasaceramCanvasGradient)
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when {
@@ -1604,11 +1604,11 @@ private fun ProductTileCard(
     val visualColor = remember(product.id, product.name, product.colorName, designation) {
         resolvePrimaryTileVisualColor(product, designation)
     }
-    val isLightCard = isJeton || visualColor == null || visualColor.isLightCard
+    val isLightCard = !isJeton && visualColor != null && visualColor.isLightCard
     val titleBaseColor = when {
-        isJeton -> Amber400
-        isLightCard -> Slate100
-        else -> Color(0xFFF8FAFC)
+        isJeton -> Yellow300
+        isLightCard -> Color(0xFF0A0F2E)
+        else -> Color(0xFFF7F4FF)
     }
     val colorizedDesignation = remember(designation, isJeton, isLightCard) {
         buildColorizedDesignation(
@@ -1652,7 +1652,7 @@ private fun ProductTileCard(
                         when {
                             isJeton -> BannerGold
                             visualColor != null -> visualColor.accentBorderColor
-                            else -> Color(0xFF2B3D5E)
+                            else -> com.example.ui.theme.BrandElectricViolet
                         }
                     )
             )
@@ -1950,8 +1950,8 @@ private fun ProductTileListRow(
     val visualColor = remember(product.id, product.name, product.colorName, designation) {
         resolvePrimaryTileVisualColor(product, designation)
     }
-    val isLightCard = visualColor == null || visualColor.isLightCard
-    val titleBaseColor = if (isLightCard) Slate100 else Color(0xFFF8FAFC)
+    val isLightCard = visualColor?.isLightCard == true
+    val titleBaseColor = if (isLightCard) Color(0xFF0A0F2E) else Color(0xFFF7F4FF)
     val colorizedDesignation = remember(designation, isLightCard) {
         buildColorizedDesignation(
             designation = designation,
@@ -2006,7 +2006,7 @@ private fun ProductTileListRow(
                     .width(5.dp)
                     .height(58.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(visualColor?.accentBorderColor ?: Color(0xFF2B3D5E))
+                    .background(visualColor?.accentBorderColor ?: com.example.ui.theme.BrandElectricViolet)
             )
             Row(
                 modifier = Modifier

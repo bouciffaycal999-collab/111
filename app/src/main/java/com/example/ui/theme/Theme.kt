@@ -3,11 +3,11 @@ package com.example.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
-private val CasaceramLuminousLightColorScheme = lightColorScheme(
+private val CasaceramRoyalIndigoColorScheme = darkColorScheme(
     primary = Amber500,
     onPrimary = OnGold,
     primaryContainer = Amber950,
@@ -26,9 +26,9 @@ private val CasaceramLuminousLightColorScheme = lightColorScheme(
     onSurface = Slate100,
     surfaceVariant = Slate850,
     onSurfaceVariant = Slate400,
-    surfaceContainerLowest = Slate900,
+    surfaceContainerLowest = Navy950,
     surfaceContainerLow = Slate950,
-    surfaceContainer = Slate850,
+    surfaceContainer = Slate900,
     surfaceContainerHigh = Navy900,
     surfaceContainerHighest = Navy800,
     outline = Slate700,
@@ -52,7 +52,7 @@ fun KaderPosTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = CasaceramLuminousLightColorScheme,
+        colorScheme = CasaceramRoyalIndigoColorScheme,
         typography = CasaceramTypography,
         shapes = KaderPosShapes,
         content = content

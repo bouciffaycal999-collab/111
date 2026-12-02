@@ -2587,8 +2587,8 @@ function renderPosTab() {
       <aside class="cart-panel" id="pos-cart-dropzone">
         <div class="card-header" style="margin-bottom:0">
           <div>
-            <h2 class="card-title" style="color:#00033d">${state.editingInvoice ? `Modif. #${esc(state.editingInvoice.reference)}` : "Panier Vente"}</h2>
-            <div id="cart-totals-sub" style="font-size:12.5px;color:#0600ab;font-weight:800" class="mono">
+            <h2 class="card-title" style="color:var(--ink-primary)">${state.editingInvoice ? `Modif. #${esc(state.editingInvoice.reference)}` : "Panier Vente"}</h2>
+            <div id="cart-totals-sub" style="font-size:12.5px;color:var(--ink-accent);font-weight:800" class="mono">
               ${totalCtn} crt • ${formatM2(totalM2)} m²${totalPcs > 0 ? ` • +${totalPcs} pc` : ""}
             </div>
           </div>
@@ -2607,12 +2607,12 @@ function renderPosTab() {
           </div>
         </div>
 
-        <div id="cart-drop-hint" style="display:none;background:#eef2ff;border:2px dashed #0033ff;border-radius:10px;padding:10px;text-align:center;font-weight:900;color:#0600ab;font-size:13px">
+        <div id="cart-drop-hint" style="display:none;background:var(--bg-elevated);border:2px dashed #0033ff;border-radius:10px;padding:10px;text-align:center;font-weight:900;color:var(--ink-accent);font-size:13px">
           ⬇️ Relâchez l'article ici pour l'ajouter directement au Panier
         </div>
 
-        <div style="background:#f5effa;border:1.5px solid rgba(151,125,255,0.45);border-radius:11px;padding:7px 9px">
-          <div style="font-size:10.5px;font-weight:900;color:#0600ab;margin-bottom:5px;text-transform:uppercase">📍 Site / Magasin</div>
+        <div style="background:var(--bg-elevated);border:1.5px solid rgba(151,125,255,0.45);border-radius:11px;padding:7px 9px">
+          <div style="font-size:10.5px;font-weight:900;color:var(--ink-accent);margin-bottom:5px;text-transform:uppercase">📍 Site / Magasin</div>
           <div style="display:flex;gap:5px;flex-wrap:nowrap">
             ${SITES.map(
               (site) => `<button class="filter-chip ${state.activeSaleSite === site ? "active" : ""}" data-pos-site="${esc(site)}" style="flex:1;justify-content:center">${site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site.replace("Magasin ", ""))}`}</button>`
@@ -2635,14 +2635,14 @@ function renderPosTab() {
           return `
         <div class="fav-clients-bar">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
-            <span style="font-size:10.5px;font-weight:900;color:#0600ab;text-transform:uppercase">⭐ 4 Clients Principaux &amp; Favoris ${activeClient ? `• ${esc(activeClient.nom)}` : ""}</span>
-            <button id="cart-manage-fav-clients-btn" style="font-size:11px;font-weight:800;color:#0033ff;text-decoration:underline">+ Gérer favoris</button>
+            <span style="font-size:10.5px;font-weight:900;color:var(--ink-accent);text-transform:uppercase">⭐ 4 Clients Principaux &amp; Favoris ${activeClient ? `• ${esc(activeClient.nom)}` : ""}</span>
+            <button id="cart-manage-fav-clients-btn" style="font-size:11px;font-weight:800;color:#bae6fd;text-decoration:underline">+ Gérer favoris</button>
           </div>
           <div class="fav-clients-scroll">
             <button class="fav-client-chip ${!activeClient ? "active" : ""}" data-cart-fav-client="">👤 Client Comptoir</button>
             ${
               favClients.length === 0
-                ? `<span style="font-size:11.5px;color:#5a608a;padding:4px 6px">Étoilez vos clients (⭐) dans Clients pour les choisir ici en 1 clic</span>`
+                ? `<span style="font-size:11.5px;color:var(--ink-muted);padding:4px 6px">Étoilez vos clients (⭐) dans Clients pour les choisir ici en 1 clic</span>`
                 : favClients
                     .map(
                       (c) => `<button class="fav-client-chip ${state.selectedCartClientId === c.id ? "active" : ""}" data-cart-fav-client="${esc(c.id)}" title="Solde : ${formatDa(c.dette)}">⭐ ${esc(c.nom)}${Number(c.dette) > 0.01 ? ` <span class="mono" style="opacity:0.9;font-size:10.5px">(${formatDa(c.dette)})</span>` : ""}</button>`
@@ -2662,8 +2662,8 @@ function renderPosTab() {
                     (h) => `
                   <div class="held-cart-item">
                     <div style="min-width:0;flex:1">
-                      <div style="font-weight:800;color:#00033d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.label)}</div>
-                      <div class="mono" style="font-size:11px;color:#0600ab">${formatDa(h.totalBrut)} • ${esc(formatDateTimeFr(h.createdAt).slice(11))}</div>
+                      <div style="font-weight:800;color:var(--ink-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.label)}</div>
+                      <div class="mono" style="font-size:11px;color:var(--ink-accent)">${formatDa(h.totalBrut)} • ${esc(formatDateTimeFr(h.createdAt).slice(11))}</div>
                     </div>
                     <button class="btn btn-emerald btn-sm" data-resume-hold="${esc(h.id)}">Reprendre</button>
                     <button class="btn btn-danger btn-sm" data-del-hold="${esc(h.id)}" style="padding:0 7px">✕</button>
@@ -2686,24 +2686,24 @@ function renderPosTab() {
               return `
             <div class="cart-line">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-                <strong style="font-size:14.5px;color:#00033d;line-height:1.3">${esc(formatCleanInvoiceDesignation(c))}</strong>
+                <strong style="font-size:14.5px;color:var(--ink-primary);line-height:1.3">${esc(formatCleanInvoiceDesignation(c))}</strong>
                 <button class="btn btn-danger btn-sm" data-remove-cart="${esc(c.id)}" style="min-height:26px;padding:0 8px;flex-shrink:0">✕</button>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#1e2458;gap:6px;flex-wrap:wrap">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--ink-secondary);gap:6px;flex-wrap:wrap">
                 <span>
                   ${
                     f.pieceOnly
-                      ? `<strong class="mono" style="font-size:14px;color:#00033d">${f.pieces} pc</strong>`
-                      : `<strong class="mono" style="font-size:14px;color:#00033d">${f.cartons} crt</strong> <span data-cart-line-m2="${esc(c.id)}" style="color:#0600ab;font-weight:800">(${formatM2(f.m2Main)} m²)</span>`
+                      ? `<strong class="mono" style="font-size:14px;color:var(--ink-primary)">${f.pieces} pc</strong>`
+                      : `<strong class="mono" style="font-size:14px;color:var(--ink-primary)">${f.cartons} crt</strong> <span data-cart-line-m2="${esc(c.id)}" style="color:var(--ink-accent);font-weight:800">(${formatM2(f.m2Main)} m²)</span>`
                   }
                 </span>
                 <div class="price-adjust-group" title="Saisissez le prix librement ou ajustez ±10 DA">
                   <button type="button" class="price-step-btn" data-cart-price-step="${esc(c.id)}:main:-10">−10</button>
                   <input type="text" inputmode="decimal" class="price-inline-input mono" data-cart-price-input="${esc(c.id)}:main" value="${f.pieceOnly ? f.prixPc : f.prixM2}" />
                   <button type="button" class="price-step-btn" data-cart-price-step="${esc(c.id)}:main:10">+10</button>
-                  <span style="font-size:11px;color:#5a608a;font-weight:800">${f.pieceOnly ? "/pc" : "/m²"}</span>
+                  <span style="font-size:11px;color:var(--ink-muted);font-weight:800">${f.pieceOnly ? "/pc" : "/m²"}</span>
                 </div>
-                <strong class="mono" data-cart-line-total="${esc(c.id)}:main" style="color:#059669;font-size:15px">${formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa)}</strong>
+                <strong class="mono" data-cart-line-total="${esc(c.id)}:main" style="color:var(--emerald);font-size:15px">${formatDa(f.pieceOnly ? f.piecesTotalDa : f.cartonsTotalDa)}</strong>
               </div>
               ${
                 f.hasPieceBranch
@@ -2721,9 +2721,9 @@ function renderPosTab() {
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px;flex-wrap:wrap">
                 ${
                   f.pieceOnly
-                    ? `<span style="font-size:11.5px;color:#5a608a;font-weight:700">Article pièce (pc)</span>`
+                    ? `<span style="font-size:11.5px;color:var(--ink-muted);font-weight:700">Article pièce (pc)</span>`
                     : `<label class="cart-m2-inline" title="Modifier le métrage par carton directement dans le panier">
-                        <span style="font-size:11px;color:#5a608a;font-weight:800">m²/crt:</span>
+                        <span style="font-size:11px;color:var(--ink-muted);font-weight:800">m²/crt:</span>
                         <input type="text" inputmode="decimal" class="cart-m2-input mono" data-cart-m2-input="${esc(c.id)}" value="${f.m2Ctn}" />
                       </label>`
                 }
@@ -2738,22 +2738,22 @@ function renderPosTab() {
           ${state.freeLines
             .map(
               (l) => `
-            <div class="cart-line" style="border-color:rgba(151,125,255,0.75);background:#faf6ff">
+            <div class="cart-line" style="border-color:rgba(151,125,255,0.75);background:#282285">
               <div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start">
-                <strong style="font-size:13.5px;color:#00033d;line-height:1.3">${esc(l.designation)}</strong>
+                <strong style="font-size:13.5px;color:var(--ink-primary);line-height:1.3">${esc(l.designation)}</strong>
                 <div style="display:flex;gap:4px;align-items:center;flex-shrink:0">
                   <span class="chip chip-violet" style="font-size:10px;padding:1px 6px">HORS STOCK/CAISSE</span>
                   <button class="btn btn-danger btn-sm" data-remove-free="${esc(l.id)}" style="min-height:24px;padding:0 7px">✕</button>
                 </div>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#1e2458;gap:6px;flex-wrap:wrap">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--ink-secondary);gap:6px;flex-wrap:wrap">
                 <strong class="mono">${l.quantite} ${esc(l.unite)}</strong>
                 <div class="price-adjust-group">
                   <button type="button" class="price-step-btn" data-free-price-step="${esc(l.id)}:-10">−10</button>
                   <input type="text" inputmode="decimal" class="price-inline-input mono" data-free-price-input="${esc(l.id)}" value="${l.prixUnitaire}" />
                   <button type="button" class="price-step-btn" data-free-price-step="${esc(l.id)}:10">+10</button>
                 </div>
-                <strong class="mono" data-free-line-total="${esc(l.id)}" style="color:#059669;font-size:14.5px">${formatDa(l.sousTotal)}</strong>
+                <strong class="mono" data-free-line-total="${esc(l.id)}" style="color:var(--emerald);font-size:14.5px">${formatDa(l.sousTotal)}</strong>
               </div>
             </div>`
             )
@@ -2762,8 +2762,8 @@ function renderPosTab() {
 
         <div style="border-top:2px solid rgba(151,125,255,0.45);padding-top:12px;display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;justify-content:space-between;align-items:baseline">
-            <span style="font-weight:900;color:#00033d;font-size:14.5px">Total Brut (${esc(state.activeSaleSite)})</span>
-            <span id="cart-brut-live" class="mono" style="font-size:25px;font-weight:900;color:#0600ab">${formatDa(cartBrut)}</span>
+            <span style="font-weight:900;color:var(--ink-primary);font-size:14.5px">Total Brut (${esc(state.activeSaleSite)})</span>
+            <span id="cart-brut-live" class="mono" style="font-size:25px;font-weight:900;color:var(--ink-accent)">${formatDa(cartBrut)}</span>
           </div>
           <button id="open-checkout-btn" class="btn btn-primary" style="width:100%;min-height:48px;font-size:15.5px" ${
             state.cart.length === 0 && state.freeLines.length === 0 ? "disabled" : ""
@@ -2946,7 +2946,7 @@ function renderStockTab() {
               (fac) => `
             <button class="factory-cat-card ${fac.isAccessory ? "accessory-cat" : ""}" data-open-stock-factory="${esc(fac.name)}">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-                <span style="font-size:15.5px;font-weight:900;color:#00033d">${fac.isAccessory ? "🧰" : "🏭"} ${esc(fac.name)}</span>
+                <span style="font-size:15.5px;font-weight:900;color:var(--ink-primary)">${fac.isAccessory ? "🧰" : "🏭"} ${esc(fac.name)}</span>
                 <span class="chip ${fac.isAccessory ? "chip-amber" : "chip-teal"} mono">${fac.count}</span>
               </div>
               <div style="font-size:12px;color:var(--ink-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
@@ -2962,7 +2962,7 @@ function renderStockTab() {
         </div>`
           : `
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
-          <div style="font-size:16px;font-weight:900;color:#00033d">
+          <div style="font-size:16px;font-weight:900;color:var(--ink-primary)">
             ${activeFactory === ACCESSORY_CAT_LABEL ? `🧰 ${esc(ACCESSORY_CAT_LABEL)}` : activeFactory ? `🏭 USINE : ${esc(activeFactory)}` : "🔎 Résultats Recherche Stock"}
             <span class="chip chip-teal mono" style="margin-left:8px">${displayedProducts.length} articles</span>
           </div>
@@ -3478,13 +3478,13 @@ function renderInvoicesTab() {
       : "rgba(16,185,129,0.5)";
     const artCount = (inv.articles || []).length + (inv.lignesLibres || []).length;
     return `
-      <div style="background:linear-gradient(155deg,#ffffff 0%,#f7f1fc 100%);border:1.5px ${isCancelled ? "dashed" : "solid"} ${borderCol};border-radius:14px;padding:11px;display:flex;flex-direction:column;gap:6px;opacity:${isCancelled ? "0.78" : "1"};box-shadow:0 4px 12px rgba(6,0,171,0.06)">
+      <div style="background:linear-gradient(155deg,#1d2880 0%,#26339c 100%);border:1.5px ${isCancelled ? "dashed" : "solid"} ${borderCol};border-radius:14px;padding:11px;display:flex;flex-direction:column;gap:6px;opacity:${isCancelled ? "0.78" : "1"};box-shadow:0 6px 16px rgba(0,3,61,0.34)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <strong class="mono" style="color:${isCancelled ? "#64748b" : "#0600ab"};font-size:13px;${isCancelled ? "text-decoration:line-through" : ""}">#${esc(inv.reference)}</strong>
+          <strong class="mono" style="color:${isCancelled ? "#94a3b8" : "#ffccf2"};font-size:13px;${isCancelled ? "text-decoration:line-through" : ""}">#${esc(inv.reference)}</strong>
           <span class="chip ${isCancelled ? "chip-bad" : inv.statut === "Payé" ? "chip-ok" : inv.statut === "Partiel" ? "chip-warn" : "chip-bad"}" style="font-size:10.5px;padding:1.5px 7px">${isCancelled ? "🚫 ANNULÉE" : esc(inv.statut)}</span>
         </div>
-        <div style="font-weight:900;color:#00033d;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(inv.client?.nom || "Client Comptoir")}</div>
-        <div style="font-size:11.5px;color:#5a5f8c;display:flex;justify-content:space-between">
+        <div style="font-weight:900;color:var(--ink-primary);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(inv.client?.nom || "Client Comptoir")}</div>
+        <div style="font-size:11.5px;color:var(--ink-muted);display:flex;justify-content:space-between">
           <span class="mono">${esc(formatDateTimeFr(inv.date).slice(0, 10))}</span>
           <span>${artCount} art. • ${esc(inv.magasin || "Depot")}</span>
         </div>
@@ -3494,14 +3494,14 @@ function renderInvoicesTab() {
             : ""
         }
         <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:2px">
-          <strong class="mono" style="color:${isCancelled ? "#64748b" : "#059669"};font-size:15px;${isCancelled ? "text-decoration:line-through" : ""}">${formatDa(inv.totalNet)}</strong>
-          ${isCredit ? `<span class="mono" style="color:#e11d48;font-size:11.5px;font-weight:900">Reste: ${formatDa(inv.resteAPayer)}</span>` : ""}
+          <strong class="mono" style="color:${isCancelled ? "#94a3b8" : "var(--emerald)"};font-size:15px;${isCancelled ? "text-decoration:line-through" : ""}">${formatDa(inv.totalNet)}</strong>
+          ${isCredit ? `<span class="mono" style="color:#fda4af;font-size:11.5px;font-weight:900">Reste: ${formatDa(inv.resteAPayer)}</span>` : ""}
         </div>
         <div style="display:flex;gap:5px;margin-top:auto;padding-top:4px">
           <button class="btn btn-primary btn-sm" style="flex:1" data-view-inv="${esc(inv.id)}">Voir</button>
           <button class="btn btn-emerald btn-sm" data-pdf-inv="${esc(inv.id)}" title="Télécharger copie PDF de cette facture">📄</button>
           ${perms.canEditInvoices && !isCancelled ? `<button class="btn btn-secondary btn-sm" data-edit-inv="${esc(inv.id)}" title="Modifier">✏️</button>` : ""}
-          ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelled ? `<button class="btn btn-secondary btn-sm" style="border-color:rgba(217,119,6,0.55);color:#b45309" data-cancel-inv="${esc(inv.id)}" title="Annuler la facture (garde trace)">🚫</button>` : ""}
+          ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelled ? `<button class="btn btn-secondary btn-sm" style="border-color:rgba(251,191,36,0.65);color:#fde68a" data-cancel-inv="${esc(inv.id)}" title="Annuler la facture (garde trace)">🚫</button>` : ""}
           ${perms.canDeleteInvoices ? `<button class="btn btn-danger btn-sm" data-del-inv="${esc(inv.id)}" title="Supprimer définitivement">🗑️</button>` : ""}
         </div>
       </div>`;
@@ -3530,9 +3530,9 @@ function renderInvoicesTab() {
       const label = state.invoiceGroupBy === "day" ? `📅 ${formatDayGroupLabel(key)}` : `📆 ${formatMonthGroupLabel(key)}`;
       blocks.push(`
         <div style="margin-bottom:14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-radius:11px;background:linear-gradient(90deg,#f2e6ee 0%,#ece4ff 100%);border:1.5px solid rgba(151,125,255,0.45);margin-bottom:8px;font-weight:900;text-transform:capitalize;color:#00033d">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-radius:11px;background:linear-gradient(90deg,#1f2b8a 0%,#2b36a8 100%);border:1.5px solid rgba(151,125,255,0.55);margin-bottom:8px;font-weight:900;text-transform:capitalize;color:var(--ink-primary)">
             <span>${esc(label)} — ${items.length} facture(s)</span>
-            <span class="mono" style="color:#059669">Total : ${formatDa(groupTotal)}</span>
+            <span class="mono" style="color:var(--emerald)">Total : ${formatDa(groupTotal)}</span>
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:10px">
             ${items.map(renderInvTile).join("")}
@@ -3547,7 +3547,7 @@ function renderInvoicesTab() {
       <div class="card-header" style="flex-wrap:wrap">
         <div>
           <h2 class="card-title">Historique Factures &amp; Bons (${filtered.length})</h2>
-          <div style="font-size:12px;color:#0600ab;font-weight:800" class="mono">Total affiché : ${formatDa(totalFilteredDa)}</div>
+          <div style="font-size:12px;color:var(--ink-accent);font-weight:800" class="mono">Total affiché : ${formatDa(totalFilteredDa)}</div>
         </div>
         <div class="filter-bar">
           <button id="inv-pdf-day-all-btn" class="btn btn-emerald btn-sm" title="Télécharger toutes les factures du jour en un PDF">📥 Factures du Jour (PDF)</button>
@@ -3568,7 +3568,7 @@ function renderInvoicesTab() {
       </div>
 
       <div class="filter-bar" style="margin-bottom:10px">
-        <span style="font-size:11.5px;font-weight:900;color:#0600ab">SITE :</span>
+        <span style="font-size:11.5px;font-weight:900;color:var(--ink-accent)">SITE :</span>
         ${["Tous", ...SITES]
           .map((s) => `<button class="filter-chip ${state.invoiceSiteFilter === s ? "active" : ""}" data-inv-site="${esc(s)}">${esc(s)}</button>`)
           .join("")}
@@ -3685,7 +3685,7 @@ function renderDashboardTab() {
       <div class="card-header" style="flex-wrap:wrap">
         <div>
           <h2 class="card-title">Statistiques &amp; Top Ventes ${state.statsSiteFilter !== "Tous" ? `— ${esc(state.statsSiteFilter)}` : "— Tous les Sites"}</h2>
-          <div style="font-size:12px;color:#0600ab;font-weight:700">Comparez Depot, Magasin Ihab &amp; Magasin Zohir</div>
+          <div style="font-size:12px;color:var(--ink-accent);font-weight:700">Comparez Depot, Magasin Ihab &amp; Magasin Zohir</div>
         </div>
         <div class="filter-bar">
           ${[
@@ -3699,7 +3699,7 @@ function renderDashboardTab() {
       </div>
 
       <div class="filter-bar" style="margin-bottom:14px">
-        <span style="font-size:11.5px;font-weight:900;color:#0600ab">FILTRER PAR SITE :</span>
+        <span style="font-size:11.5px;font-weight:900;color:var(--ink-accent)">FILTRER PAR SITE :</span>
         ${["Tous", ...SITES]
           .map(
             (site) => `<button class="filter-chip ${state.statsSiteFilter === site ? "active" : ""}" data-stats-site="${esc(site)}">${site === "Tous" ? "📊 Tous les Sites" : site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site)}`}</button>`
@@ -3741,10 +3741,10 @@ function renderDashboardTab() {
           return `
             <div data-stats-site="${esc(site)}" style="padding:12px 14px;border-radius:12px;border:1.5px solid ${
             isSel ? "#0033ff" : "var(--border-strong)"
-          };background:${isSel ? "linear-gradient(135deg,#eef0ff 0%,#f5e8fb 100%)" : "#faf7fd"};margin-bottom:10px;cursor:pointer">
+          };background:${isSel ? "linear-gradient(135deg,#243199 0%,#35279e 100%)" : "var(--bg-card)"};margin-bottom:10px;cursor:pointer">
               <div style="display:flex;justify-content:space-between;align-items:center">
-                <strong style="font-size:14px;color:#00033d">${site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site)}`}</strong>
-                <span class="mono" style="font-weight:900;color:#059669;font-size:15px">${formatDa(st.ca)}</span>
+                <strong style="font-size:14px;color:var(--ink-primary)">${site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site)}`}</strong>
+                <span class="mono" style="font-weight:900;color:var(--emerald);font-size:15px">${formatDa(st.ca)}</span>
               </div>
               <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-muted);margin-top:5px">
                 <span>${st.count} facture(s) • ${formatM2(st.m2)} m²</span>
@@ -3782,19 +3782,19 @@ function renderDashboardTab() {
                         const pct = Math.max(6, Math.min(100, Math.round((metricVal / topMaxMetric) * 100)));
                         return `
                       <tr>
-                        <td class="mono" style="font-weight:900;color:${i === 0 ? "#b45309" : "#0600ab"}">${i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1}</td>
+                        <td class="mono" style="font-weight:900;color:${i === 0 ? "#fde68a" : "#c8baff"}">${i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1}</td>
                         <td>
                           <strong>${esc(tp.name)}</strong>
                           <div style="font-size:11px;color:var(--ink-muted)">${esc(tp.usine)} • ${tp.ventes} vente(s)</div>
-                          <div style="height:5px;background:#ece6f8;border-radius:4px;margin-top:4px;overflow:hidden">
-                            <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#977dff,#0033ff);border-radius:4px"></div>
+                          <div style="height:5px;background:rgba(151,125,255,0.22);border-radius:4px;margin-top:4px;overflow:hidden">
+                            <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#ffccf2,#977dff,#0033ff);border-radius:4px"></div>
                           </div>
                         </td>
                         <td class="mono">
                           ${tp.cartons > 0 ? `<strong>${tp.cartons} crt</strong> (${formatM2(tp.m2)} m²)` : ""}
                           ${tp.pieces > 0 ? `${tp.cartons > 0 ? " + " : ""}<strong>${tp.pieces} pc</strong>` : ""}
                         </td>
-                        <td class="mono" style="font-weight:900;color:#059669">${formatDa(tp.ca)}</td>
+                        <td class="mono" style="font-weight:900;color:var(--emerald)">${formatDa(tp.ca)}</td>
                       </tr>`;
                       })
                       .join("")}
@@ -3873,12 +3873,12 @@ function renderCustomersTab() {
                     return `
               <div data-select-cust="${esc(c.id)}" style="padding:11px;border-radius:13px;cursor:pointer;display:flex;flex-direction:column;gap:6px;border:1.5px solid ${
                 isSel ? "#0033ff" : c.isFavorite ? "rgba(151,125,255,0.75)" : hasDebt ? "rgba(225,29,72,0.45)" : "var(--border-strong)"
-              };background:${isSel ? "linear-gradient(135deg,#eef0ff 0%,#f5e8fb 100%)" : "#faf7fd"}">
+              };background:${isSel ? "linear-gradient(135deg,#243199 0%,#35279e 100%)" : "var(--bg-card)"}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-                  <strong style="font-size:13.5px;color:#00033d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.nom)}</strong>
+                  <strong style="font-size:13.5px;color:var(--ink-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.nom)}</strong>
                   <button type="button" class="btn btn-sm ${c.isFavorite ? "btn-emerald" : "btn-secondary"}" data-toggle-fav-cust="${esc(c.id)}" title="${c.isFavorite ? "Retirer favori" : "Mettre en favori"}" style="min-height:26px;padding:0 7px">${c.isFavorite ? "⭐" : "☆"}</button>
                 </div>
-                <div style="font-size:11.5px;color:#5a5f8c">${esc(c.tel || "Sans tél")} • ${invCount} bon(s)</div>
+                <div style="font-size:11.5px;color:var(--ink-muted)">${esc(c.tel || "Sans tél")} • ${invCount} bon(s)</div>
                 ${
                   hasDebt
                     ? `<span class="voyant-red mono" style="font-size:12px;text-align:center">SOLDE : ${formatDa(solde)}</span>`
@@ -3903,7 +3903,7 @@ function renderCustomersTab() {
           <div class="card-header" style="flex-wrap:wrap">
             <div>
               <h2 class="card-title">${selected.isFavorite ? "⭐ " : ""}${esc(selected.nom)}</h2>
-              <div style="font-size:12.5px;color:#4a4f7a;margin-top:3px">📞 ${esc(selected.tel || "—")} • 📍 ${esc(selected.adresse || "—")}</div>
+              <div style="font-size:12.5px;color:var(--ink-muted);margin-top:3px">📞 ${esc(selected.tel || "—")} • 📍 ${esc(selected.adresse || "—")}</div>
             </div>
             ${
               selectedSolde > 0.01
@@ -4210,7 +4210,7 @@ function renderSuppliersTab() {
         ${
           state.suppliers.length === 0
             ? `<div style="text-align:center;padding:28px 14px;color:var(--ink-muted)">
-                <div style="font-size:14px;font-weight:800;color:#00033d;margin-bottom:6px">Aucun fournisseur enregistré</div>
+                <div style="font-size:14px;font-weight:800;color:var(--ink-primary);margin-bottom:6px">Aucun fournisseur enregistré</div>
                 <div style="font-size:12.5px;margin-bottom:12px">Ajoutez vos fournisseurs pour suivre vos chargements et versements (indépendant de la caisse).</div>
               </div>`
             : `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:9px">
@@ -4222,7 +4222,7 @@ function renderSuppliersTab() {
                     return `
               <div style="padding:11px;border:1.5px solid ${
                 isSel ? "#0033ff" : owes ? "rgba(225,29,72,0.5)" : "rgba(5,150,105,0.45)"
-              };background:${isSel ? "linear-gradient(135deg,#eef0ff 0%,#f5e8fb 100%)" : "#faf7fd"};border-radius:13px;cursor:pointer;display:flex;flex-direction:column;gap:6px" data-select-sup="${esc(s.id)}">
+              };background:${isSel ? "linear-gradient(135deg,#243199 0%,#35279e 100%)" : "var(--bg-card)"};border-radius:13px;cursor:pointer;display:flex;flex-direction:column;gap:6px" data-select-sup="${esc(s.id)}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
                   <span class="chip chip-violet" style="font-size:10px;padding:1px 6px">${esc(s.usineRepresentee || "USINE")}</span>
                   <div style="display:flex;gap:3px">
@@ -4230,7 +4230,7 @@ function renderSuppliersTab() {
                     <button type="button" class="btn btn-danger btn-sm" data-delete-sup="${esc(s.id)}" style="min-height:24px;padding:0 6px">🗑️</button>
                   </div>
                 </div>
-                <strong style="font-size:13.5px;color:#00033d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.nom)}</strong>
+                <strong style="font-size:13.5px;color:var(--ink-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.nom)}</strong>
                 ${
                   owes
                     ? `<span class="voyant-red mono" style="font-size:12px;text-align:center">${esc(formatSupplierSignedBalance(s.soldeDette))}</span>`
@@ -4238,7 +4238,7 @@ function renderSuppliersTab() {
                     ? `<span class="voyant-green mono" style="font-size:12px;text-align:center">${esc(formatSupplierSignedBalance(s.soldeDette))}</span>`
                     : `<span class="voyant-green" style="font-size:11.5px;text-align:center">0 DA (Soldé)</span>`
                 }
-                <div class="mono" style="font-size:11px;color:#5a5f8c">Chg: ${formatDa(s.totalAchats || 0)}</div>
+                <div class="mono" style="font-size:11px;color:var(--ink-muted)">Chg: ${formatDa(s.totalAchats || 0)}</div>
               </div>`;
                   })
                   .join("")}
@@ -4524,29 +4524,29 @@ function renderCaisseTab() {
   const zohirRecu = round2(zohirInvs.reduce((s, i) => s + (Number(i.montantPaye) || 0), 0));
 
   return `
-    <div class="card" style="padding:14px 16px;border:1.5px solid rgba(151,125,255,0.55);background:linear-gradient(135deg,#ffffff 0%,#f5effa 65%,#ffccf2 135%)">
+    <div class="card" style="padding:14px 16px;border:1.5px solid rgba(151,125,255,0.58);background:linear-gradient(135deg,#1a247a 0%,#25329c 65%,#31238f 135%)">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
         <div>
-          <h2 class="card-title" style="margin:0;color:#0600ab">📄 Compte Rendu Fin de Journée — Magasins Ihab &amp; Zohir (PDF Minimaliste)</h2>
-          <div style="font-size:12px;color:#5a608a;margin-top:2px">Un PDF épuré par magasin avant clôture : Bon N°1, articles vendus, montant reçu et Chiffre d'Affaires du jour</div>
+          <h2 class="card-title" style="margin:0;color:var(--ink-accent)">📄 Compte Rendu Fin de Journée — Magasins Ihab &amp; Zohir (PDF Minimaliste)</h2>
+          <div style="font-size:12px;color:var(--ink-muted);margin-top:2px">Un PDF épuré par magasin avant clôture : Bon N°1, articles vendus, montant reçu et Chiffre d'Affaires du jour</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
-          <label style="font-size:12px;font-weight:800;color:#0600ab">Date :</label>
+          <label style="font-size:12px;font-weight:800;color:var(--ink-accent)">Date :</label>
           <input id="partner-report-date" type="date" class="input mono" style="width:155px" value="${esc(reportDate)}" />
         </div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-        <div style="background:#ffffff;border:1.5px solid rgba(0,51,255,0.3);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;box-shadow:var(--shadow-sm)">
+        <div style="background:var(--bg-card);border:1.5px solid rgba(0,51,255,0.3);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;box-shadow:var(--shadow-sm)">
           <div>
-            <div style="font-weight:900;font-size:14.5px;color:#00033d">🏪 IHAB — ${ihabInvs.length} bon(s)</div>
-            <div class="mono" style="font-size:12.5px;color:#059669;margin-top:3px">CA : <strong>${formatDa(ihabCa)}</strong> • Reçu : <strong>${formatDa(ihabRecu)}</strong></div>
+            <div style="font-weight:900;font-size:14.5px;color:var(--ink-primary)">🏪 IHAB — ${ihabInvs.length} bon(s)</div>
+            <div class="mono" style="font-size:12.5px;color:var(--emerald);margin-top:3px">CA : <strong>${formatDa(ihabCa)}</strong> • Reçu : <strong>${formatDa(ihabRecu)}</strong></div>
           </div>
           <button id="caisse-pdf-ihab-btn" class="btn btn-primary btn-sm" style="font-weight:900">🖨️ PDF Ihab</button>
         </div>
-        <div style="background:#ffffff;border:1.5px solid rgba(151,125,255,0.5);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;box-shadow:var(--shadow-sm)">
+        <div style="background:var(--bg-card);border:1.5px solid rgba(151,125,255,0.5);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;box-shadow:var(--shadow-sm)">
           <div>
-            <div style="font-weight:900;font-size:14.5px;color:#00033d">🏪 ZOHIR — ${zohirInvs.length} bon(s)</div>
-            <div class="mono" style="font-size:12.5px;color:#0600ab;margin-top:3px">CA : <strong>${formatDa(zohirCa)}</strong> • Reçu : <strong>${formatDa(zohirRecu)}</strong></div>
+            <div style="font-weight:900;font-size:14.5px;color:var(--ink-primary)">🏪 ZOHIR — ${zohirInvs.length} bon(s)</div>
+            <div class="mono" style="font-size:12.5px;color:var(--ink-accent);margin-top:3px">CA : <strong>${formatDa(zohirCa)}</strong> • Reçu : <strong>${formatDa(zohirRecu)}</strong></div>
           </div>
           <button id="caisse-pdf-zohir-btn" class="btn btn-emerald btn-sm" style="font-weight:900">🖨️ PDF Zohir</button>
         </div>
@@ -4556,7 +4556,7 @@ function renderCaisseTab() {
     <div class="card" style="padding:12px 16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
         <div class="filter-bar">
-          <span style="font-size:11.5px;font-weight:900;color:#0600ab">CAISSE PAR SITE :</span>
+          <span style="font-size:11.5px;font-weight:900;color:var(--ink-accent)">CAISSE PAR SITE :</span>
           ${["Tous", ...SITES]
             .map(
               (site) => `<button class="filter-chip ${state.caisseSiteFilter === site ? "active" : ""}" data-caisse-site="${esc(site)}">${site === "Tous" ? "💰 Toutes les Caisses" : site === "Depot" ? "🏭 Depot" : `🏪 ${esc(site)}`}</button>`
@@ -4905,7 +4905,7 @@ function renderCalculatorTab() {
       <div class="card-header" style="flex-wrap:wrap">
         <div>
           <h2 class="card-title">📐 Calculateur Pro — Faïence, Motifs, Courdons &amp; Sol</h2>
-          <div style="font-size:12px;color:#0600ab;font-weight:700">Identique à Casaceram 1.1 Android : calcul automatique + Pack 1 Ton ou 2 Tons</div>
+          <div style="font-size:12px;color:var(--ink-accent);font-weight:700">Identique à Casaceram 1.1 Android : calcul automatique + Pack 1 Ton ou 2 Tons</div>
         </div>
         <div class="filter-bar">
           <button class="pill-tab ${isFaience ? "active" : ""}" data-calc-tab="faience">🧱 Faïence + Motifs + Courdons</button>
@@ -4984,8 +4984,8 @@ function renderCalculatorTab() {
           ${renderCalcFaienceResultsInner(c, faiencePlan)}
         </div>
 
-        <div class="card" style="background:linear-gradient(135deg,#faf6fe 0%,#f2e6ee 100%);border:1.5px solid rgba(151,125,255,0.5)">
-          <div style="font-weight:900;margin-bottom:10px;color:#0600ab">🛒 Lier aux articles du catalogue &amp; envoyer le Pack au Panier (1 Ton ou 2 Tons)</div>
+        <div class="card" style="background:linear-gradient(135deg,#1b2680 0%,#26339e 100%);border:1.5px solid rgba(151,125,255,0.55)">
+          <div style="font-weight:900;margin-bottom:10px;color:var(--ink-accent)">🛒 Lier aux articles du catalogue &amp; envoyer le Pack au Panier (1 Ton ou 2 Tons)</div>
           <div class="form-grid">
             <div>
               <label class="field-label" id="fc-faience-lbl">Modèle Faïence (${faienceCartons > 0 ? `${faienceCartons} crt = ${formatM2(faienceDeliveredM2)} m²` : "optionnel"})</label>
@@ -5014,9 +5014,9 @@ function renderCalculatorTab() {
           ${
             linkedFaience && faienceCartons > 0
               ? `
-          <div style="margin-top:12px;background:#ffffff;border:1.5px solid rgba(151,125,255,0.55);border-radius:12px;padding:12px">
+          <div style="margin-top:12px;background:var(--bg-card);border:1.5px solid rgba(151,125,255,0.55);border-radius:12px;padding:12px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-              <div style="font-weight:900;color:#0600ab;font-size:12.5px">🎨 MODE COULEUR DU PACK FAÏENCE (${faienceCartons} crt)</div>
+              <div style="font-weight:900;color:var(--ink-accent);font-size:12.5px">🎨 MODE COULEUR DU PACK FAÏENCE (${faienceCartons} crt)</div>
               <div style="display:flex;gap:6px">
                 <button type="button" id="fc-tone-1-btn" class="pill-tab ${!packUseDuoTone ? "active" : ""}">● 1 Seul Ton</button>
                 <button type="button" id="fc-tone-2-btn" class="pill-tab ${packUseDuoTone ? "active" : ""}">◐ 2 Tons (${esc(packTone1Label)} / ${esc(packTone2Label)})</button>
@@ -5089,24 +5089,24 @@ function renderCalculatorTab() {
 function renderCalcFaienceResultsInner(c, faiencePlan) {
   return `
     <div class="kpi-grid">
-      <div class="kpi-card" style="border-color:#0033ff">
+      <div class="kpi-card" style="border-color:#bae6fd">
         <div class="kpi-label">Faïence Nette Nécessaire</div>
-        <div class="kpi-value mono" style="color:#0600ab;font-size:28px">${formatM2(faiencePlan.netFaienceM2)} m²</div>
+        <div class="kpi-value mono" style="color:var(--ink-accent);font-size:28px">${formatM2(faiencePlan.netFaienceM2)} m²</div>
         <div class="kpi-sub">Total mur: ${formatM2(faiencePlan.totalSurfaceM2)} m² − Motifs: ${formatM2(faiencePlan.motifCoveredM2)} m²</div>
       </div>
       <div class="kpi-card" style="border-color:#977dff">
         <div class="kpi-label">Motifs Nécessaires (${c.motifHeightCm}×${c.motifLengthCm})</div>
-        <div class="kpi-value mono" style="color:#6d28d9;font-size:28px">${faiencePlan.totalMotifPieces} pc</div>
+        <div class="kpi-value mono" style="color:var(--ink-accent);font-size:28px">${faiencePlan.totalMotifPieces} pc</div>
         <div class="kpi-sub">${faiencePlan.motifPiecesPerRow} pc/rangée × ${faiencePlan.motifRows} rangée(s)</div>
       </div>
       <div class="kpi-card" style="border-color:#10b981">
         <div class="kpi-label">Courdons Nécessaires (${faiencePlan.courdonLengthCm} cm)</div>
-        <div class="kpi-value mono" style="color:#059669;font-size:28px">${faiencePlan.totalCourdonPieces} pc</div>
+        <div class="kpi-value mono" style="color:var(--emerald);font-size:28px">${faiencePlan.totalCourdonPieces} pc</div>
         <div class="kpi-sub">${faiencePlan.courdonPiecesPerLine} pc/ligne × ${faiencePlan.courdonsPerRow} × ${faiencePlan.motifRows}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Mètre Linéaire Calculé</div>
-        <div class="kpi-value mono" style="color:#00033d;font-size:28px">${formatM2(faiencePlan.linearMetersMl)} ml</div>
+        <div class="kpi-value mono" style="color:var(--ink-primary);font-size:28px">${formatM2(faiencePlan.linearMetersMl)} ml</div>
         <div class="kpi-sub">Hauteur : ${formatM2(faiencePlan.wallHeightM)} m</div>
       </div>
     </div>`;
@@ -5116,12 +5116,12 @@ function renderCalcSolResultsInner({ solCartonsAdjusted, solDeliveredM2, solPlan
   return `
     <div class="carton-stepper-row">
       <div>
-        <div class="kpi-label" style="color:#0600ab">RÉSULTAT CARTONS &amp; SURFACE</div>
-        <div class="mono" style="font-size:30px;font-weight:900;color:#00033d">
-          ${solCartonsAdjusted} crt <span style="color:#0033ff">= ${formatM2(solDeliveredM2)} m²</span>
+        <div class="kpi-label" style="color:var(--ink-accent)">RÉSULTAT CARTONS &amp; SURFACE</div>
+        <div class="mono" style="font-size:30px;font-weight:900;color:var(--ink-primary)">
+          ${solCartonsAdjusted} crt <span style="color:#bae6fd">= ${formatM2(solDeliveredM2)} m²</span>
         </div>
-        <div style="font-size:13px;color:#1e2458;margin-top:2px">
-          Surface pièce : <strong>${formatM2(solPlan.totalAreaM2)} m²</strong> • Écart : <strong class="mono" style="color:${solDiffM2 >= 0 ? "#059669" : "#e11d48"}">${solDiffM2 >= 0 ? "+" : ""}${formatM2(solDiffM2)} m²</strong>
+        <div style="font-size:13px;color:var(--ink-secondary);margin-top:2px">
+          Surface pièce : <strong>${formatM2(solPlan.totalAreaM2)} m²</strong> • Écart : <strong class="mono" style="color:${solDiffM2 >= 0 ? "var(--emerald)" : "#fda4af"}">${solDiffM2 >= 0 ? "+" : ""}${formatM2(solDiffM2)} m²</strong>
         </div>
       </div>
       <div style="display:flex;gap:10px;align-items:center">
@@ -5132,7 +5132,7 @@ function renderCalcSolResultsInner({ solCartonsAdjusted, solDeliveredM2, solPlan
     ${
       linkedSol
         ? `<div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1.5px solid rgba(151,125,255,0.45)">
-            <div class="mono" style="font-size:21px;font-weight:900;color:#059669">Montant Estimé : ${formatDa(estSolTotal)}</div>
+            <div class="mono" style="font-size:21px;font-weight:900;color:var(--emerald)">Montant Estimé : ${formatDa(estSolTotal)}</div>
             <button type="button" id="calc-add-cart-btn" class="btn btn-emerald">Ajouter ${solCartonsAdjusted} crt au Panier</button>
           </div>`
         : ""
@@ -5173,7 +5173,7 @@ function renderModal() {
           <div class="card-header">
             <div>
               <h2 class="card-title">${esc(formatCleanInvoiceDesignation(p))}</h2>
-              <div style="font-size:12.5px;color:#0600ab;font-weight:800">
+              <div style="font-size:12.5px;color:var(--ink-accent);font-weight:800">
                 ${
                   pieceOnly
                     ? `Article vendu à la pièce (pc)${isLargeFormatPieceDimension(p.dimension) ? ` • ${formatM2(p.m2Carton)} m²/crt (${p.pcs} pc/crt)` : ""}`
@@ -5193,12 +5193,12 @@ function renderModal() {
                 <input id="mc-pieces" type="text" inputmode="numeric" autocomplete="off" class="input mono" style="font-size:22px;font-weight:900" value="1" autofocus />
               </div>
               <div>
-                <label class="field-label" style="color:#0600ab">💰 Prix Unitaire (DA/pc) — <span style="color:#059669">PRIX MODIFIABLE</span></label>
+                <label class="field-label" style="color:var(--ink-accent)">💰 Prix Unitaire (DA/pc) — <span style="color:var(--emerald)">PRIX MODIFIABLE</span></label>
                 <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
                   <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:-100" style="min-height:42px;padding:0 8px">−100</button>
                   <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:-50" style="min-height:42px;padding:0 8px">−50</button>
                   <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:-10" style="min-height:42px;padding:0 8px">−10</button>
-                  <input id="mc-prix-piece" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:20px;font-weight:900;text-align:center;flex:1;min-width:90px;border-color:#0033ff" value="${defaultPiecePrice}" />
+                  <input id="mc-prix-piece" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:20px;font-weight:900;text-align:center;flex:1;min-width:90px;border-color:#bae6fd" value="${defaultPiecePrice}" />
                   <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:10" style="min-height:42px;padding:0 8px">+10</button>
                   <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:50" style="min-height:42px;padding:0 8px">+50</button>
                   <button type="button" class="price-step-btn" data-mc-step="mc-prix-piece:100" style="min-height:42px;padding:0 8px">+100</button>
@@ -5212,8 +5212,8 @@ function renderModal() {
               : `
             <div class="form-grid" style="margin-bottom:14px">
               <div>
-                <label class="field-label" style="color:#0600ab;font-size:13px">📐 MÈTRE VOULU (m²)</label>
-                <input id="mc-surface" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:22px;font-weight:900;border-color:#0033ff" placeholder="Ex: 24.5" autofocus />
+                <label class="field-label" style="color:var(--ink-accent);font-size:13px">📐 MÈTRE VOULU (m²)</label>
+                <input id="mc-surface" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:22px;font-weight:900;border-color:#bae6fd" placeholder="Ex: 24.5" autofocus />
               </div>
               <div>
                 <label class="field-label">Marge perte (%)</label>
@@ -5236,7 +5236,7 @@ function renderModal() {
                 <input id="mc-cartons" type="text" inputmode="numeric" autocomplete="off" class="input mono" style="font-size:18px;font-weight:900" value="1" />
               </div>
               <div style="grid-column:1/-1">
-                <label class="field-label" style="color:#b45309">📦 Métrage / Carton (m²/crt — modifiable ici en cas d'erreur)</label>
+                <label class="field-label" style="color:#fde68a">📦 Métrage / Carton (m²/crt — modifiable ici en cas d'erreur)</label>
                 <input id="mc-m2-crt" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:16px;font-weight:800" value="${formatM2(p.m2Carton)}" />
               </div>
             </div>
@@ -5252,9 +5252,9 @@ function renderModal() {
             ${
               p.hasDuoTone
                 ? `
-            <div style="background:linear-gradient(135deg,#eef0ff 0%,#f5e8fb 100%);border:1.5px solid rgba(151,125,255,0.65);border-radius:12px;padding:12px;margin-bottom:14px">
+            <div style="background:linear-gradient(135deg,#243199 0%,#35279e 100%);border:1.5px solid rgba(151,125,255,0.65);border-radius:12px;padding:12px;margin-bottom:14px">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-                <label style="display:flex;align-items:center;gap:8px;font-weight:900;color:#0600ab;cursor:pointer;margin:0">
+                <label style="display:flex;align-items:center;gap:8px;font-weight:900;color:var(--ink-accent);cursor:pointer;margin:0">
                   <input type="checkbox" id="mc-duotone-enable" checked />
                   <span>🎨 Répartir en 2 Tons (${esc(tileTone1Lbl)} / ${esc(tileTone2Lbl)})</span>
                 </label>
@@ -5274,8 +5274,8 @@ function renderModal() {
                 : ""
             }
 
-            <div style="background:#f5effa;border:1.5px solid rgba(151,125,255,0.55);border-radius:12px;padding:12px;margin-bottom:14px">
-              <div style="font-weight:900;color:#6d28d9;font-size:12.5px;margin-bottom:8px">
+            <div style="background:var(--bg-elevated);border:1.5px solid rgba(151,125,255,0.55);border-radius:12px;padding:12px;margin-bottom:14px">
+              <div style="font-weight:900;color:var(--ink-accent);font-size:12.5px;margin-bottom:8px">
                 ↳ BRANCHE PIÈCES DÉTACHÉES (pc) — Optionnel (n'affecte PAS les m² principaux)
               </div>
               <div class="form-grid">
@@ -5292,10 +5292,10 @@ function renderModal() {
                   </div>
                 </div>
               </div>
-              <div id="mc-piece-branch-summary" style="margin-top:8px;font-size:12.5px;color:#6d28d9;font-weight:800"></div>
+              <div id="mc-piece-branch-summary" style="margin-top:8px;font-size:12.5px;color:var(--ink-accent);font-weight:800"></div>
             </div>
 
-            <div id="mc-summary" class="kpi-card" style="margin-bottom:14px;border-color:#059669"></div>
+            <div id="mc-summary" class="kpi-card" style="margin-bottom:14px;border-color:var(--emerald)"></div>
           `
           }
 
@@ -5344,7 +5344,7 @@ function renderModal() {
           <div class="card-header" style="margin-bottom:10px">
             <div>
               <h2 class="card-title">⚡ Article Libre Guidé (Usage Unique)</h2>
-              <div style="font-size:12px;color:#0600ab;font-weight:800">Ordre facture : Dimension → Usine → Nom → Couleur → Finition (CC à la fin)</div>
+              <div style="font-size:12px;color:var(--ink-accent);font-weight:800">Ordre facture : Dimension → Usine → Nom → Couleur → Finition (CC à la fin)</div>
             </div>
             <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕</button>
           </div>
@@ -5355,7 +5355,7 @@ function renderModal() {
 
           <div class="guided-section">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
-              <label class="field-label" style="margin:0;color:#0600ab">1. DIMENSION</label>
+              <label class="field-label" style="margin:0;color:var(--ink-accent)">1. DIMENSION</label>
               <input id="fl-dim-custom" class="input" style="width:160px;padding:5px 9px;font-size:12.5px" placeholder="Autre dim..." value="${esc(freeDims.includes(flState.dimension) ? "" : flState.dimension)}" />
             </div>
             <div class="guided-chips-scroll">
@@ -5370,7 +5370,7 @@ function renderModal() {
 
           <div class="guided-section">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
-              <label class="field-label" style="margin:0;color:#0600ab">2. USINE / MARQUE</label>
+              <label class="field-label" style="margin:0;color:var(--ink-accent)">2. USINE / MARQUE</label>
               <input id="fl-usine-custom" class="input" style="width:180px;padding:5px 9px;font-size:12.5px" placeholder="Saisir autre usine..." value="${esc(catalogUsines.includes(flState.usine) ? "" : flState.usine)}" />
             </div>
             <div class="guided-chips-scroll">
@@ -5385,7 +5385,7 @@ function renderModal() {
           </div>
 
           <div class="guided-section">
-            <label class="field-label" style="margin-bottom:6px;color:#0600ab">3. FINITION (Multi-choix)</label>
+            <label class="field-label" style="margin-bottom:6px;color:var(--ink-accent)">3. FINITION (Multi-choix)</label>
             <div class="guided-chips-scroll">
               ${FINISH_OPTIONS.map((f) => {
                 const on = flState.finitions.includes(f.label);
@@ -5395,7 +5395,7 @@ function renderModal() {
           </div>
 
           <div class="guided-section">
-            <label class="field-label" style="margin-bottom:6px;color:#0600ab">4. COULEUR</label>
+            <label class="field-label" style="margin-bottom:6px;color:var(--ink-accent)">4. COULEUR</label>
             <div class="guided-chips-scroll">
               <button type="button" class="filter-chip ${!flState.colorName ? "active" : ""}" data-fl-color="">Sans couleur</button>
               ${COLOR_FORM_OPTIONS.map((cName) => {
@@ -5407,16 +5407,16 @@ function renderModal() {
           </div>
 
           <div class="guided-section">
-            <label class="field-label" style="color:#0600ab">5. NOM DU MODÈLE (Saisie manuelle)</label>
+            <label class="field-label" style="color:var(--ink-accent)">5. NOM DU MODÈLE (Saisie manuelle)</label>
             <input id="fl-model-name" class="input" style="font-size:15px;font-weight:800" placeholder="Ex: ARBERO, STATUARIO, MARBRE ROYAL..." value="${esc(flState.modelName)}" autofocus />
-            <div style="margin-top:6px;font-size:12.5px;color:#4a4f7a">
-              Aperçu facture : <strong id="fl-live-desig" style="color:#00033d"></strong>
+            <div style="margin-top:6px;font-size:12.5px;color:var(--ink-muted)">
+              Aperçu facture : <strong id="fl-live-desig" style="color:var(--ink-primary)"></strong>
             </div>
           </div>
 
           <div class="guided-section">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-              <label class="field-label" style="margin:0;color:#0600ab">6. MODE DE VENTE &amp; QUANTITÉ</label>
+              <label class="field-label" style="margin:0;color:var(--ink-accent)">6. MODE DE VENTE &amp; QUANTITÉ</label>
               <div style="display:flex;gap:6px">
                 <button type="button" class="pill-tab ${flState.saleMode === "carton" ? "active" : ""}" data-fl-mode="carton">📦 Par Carton (m² / crt)</button>
                 <button type="button" class="pill-tab ${flState.saleMode === "piece" ? "active" : ""}" data-fl-mode="piece">🧩 À la Pièce (pc)</button>
@@ -5430,8 +5430,8 @@ function renderModal() {
                   <input id="fl-m2-crt" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${flState.m2Carton}" />
                 </div>
                 <div>
-                  <label class="field-label" style="color:#0600ab">📐 Mètre voulu (m²)</label>
-                  <input id="fl-surface" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:18px;font-weight:900;border-color:#0033ff" placeholder="Ex: 20" />
+                  <label class="field-label" style="color:var(--ink-accent)">📐 Mètre voulu (m²)</label>
+                  <input id="fl-surface" type="text" inputmode="decimal" autocomplete="off" class="input mono" style="font-size:18px;font-weight:900;border-color:#bae6fd" placeholder="Ex: 20" />
                 </div>
                 <div>
                   <label class="field-label">Cartons (crt)</label>
@@ -5556,7 +5556,7 @@ function renderModal() {
                   .join("")}
               </div>
               <input type="hidden" id="co-client-id" value="${esc(preClientId || "")}" />
-              <div id="co-client-link-badge" style="font-size:11.5px;color:#0600ab;font-weight:700">
+              <div id="co-client-link-badge" style="font-size:11.5px;color:var(--ink-accent);font-weight:700">
                 ${
                   preClient
                     ? `✓ Client lié : ${esc(preClient.nom)} (Solde: ${formatDa(preClient.dette)})`
@@ -5567,7 +5567,7 @@ function renderModal() {
             <div style="position:relative">
               <label class="field-label">Nom Client (taper pour chercher ou créer)</label>
               <input id="co-client-nom" class="input" autocomplete="off" value="${esc(ed?.client?.nom || preClient?.nom || "Client Comptoir")}" placeholder="Tapez le nom du client..." />
-              <div id="co-client-suggestions" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:40;background:#ffffff;border:1.5px solid #977dff;border-radius:10px;max-height:210px;overflow-y:auto;box-shadow:0 12px 26px rgba(6,0,171,0.18);margin-top:4px"></div>
+              <div id="co-client-suggestions" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:40;background:var(--bg-card);border:1.5px solid #977dff;border-radius:10px;max-height:210px;overflow-y:auto;box-shadow:0 12px 26px rgba(6,0,171,0.18);margin-top:4px"></div>
             </div>
             <div><label class="field-label">Téléphone</label><input id="co-client-tel" class="input" value="${esc(ed?.client?.tel || preClient?.tel || "")}" /></div>
             <div>
@@ -5592,7 +5592,7 @@ function renderModal() {
             </div>
             <div>
               <label class="field-label">Total Net Facture</label>
-              <div id="co-net-display" class="mono" style="font-size:22px;font-weight:900;padding-top:4px;color:#059669">${formatDa(brut)}</div>
+              <div id="co-net-display" class="mono" style="font-size:22px;font-weight:900;padding-top:4px;color:var(--emerald)">${formatDa(brut)}</div>
             </div>
             <div style="grid-column:1/-1" id="co-solde-preview"></div>
             <div style="grid-column:1/-1">
@@ -5647,25 +5647,25 @@ function renderModal() {
               <button id="inv-pdf-btn" class="btn btn-secondary btn-sm">📄 PDF ${effTpl.paperSize}</button>
               <button id="inv-wa-btn" class="btn btn-accent btn-sm">📸 WhatsApp</button>
               <button id="inv-print-btn" class="btn btn-emerald btn-sm">🖨️ Imprimer (${orientation === "landscape" ? "Paysage" : "Portrait"})</button>
-              ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelledInv ? `<button id="inv-cancel-btn" class="btn btn-secondary btn-sm" style="border-color:rgba(217,119,6,0.6);color:#b45309">🚫 Annuler</button>` : ""}
+              ${(perms.canDeleteInvoices || perms.canEditInvoices) && !isCancelledInv ? `<button id="inv-cancel-btn" class="btn btn-secondary btn-sm" style="border-color:rgba(251,191,36,0.65);color:#fde68a">🚫 Annuler</button>` : ""}
               ${perms.canDeleteInvoices ? `<button id="inv-delete-btn" class="btn btn-danger btn-sm">🗑️ Supprimer</button>` : ""}
               <button id="modal-close-btn" class="btn btn-secondary btn-sm">Fermer</button>
             </div>
           </div>
 
-          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding:10px 12px;background:#f5effa;border:1.5px solid var(--border-strong);border-radius:12px">
-            <span style="font-size:12px;font-weight:900;color:#0600ab">MODE :</span>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding:10px 12px;background:var(--bg-elevated);border:1.5px solid var(--border-strong);border-radius:12px">
+            <span style="font-size:12px;font-weight:900;color:var(--ink-accent)">MODE :</span>
             <button class="pill-tab ${printMode === "complet" ? "active" : ""}" data-inv-print-mode="complet">📄 Complet</button>
             <button class="pill-tab ${printMode === "bon_depot" ? "active" : ""}" data-inv-print-mode="bon_depot">📦 Masquer Prix (Dépôt)</button>
             <button class="pill-tab ${printMode === "client_simple" ? "active" : ""}" data-inv-print-mode="client_simple">🧾 Sans crt / m²/crt / P.U</button>
             <span style="width:1px;height:20px;background:rgba(6,0,171,0.18);margin:0 4px"></span>
-            <span style="font-size:12px;font-weight:900;color:#0600ab">ORIENTATION :</span>
+            <span style="font-size:12px;font-weight:900;color:var(--ink-accent)">ORIENTATION :</span>
             <button class="pill-tab ${orientation === "portrait" ? "active" : ""}" data-inv-orient="portrait">📄 Portrait</button>
             <button class="pill-tab ${orientation === "landscape" ? "active" : ""}" data-inv-orient="landscape">🖼️ Paysage</button>
           </div>
 
-          <div class="no-print" style="margin-bottom:12px;padding:9px 12px;background:#faf7fd;border:1px solid var(--border);border-radius:10px">
-            <label class="field-label" style="margin-bottom:4px;color:#0600ab">📝 Note rapide avant impression (s'affiche sur cette facture imprimée / PDF)</label>
+          <div class="no-print" style="margin-bottom:12px;padding:9px 12px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:10px">
+            <label class="field-label" style="margin-bottom:4px;color:var(--ink-accent)">📝 Note rapide avant impression (s'affiche sur cette facture imprimée / PDF)</label>
             <input id="inv-preprint-note-input" class="input" placeholder="Tapez une note avant d'imprimer (ex : Livraison chauffeur Ali, reste 2 cartons demain)..." value="${esc(prePrintNote)}" />
           </div>
 
@@ -5770,7 +5770,7 @@ function renderModal() {
               }
             </div>
             <div style="flex:1;min-width:180px">
-              <div style="font-size:13px;font-weight:800;color:#00033d">Photo de l'article (affichée sur le carreau)</div>
+              <div style="font-size:13px;font-weight:800;color:var(--ink-primary)">Photo de l'article (affichée sur le carreau)</div>
               <div style="font-size:11.5px;color:var(--ink-muted);margin:3px 0 8px">Compressée automatiquement pour une fluidité maximale</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <label class="btn btn-secondary btn-sm" style="cursor:pointer">
@@ -5822,7 +5822,7 @@ function renderModal() {
                   .join("")}
               </div>
               <div id="pe-ncm45-quick" style="display:none;gap:6px;align-items:center;margin-bottom:7px">
-                <span style="font-size:11.5px;font-weight:800;color:#b45309">NCM 45/45 colisage :</span>
+                <span style="font-size:11.5px;font-weight:800;color:#fde68a">NCM 45/45 colisage :</span>
                 <button type="button" class="btn btn-secondary btn-sm" data-pe-ncm-m2="1.42">1.42 m²/crt</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-pe-ncm-m2="1.21">1.21 m²/crt</button>
               </div>
@@ -5854,14 +5854,14 @@ function renderModal() {
               <label class="field-label">Ou Autre Couleur (apparaît dans filtres)</label>
               <input id="pe-custom-color" class="input" placeholder="Laisser vide si choisie à gauche" value="${COLOR_FORM_OPTIONS.some((c) => normalizeTextFr(c) === normalizeTextFr(p.colorName)) ? "" : esc(p.colorName || "")}" />
             </div>
-            <div style="grid-column:1/-1;background:linear-gradient(135deg,#eef0ff 0%,#f5e8fb 100%);border:2px solid rgba(151,125,255,0.65);border-radius:12px;padding:12px">
-              <div style="font-size:12.5px;font-weight:900;color:#0600ab;margin-bottom:8px;letter-spacing:0.3px">🎨 CONFIGURATION COULEUR DU MODÈLE (1 COULEUR OU 2 TONS — ADAPTÉ À LA COULEUR)</div>
+            <div style="grid-column:1/-1;background:linear-gradient(135deg,#243199 0%,#35279e 100%);border:2px solid rgba(151,125,255,0.65);border-radius:12px;padding:12px">
+              <div style="font-size:12.5px;font-weight:900;color:var(--ink-accent);margin-bottom:8px;letter-spacing:0.3px">🎨 CONFIGURATION COULEUR DU MODÈLE (1 COULEUR OU 2 TONS — ADAPTÉ À LA COULEUR)</div>
               <input type="hidden" id="pe-duotone" value="${p.hasDuoTone ? "1" : "0"}" />
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-                <button type="button" id="pe-tone-single-btn" style="min-height:46px;border-radius:10px;font-weight:900;font-size:13px;cursor:pointer;border:2px solid ${!p.hasDuoTone ? "#059669" : "rgba(151,125,255,0.38)"};background:${!p.hasDuoTone ? "rgba(5,150,105,0.14)" : "#ffffff"};color:${!p.hasDuoTone ? "#047857" : "#4a4f7a"}">
+                <button type="button" id="pe-tone-single-btn" style="min-height:46px;border-radius:10px;font-weight:900;font-size:13px;cursor:pointer;border:2px solid ${!p.hasDuoTone ? "#34d399" : "rgba(151,125,255,0.45)"};background:${!p.hasDuoTone ? "rgba(16,185,129,0.28)" : "#141c63"};color:${!p.hasDuoTone ? "#ffffff" : "#cbc5fa"}">
                   ● 1 SEULE COULEUR
                 </button>
-                <button type="button" id="pe-tone-duo-btn" style="min-height:46px;border-radius:10px;font-weight:900;font-size:13px;cursor:pointer;border:2px solid ${p.hasDuoTone ? "#0033ff" : "rgba(151,125,255,0.38)"};background:${p.hasDuoTone ? "rgba(0,51,255,0.14)" : "#ffffff"};color:${p.hasDuoTone ? "#0600ab" : "#4a4f7a"}">
+                <button type="button" id="pe-tone-duo-btn" style="min-height:46px;border-radius:10px;font-weight:900;font-size:13px;cursor:pointer;border:2px solid ${p.hasDuoTone ? "#ffccf2" : "rgba(151,125,255,0.45)"};background:${p.hasDuoTone ? "linear-gradient(135deg,#0033ff,#977dff)" : "#141c63"};color:${p.hasDuoTone ? "#ffffff" : "#cbc5fa"}">
                   ◐ 2 TONS (CLAIR + FONCÉ)
                 </button>
               </div>
@@ -5925,7 +5925,7 @@ function renderModal() {
           <div class="card-header no-print" style="flex-wrap:wrap;gap:8px">
             <div>
               <h2 class="card-title">📋 Fiche Inventaire Dépôt — Écono &amp; Compact (N&amp;B)</h2>
-              <div style="font-size:12px;color:#0600ab;font-weight:700">${scoped.length} articles à compter (Plinthes &amp; Frises exclues automatiquement) • 2 colonnes économie papier/encre</div>
+              <div style="font-size:12px;color:var(--ink-accent);font-weight:700">${scoped.length} articles à compter (Plinthes &amp; Frises exclues automatiquement) • 2 colonnes économie papier/encre</div>
             </div>
             <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
               <select id="eco-inv-usine" class="select" style="width:170px">
@@ -6017,7 +6017,7 @@ function renderModal() {
           <div class="card-header no-print" style="flex-wrap:wrap;gap:8px">
             <div>
               <h2 class="card-title">📦 Sauvegarde PDF du Jour — Factures &amp; Versements</h2>
-              <div style="font-size:12px;color:#0600ab;font-weight:700">Archive sécurisée &amp; double papier/PDF pour le ${esc(targetDate)}</div>
+              <div style="font-size:12px;color:var(--ink-accent);font-weight:700">Archive sécurisée &amp; double papier/PDF pour le ${esc(targetDate)}</div>
             </div>
             <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
               <input id="archive-date-input" type="date" class="input mono" style="width:165px" value="${esc(targetDate)}" />
@@ -6184,12 +6184,12 @@ function renderModal() {
             </div>
           </div>
 
-          <div class="no-print" style="margin-top:14px;padding:12px;border-radius:12px;border:1px solid var(--border-strong);background:#f5effa">
+          <div class="no-print" style="margin-top:14px;padding:12px;border-radius:12px;border:1px solid var(--border-strong);background:var(--bg-elevated)">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
-              <strong style="color:#0600ab">📱 Archives PDF Automatiques du Téléphone (Hotspot/LAN)</strong>
+              <strong style="color:var(--ink-accent)">📱 Archives PDF Automatiques du Téléphone (Hotspot/LAN)</strong>
               <button type="button" id="archive-load-phone-btn" class="btn btn-secondary btn-sm">🔄 Actualiser Archives Téléphone</button>
             </div>
-            <div id="archive-phone-list" style="font-size:12.5px;color:#4a4f7a">
+            <div id="archive-phone-list" style="font-size:12.5px;color:var(--ink-muted)">
               ${
                 m.phoneArchivesLoading
                   ? "Chargement des archives PDF du téléphone..."
@@ -6223,7 +6223,7 @@ function renderModal() {
             <div><label class="field-label">Adresse</label><input id="ce-addr" class="input" value="${esc(c.adresse)}" /></div>
             <div><label class="field-label">Dette actuelle (DA)</label><input id="ce-dette" type="text" inputmode="decimal" autocomplete="off" class="input mono" value="${c.dette}" /></div>
             <div style="display:flex;align-items:center;padding-top:18px">
-              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;color:#0600ab">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;color:var(--ink-accent)">
                 <input type="checkbox" id="ce-fav" ${c.isFavorite ? "checked" : ""} />
                 <span>⭐ Client Favori (accès rapide Panier)</span>
               </label>
@@ -6467,7 +6467,7 @@ function renderModal() {
           </div>
 
           <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:12px;padding:12px;font-size:12.5px;color:var(--ink-secondary);line-height:1.5">
-            <strong style="color:#00033d">Comment ça marche avec votre partage de connexion (Hotspot) :</strong>
+            <strong style="color:var(--ink-primary)">Comment ça marche avec votre partage de connexion (Hotspot) :</strong>
             <ol style="margin:6px 0 0 18px;padding:0">
               <li>Activez le <strong>Point d'accès mobile (Hotspot)</strong> sur votre téléphone et connectez votre PC dessus.</li>
               <li>Sur l'application téléphone Casaceram, appuyez sur <strong>📡 Synchro PC</strong> en haut à droite pour voir l'IP et le code 4 chiffres.</li>
@@ -8143,11 +8143,11 @@ function bindModalHandlers() {
             <div style="display:flex;justify-content:space-between;align-items:center">
               <div>
                 <div class="kpi-label">Quantité Pièces</div>
-                <div class="mono" style="font-size:28px;font-weight:900;color:#00033d">${pcs} pc</div>
+                <div class="mono" style="font-size:28px;font-weight:900;color:var(--ink-primary)">${pcs} pc</div>
               </div>
               <div style="text-align:right">
                 <div class="kpi-label">Total à Payer</div>
-                <div class="mono" style="font-size:28px;font-weight:900;color:#059669">${formatDa(res.totalDa)}</div>
+                <div class="mono" style="font-size:28px;font-weight:900;color:var(--emerald)">${formatDa(res.totalDa)}</div>
               </div>
             </div>`;
         }
@@ -8158,16 +8158,16 @@ function bindModalHandlers() {
       const diff = wantedSurf > 0 ? round2(res.deliveredM2 - wantedSurf) : null;
       if (heroEl) {
         heroEl.innerHTML = `
-          <div style="font-size:11.5px;font-weight:900;color:#0600ab;letter-spacing:0.5px">RÉSULTAT CARTONS (${formatM2(activeM2)} m²/crt)</div>
-          <div class="mono" style="font-size:30px;font-weight:900;color:#00033d;line-height:1.15">
-            ${crt} crt <span style="color:#0033ff">= ${formatM2(res.deliveredM2)} m²</span>
+          <div style="font-size:11.5px;font-weight:900;color:var(--ink-accent);letter-spacing:0.5px">RÉSULTAT CARTONS (${formatM2(activeM2)} m²/crt)</div>
+          <div class="mono" style="font-size:30px;font-weight:900;color:var(--ink-primary);line-height:1.15">
+            ${crt} crt <span style="color:#bae6fd">= ${formatM2(res.deliveredM2)} m²</span>
           </div>
           ${
             diff !== null
-              ? `<div style="font-size:13px;font-weight:800;margin-top:4px;color:${diff >= 0 ? "#059669" : "#e11d48"}">
+              ? `<div style="font-size:13px;font-weight:800;margin-top:4px;color:${diff >= 0 ? "var(--emerald)" : "#fda4af"}">
                   ${diff >= 0 ? `+${formatM2(diff)} m² au-dessus` : `${formatM2(diff)} m² en-dessous`} de ${formatM2(wantedSurf)} m² voulus
                 </div>`
-              : `<div style="font-size:12px;color:#4a4f7a;margin-top:3px">Utilisez − 1 crt ou + 1 crt pour ajuster</div>`
+              : `<div style="font-size:12px;color:var(--ink-muted);margin-top:3px">Utilisez − 1 crt ou + 1 crt pour ajuster</div>`
           }`;
       }
       if (branchEl) {
@@ -8180,12 +8180,12 @@ function bindModalHandlers() {
         sumEl.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
             <div>
-              <div style="font-size:12.5px;color:#4a4f7a">Principal : <strong class="mono" style="color:#00033d">${crt} crt (${formatM2(res.deliveredM2)} m²) = ${formatDa(res.cartonsTotalDa)}</strong></div>
-              ${pcs > 0 ? `<div style="font-size:12.5px;color:#6d28d9">↳ + ${pcs} pc = <strong class="mono">${formatDa(res.piecesTotalDa)}</strong></div>` : ""}
+              <div style="font-size:12.5px;color:var(--ink-muted)">Principal : <strong class="mono" style="color:var(--ink-primary)">${crt} crt (${formatM2(res.deliveredM2)} m²) = ${formatDa(res.cartonsTotalDa)}</strong></div>
+              ${pcs > 0 ? `<div style="font-size:12.5px;color:var(--ink-accent)">↳ + ${pcs} pc = <strong class="mono">${formatDa(res.piecesTotalDa)}</strong></div>` : ""}
             </div>
             <div style="text-align:right">
               <div class="kpi-label">TOTAL LIGNE</div>
-              <div class="mono" style="color:#059669;font-size:24px;font-weight:900">${formatDa(res.totalDa)}</div>
+              <div class="mono" style="color:var(--emerald);font-size:24px;font-weight:900">${formatDa(res.totalDa)}</div>
             </div>
           </div>`;
       }
@@ -8379,26 +8379,26 @@ function bindModalHandlers() {
           fl.saleMode === "carton"
             ? `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
                 <div>
-                  <div class="kpi-label" style="color:#0600ab;font-size:12px">RÉSULTAT MÉTRAGE &amp; CARTONS (ARTICLE LIBRE)</div>
-                  <div class="mono" style="font-size:32px;font-weight:900;color:#00033d;line-height:1.15;margin-top:2px">
-                    ${line.cartons} crt <span style="color:#0033ff">= ${formatM2(line.quantite)} m²</span>
+                  <div class="kpi-label" style="color:var(--ink-accent);font-size:12px">RÉSULTAT MÉTRAGE &amp; CARTONS (ARTICLE LIBRE)</div>
+                  <div class="mono" style="font-size:32px;font-weight:900;color:var(--ink-primary);line-height:1.15;margin-top:2px">
+                    ${line.cartons} crt <span style="color:#bae6fd">= ${formatM2(line.quantite)} m²</span>
                   </div>
-                  <div style="font-size:13px;color:#1e2458;font-weight:700;margin-top:3px">${formatM2(line.m2Carton)} m²/crt × ${formatDa(line.prixUnitaire)}/m²</div>
+                  <div style="font-size:13px;color:var(--ink-secondary);font-weight:700;margin-top:3px">${formatM2(line.m2Carton)} m²/crt × ${formatDa(line.prixUnitaire)}/m²</div>
                 </div>
                 <div style="text-align:right">
-                  <div class="kpi-label" style="color:#059669">TOTAL AUTONOME</div>
-                  <div class="mono" style="font-size:30px;font-weight:900;color:#059669;line-height:1.15">${formatDa(line.sousTotal)}</div>
+                  <div class="kpi-label" style="color:var(--emerald)">TOTAL AUTONOME</div>
+                  <div class="mono" style="font-size:30px;font-weight:900;color:var(--emerald);line-height:1.15">${formatDa(line.sousTotal)}</div>
                 </div>
               </div>`
             : `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
                 <div>
-                  <div class="kpi-label" style="color:#0600ab;font-size:12px">QUANTITÉ PIÈCE (ARTICLE LIBRE)</div>
-                  <div class="mono" style="font-size:32px;font-weight:900;color:#00033d;line-height:1.15;margin-top:2px">${line.quantite} ${esc(line.unite)}</div>
-                  <div style="font-size:13px;color:#1e2458;font-weight:700;margin-top:3px">${formatDa(line.prixUnitaire)} / ${esc(line.unite)}</div>
+                  <div class="kpi-label" style="color:var(--ink-accent);font-size:12px">QUANTITÉ PIÈCE (ARTICLE LIBRE)</div>
+                  <div class="mono" style="font-size:32px;font-weight:900;color:var(--ink-primary);line-height:1.15;margin-top:2px">${line.quantite} ${esc(line.unite)}</div>
+                  <div style="font-size:13px;color:var(--ink-secondary);font-weight:700;margin-top:3px">${formatDa(line.prixUnitaire)} / ${esc(line.unite)}</div>
                 </div>
                 <div style="text-align:right">
-                  <div class="kpi-label" style="color:#059669">TOTAL AUTONOME</div>
-                  <div class="mono" style="font-size:30px;font-weight:900;color:#059669;line-height:1.15">${formatDa(line.sousTotal)}</div>
+                  <div class="kpi-label" style="color:var(--emerald)">TOTAL AUTONOME</div>
+                  <div class="mono" style="font-size:30px;font-weight:900;color:var(--emerald);line-height:1.15">${formatDa(line.sousTotal)}</div>
                 </div>
               </div>`;
       }
@@ -8574,13 +8574,13 @@ function bindModalHandlers() {
       if (linkBadgeEl) {
         if (c) {
           linkBadgeEl.innerHTML = `✓ Client lié : <strong>${esc(c.nom)}</strong> (Solde: ${formatDa(c.dette)})`;
-          linkBadgeEl.style.color = "#059669";
+          linkBadgeEl.style.color = "#6ee7b7";
         } else if (customLabel) {
           linkBadgeEl.textContent = customLabel;
-          linkBadgeEl.style.color = "#b45309";
+          linkBadgeEl.style.color = "#fde68a";
         } else {
           linkBadgeEl.textContent = "💡 Tapez un nom ci-dessous : les clients existants apparaissent automatiquement";
-          linkBadgeEl.style.color = "#0600ab";
+          linkBadgeEl.style.color = "#ffccf2";
         }
       }
       updateSoldePreview();
@@ -8598,11 +8598,11 @@ function bindModalHandlers() {
       if (reste > 0.01 || modeEl?.value === "À Terme" || modeEl?.value === "Partiel") {
         soldePreviewEl.innerHTML = `
           <div style="background:rgba(225,29,72,0.08);border:1.5px solid rgba(225,29,72,0.45);border-radius:10px;padding:10px 12px;font-size:13px">
-            <div style="font-weight:900;color:#be123c">📋 CALCUL SOLDE CLIENT (À TERME)</div>
-            <div class="mono" style="margin-top:4px;color:#00033d">
-              Ancien Solde : <strong>${formatDa(oldSolde)}</strong> + Reste Facture : <strong style="color:#e11d48">${formatDa(reste)}</strong> = Nouveau Solde : <strong style="color:#be123c;font-size:15px">${formatDa(nextSolde)}</strong>
+            <div style="font-weight:900;color:#fda4af">📋 CALCUL SOLDE CLIENT (À TERME)</div>
+            <div class="mono" style="margin-top:4px;color:var(--ink-primary)">
+              Ancien Solde : <strong>${formatDa(oldSolde)}</strong> + Reste Facture : <strong style="color:#fb7185">${formatDa(reste)}</strong> = Nouveau Solde : <strong style="color:#fda4af;font-size:15px">${formatDa(nextSolde)}</strong>
             </div>
-            ${!c ? `<div style="font-size:11.5px;color:#4a4f7a;margin-top:3px">💡 Si vous saisissez un nom de client ci-dessus, sa fiche &amp; son solde seront créés automatiquement dans Clients.</div>` : ""}
+            ${!c ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:3px">💡 Si vous saisissez un nom de client ci-dessus, sa fiche &amp; son solde seront créés automatiquement dans Clients.</div>` : ""}
           </div>`;
       } else {
         soldePreviewEl.innerHTML = "";
@@ -8626,12 +8626,12 @@ function bindModalHandlers() {
       const itemsHtml = [
         ...matches.map(
           (c) => `
-          <button type="button" data-co-pick-existing="${esc(c.id)}" style="width:100%;text-align:left;padding:9px 12px;background:transparent;border:none;border-bottom:1px solid rgba(151,125,255,0.22);color:#00033d;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <span><strong>${c.isFavorite ? "⭐ " : ""}${esc(c.nom)}</strong> <span style="font-size:11px;color:#5a5f8c">${esc(c.tel || "")}</span></span>
-            <span class="mono" style="font-size:11px;font-weight:800;color:${Number(c.dette) > 0.01 ? "#e11d48" : "#059669"}">${Number(c.dette) > 0.01 ? formatDa(c.dette) : "0 DA"}</span>
+          <button type="button" data-co-pick-existing="${esc(c.id)}" style="width:100%;text-align:left;padding:9px 12px;background:transparent;border:none;border-bottom:1px solid rgba(151,125,255,0.22);color:var(--ink-primary);cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <span><strong>${c.isFavorite ? "⭐ " : ""}${esc(c.nom)}</strong> <span style="font-size:11px;color:var(--ink-muted)">${esc(c.tel || "")}</span></span>
+            <span class="mono" style="font-size:11px;font-weight:800;color:${Number(c.dette) > 0.01 ? "#fda4af" : "#6ee7b7"}">${Number(c.dette) > 0.01 ? formatDa(c.dette) : "0 DA"}</span>
           </button>`
         ),
-        `<button type="button" id="co-pick-new-same-name" style="width:100%;text-align:left;padding:9px 12px;background:#f5effa;border:none;color:#0600ab;font-weight:800;cursor:pointer;font-size:12px">
+        `<button type="button" id="co-pick-new-same-name" style="width:100%;text-align:left;padding:9px 12px;background:var(--bg-elevated);border:none;color:var(--ink-accent);font-weight:800;cursor:pointer;font-size:12px">
           ➕ Autre client « ${esc(raw)} » (nouveau, même nom)
         </button>`,
       ].join("");
@@ -8897,14 +8897,14 @@ function bindModalHandlers() {
       if (duoFields) duoFields.style.display = isDuo ? "grid" : "none";
       if (isDuo) syncDynamicDuoTones(false);
       if (toneSingleBtn) {
-        toneSingleBtn.style.borderColor = !isDuo ? "#059669" : "rgba(151,125,255,0.38)";
-        toneSingleBtn.style.background = !isDuo ? "rgba(5,150,105,0.14)" : "#ffffff";
-        toneSingleBtn.style.color = !isDuo ? "#047857" : "#4a4f7a";
+        toneSingleBtn.style.borderColor = !isDuo ? "#34d399" : "rgba(151,125,255,0.45)";
+        toneSingleBtn.style.background = !isDuo ? "rgba(16,185,129,0.28)" : "#141c63";
+        toneSingleBtn.style.color = !isDuo ? "#ffffff" : "#cbc5fa";
       }
       if (toneDuoBtn) {
-        toneDuoBtn.style.borderColor = isDuo ? "#0033ff" : "rgba(151,125,255,0.38)";
-        toneDuoBtn.style.background = isDuo ? "rgba(0,51,255,0.14)" : "#ffffff";
-        toneDuoBtn.style.color = isDuo ? "#0600ab" : "#4a4f7a";
+        toneDuoBtn.style.borderColor = isDuo ? "#ffccf2" : "rgba(151,125,255,0.45)";
+        toneDuoBtn.style.background = isDuo ? "linear-gradient(135deg,#0033ff,#977dff)" : "#141c63";
+        toneDuoBtn.style.color = isDuo ? "#ffffff" : "#cbc5fa";
       }
     };
     toneSingleBtn?.addEventListener("click", () => setDuoToneMode(false));

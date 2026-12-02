@@ -306,7 +306,7 @@ fun PosCartPanel(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Slate950)
+            .background(com.example.ui.theme.CasaceramCanvasGradient)
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .testTag("panier_panel_content"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -314,8 +314,12 @@ fun PosCartPanel(
         // 1. BOLD SHOWROOM PANIER HEADER
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Navy950,
-            border = BorderStroke(1.2.dp, Cyan500.copy(alpha = 0.55f))
+            color = Color.Transparent,
+            border = BorderStroke(1.3.dp, com.example.ui.theme.BrandPinkLilac.copy(alpha = 0.6f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(com.example.ui.theme.CasaceramHeaderGradient)
         ) {
             Row(
                 modifier = Modifier

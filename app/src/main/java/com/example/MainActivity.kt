@@ -394,7 +394,7 @@ private fun KaderPosSignedInContent(
                                     Text(
                                         text = "ADMIN",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Slate100,
+                                        color = OnGold,
                                         fontWeight = FontWeight.Black,
                                         maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -470,9 +470,9 @@ private fun KaderPosSignedInContent(
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Amber400,
+                                        selectedIconColor = OnDark,
                                         selectedTextColor = BannerGold,
-                                        indicatorColor = Amber950,
+                                        indicatorColor = com.example.ui.theme.BrandRoyalCobalt,
                                         unselectedIconColor = Slate400,
                                         unselectedTextColor = Slate400
                                     ),
@@ -487,9 +487,9 @@ private fun KaderPosSignedInContent(
                                     icon = { Icon(Icons.Default.Menu, contentDescription = "Plus") },
                                     label = { Text("Plus", maxLines = 1, fontWeight = FontWeight.Bold) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Amber400,
+                                        selectedIconColor = OnDark,
                                         selectedTextColor = BannerGold,
-                                        indicatorColor = Amber950,
+                                        indicatorColor = com.example.ui.theme.BrandRoyalCobalt,
                                         unselectedIconColor = Slate400,
                                         unselectedTextColor = Slate400
                                     ),
@@ -521,9 +521,9 @@ private fun KaderPosSignedInContent(
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = { Text(tab.label, maxLines = 1, fontWeight = FontWeight.Bold) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = Amber400,
+                                    selectedIconColor = OnDark,
                                     selectedTextColor = BannerGold,
-                                    indicatorColor = Amber950,
+                                    indicatorColor = com.example.ui.theme.BrandRoyalCobalt,
                                     unselectedIconColor = Slate400,
                                     unselectedTextColor = Slate400
                                 ),
