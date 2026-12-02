@@ -30,24 +30,24 @@ jobs:
           npm run prepare-ui
           npm test
 
-      - name: Build Casaceram Windows 10 Setup & Portable .exe
+      - name: Build Casaceram 1.1 Windows 10 Setup & Portable .exe
         working-directory: pc-desktop
         run: npm run build:win
 
       - name: Verify generated Windows executables
         shell: pwsh
         run: |
-          if (!(Test-Path "pc-desktop/dist/Casaceram-PC-Setup.exe")) { throw "Missing Casaceram-PC-Setup.exe" }
-          if (!(Test-Path "pc-desktop/dist/Casaceram-PC-Portable.exe")) { throw "Missing Casaceram-PC-Portable.exe" }
-          Get-Item "pc-desktop/dist/Casaceram-PC-*.exe" | Format-Table Name, Length
+          if (!(Test-Path "pc-desktop/dist/Casaceram-1.1-Setup.exe")) { throw "Missing Casaceram-1.1-Setup.exe" }
+          if (!(Test-Path "pc-desktop/dist/Casaceram-1.1-Portable.exe")) { throw "Missing Casaceram-1.1-Portable.exe" }
+          Get-Item "pc-desktop/dist/Casaceram-1.1-*.exe" | Format-Table Name, Length
 
       - name: Publish Windows 10 .exe downloads in GitHub Releases
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $setupExe = "pc-desktop/dist/Casaceram-PC-Setup.exe"
-          $portableExe = "pc-desktop/dist/Casaceram-PC-Portable.exe"
+          $setupExe = "pc-desktop/dist/Casaceram-1.1-Setup.exe"
+          $portableExe = "pc-desktop/dist/Casaceram-1.1-Portable.exe"
           $releaseExists = $false
           gh release view latest 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) { $releaseExists = $true }
@@ -55,18 +55,18 @@ jobs:
             gh release upload latest $setupExe $portableExe --clobber
           } else {
             gh release create latest $setupExe $portableExe `
-              --title "Casaceram POS (Android APK + Windows 10 PC)" `
-              --notes "Download Casaceram-PC-Setup.exe (installer) or Casaceram-PC-Portable.exe (no-install standalone app) for Windows 10, or Casaceram.apk for Android."
+              --title "Casaceram 1.1 (Android APK + Windows 10 PC)" `
+              --notes "Download Casaceram-1.1-Setup.exe (installer) or Casaceram-1.1-Portable.exe (no-install standalone app) for Windows 10, or Casaceram.apk for Android."
           }
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Casaceram Windows 10 PC Executables Ready"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Casaceram 1.1 Windows 10 PC Executables Ready"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ""
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Windows 10 Installer:** [Download Casaceram-PC-Setup.exe](https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/Casaceram-PC-Setup.exe)"
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Windows 10 Portable (Single .exe):** [Download Casaceram-PC-Portable.exe](https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/Casaceram-PC-Portable.exe)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Windows 10 Installer:** [Download Casaceram-1.1-Setup.exe](https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/Casaceram-1.1-Setup.exe)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Windows 10 Portable (Single .exe):** [Download Casaceram-1.1-Portable.exe](https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/Casaceram-1.1-Portable.exe)"
 
       - name: Upload Windows 10 .exe artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Casaceram_Windows10_EXE
+          name: Casaceram_1.1_Windows10_EXE
           path: |
-            pc-desktop/dist/Casaceram-PC-Setup.exe
-            pc-desktop/dist/Casaceram-PC-Portable.exe
+            pc-desktop/dist/Casaceram-1.1-Setup.exe
+            pc-desktop/dist/Casaceram-1.1-Portable.exe

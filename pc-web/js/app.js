@@ -215,7 +215,7 @@ const state = {
   lanUrls: [],
   sidebarCollapsed: false,
   googleUser: null,
-  isOnline: navigator.onLine,
+  isOnline: typeof navigator !== "undefined" ? navigator.onLine !== false : true,
   isSyncing: false,
   cloudError: null,
   statusToast: null,
@@ -1949,7 +1949,7 @@ async function sendInvoicePhotoToBureauWhatsApp(invoice, phoneDigits, { download
       return;
     }
     let copied = false;
-    if (navigator.clipboard && window.ClipboardItem) {
+    if (typeof navigator !== "undefined" && navigator.clipboard && window.ClipboardItem) {
       try {
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
         copied = true;
