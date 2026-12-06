@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="bon_achat_photos" path="bon_achat_photos/" />
+    <files-path name="depot_backups" path="depot_backups/" />
+    <cache-path name="cache" path="." />
+</paths>
