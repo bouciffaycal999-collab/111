@@ -6,6 +6,11 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
 }
 
+val uploadKeystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+val hasUploadKeystore = file(uploadKeystorePath).exists() &&
+  !System.getenv("STORE_PASSWORD").isNullOrBlank() &&
+  !System.getenv("KEY_PASSWORD").isNullOrBlank()
+
 android {
   namespace = "com.casaceram.fournisseurs"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -14,26 +19,28 @@ android {
     applicationId = "com.aistudio.fournisseurs.qxzpkm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.2"
+    versionCode = 4
+    versionName = "1.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
+      storeFile = file(uploadKeystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
       keyAlias = "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
+      enableV1Signing = false
+      enableV2Signing = true
+      enableV3Signing = true
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"
-      enableV1Signing = true
+      enableV1Signing = false
       enableV2Signing = true
       enableV3Signing = true
     }
@@ -41,10 +48,12 @@ android {
 
   buildTypes {
     release {
+      isDebuggable = false
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("release")
+      signingConfig = signingConfigs.getByName(if (hasUploadKeystore) "release" else "debugConfig")
     }
     debug {
       isCrunchPngs = false
@@ -63,8 +72,8 @@ android {
   }
 
   packaging {
-    jniLibs {
-      useLegacyPackaging = true
+    resources {
+      excludes += listOf("META-INF/LICENSE*", "META-INF/AL2.0", "META-INF/LGPL2.1")
     }
   }
 

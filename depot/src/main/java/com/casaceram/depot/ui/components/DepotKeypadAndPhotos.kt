@@ -246,22 +246,6 @@ fun BonPhotoAttachRow(
         }
     }
 
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            try {
-                val (uri, _) = DepotPhotosAndPrint.createTempCameraPhotoUri(context)
-                pendingCameraUri = uri
-                takePictureLauncher.launch(uri)
-            } catch (_: Exception) {
-                onError("Impossible d'ouvrir la caméra")
-            }
-        } else {
-            onError("Permission caméra refusée — utilisez la galerie")
-        }
-    }
-
     val galleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -298,20 +282,12 @@ fun BonPhotoAttachRow(
         ) {
             OutlinedButton(
                 onClick = {
-                    val hasCam = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasCam) {
-                        try {
-                            val (uri, _) = DepotPhotosAndPrint.createTempCameraPhotoUri(context)
-                            pendingCameraUri = uri
-                            takePictureLauncher.launch(uri)
-                        } catch (_: Exception) {
-                            onError("Caméra indisponible")
-                        }
-                    } else {
-                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    try {
+                        val (uri, _) = DepotPhotosAndPrint.createTempCameraPhotoUri(context)
+                        pendingCameraUri = uri
+                        takePictureLauncher.launch(uri)
+                    } catch (_: Exception) {
+                        onError("Caméra indisponible — utilisez la galerie")
                     }
                 },
                 modifier = Modifier

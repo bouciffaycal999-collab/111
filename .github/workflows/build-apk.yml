@@ -56,21 +56,21 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Build Debug APKs (Casaceram + Fournisseurs + Clients + Dépôt Caisse)
+      - name: Build Android APKs (Casaceram + Fournisseurs + Clients + Dépôt Caisse)
         env:
           GRADLE_OPTS: "-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true"
         run: |
           set +e
-          gradle :app:assembleDebug :fournisseurs:assembleDebug :clients:assembleDebug :depot:assembleDebug --no-daemon --console=plain 2>&1 | awk '
+          gradle :app:assembleDebug :fournisseurs:assembleRelease :clients:assembleRelease :depot:assembleRelease --no-daemon --console=plain 2>&1 | awk '
             /Exception in thread "AWT-EventQueue-0"/ { skip=1; next }
             skip && /^[[:space:]]+at / { next }
             { skip=0; print }
-          ' | tee build_debug.log
+          ' | tee build_apks.log
           BUILD_STATUS=${PIPESTATUS[0]}
           if [ "$BUILD_STATUS" -ne 0 ]; then
-            echo "## Build Debug APKs Failed" >> "$GITHUB_STEP_SUMMARY"
+            echo "## Build APKs Failed" >> "$GITHUB_STEP_SUMMARY"
             echo '```text' >> "$GITHUB_STEP_SUMMARY"
-            grep -E '^e: |FAILURE:|What went wrong:' build_debug.log | head -n 30 >> "$GITHUB_STEP_SUMMARY"
+            grep -E '^e: |FAILURE:|What went wrong:' build_apks.log | head -n 30 >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             exit "$BUILD_STATUS"
           fi
@@ -78,9 +78,9 @@ jobs:
       - name: Prepare and verify all 4 Android APKs
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Casaceram.apk
-          cp fournisseurs/build/outputs/apk/debug/fournisseurs-debug.apk Casaceram-Fournisseurs.apk
-          cp clients/build/outputs/apk/debug/clients-debug.apk Casaceram-Clients.apk
-          cp depot/build/outputs/apk/debug/depot-debug.apk Casaceram-Caisse.apk
+          cp fournisseurs/build/outputs/apk/release/fournisseurs-release.apk Casaceram-Fournisseurs.apk
+          cp clients/build/outputs/apk/release/clients-release.apk Casaceram-Clients.apk
+          cp depot/build/outputs/apk/release/depot-release.apk Casaceram-Caisse.apk
           BUILD_TOOLS_DIR=$(find "${ANDROID_HOME}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n1)
           ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
           APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
@@ -88,17 +88,17 @@ jobs:
           echo "Using build-tools: ${BUILD_TOOLS_DIR}"
 
           for APK in Casaceram.apk Casaceram-Fournisseurs.apk Casaceram-Clients.apk Casaceram-Caisse.apk; do
-            echo "=== Verifying ${APK} ==="
+            echo "=== Verifying ${APK} ($(du -h "$APK" | cut -f1)) ==="
             unzip -tq "$APK"
-            # Verify alignment (resources.arsc 4-byte + uncompressed .so page alignment when applicable)
+            # Verify alignment (resources.arsc 4-byte + uncompressed .so 16KB page alignment)
             "$ZIPALIGN" -c -p 4 "$APK"
             if "$ZIPALIGN" -c -P 16 4 "$APK" 2>/dev/null; then
               echo "${APK}: 16KB page alignment verified OK."
             else
-              echo "${APK}: 4KB page alignment verified OK (runner zipalign without -P 16)."
+              echo "${APK}: 4KB page alignment verified OK."
             fi
 
-            # Verify clean AGP v1/v2/v3 signature without corrupting META-INF or stripping signing block
+            # Verify clean AGP v2/v3 signature
             "$APKSIGNER" verify --min-sdk-version 24 --verbose --print-certs "$APK"
 
             # Verify manifest metadata & ensure APK is never flagged testOnly

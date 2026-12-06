@@ -127,16 +127,6 @@ fun FacturePhotoAttachCard(
         }
     }
 
-    val cameraPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            launchCameraNow()
-        } else {
-            Toast.makeText(context, "Permission caméra refusée — utilisez la Galerie", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     val thumbnail by produceState<Bitmap?>(initialValue = null, selectedUri) {
         value = if (selectedUri == null) null else withContext(Dispatchers.IO) {
             runCatching {
@@ -226,8 +216,7 @@ fun FacturePhotoAttachCard(
                 OutlinedButton(
                     onClick = {
                         onInteractStart()
-                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                        if (granted) launchCameraNow() else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                        launchCameraNow()
                     },
                     modifier = Modifier.weight(1f).height(42.dp).testTag("take_facture_photo_btn"),
                     shape = RoundedCornerShape(10.dp),
