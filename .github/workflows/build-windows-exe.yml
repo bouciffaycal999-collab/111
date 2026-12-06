@@ -32,41 +32,112 @@ jobs:
 
       - name: Build Casaceram 1.1 Windows 10 Setup & Portable .exe
         working-directory: pc-desktop
-        run: npm run build:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          if (Test-Path "dist") { Remove-Item -Recurse -Force "dist" }
+          npm run build:win
 
-      - name: Verify generated Windows executables
+      - name: Verify NSIS CRC integrity via real Windows silent install & package safe ZIPs
         shell: pwsh
         run: |
-          if (!(Test-Path "pc-desktop/dist/Casaceram-1.1-Setup.exe")) { throw "Missing Casaceram-1.1-Setup.exe" }
-          if (!(Test-Path "pc-desktop/dist/Casaceram-1.1-Portable.exe")) { throw "Missing Casaceram-1.1-Portable.exe" }
-          Get-Item "pc-desktop/dist/Casaceram-1.1-*.exe" | Format-Table Name, Length
+          $ErrorActionPreference = "Stop"
+          $setupExe = (Resolve-Path "pc-desktop/dist/Casaceram-1.1-Setup.exe").Path
+          $portableExe = (Resolve-Path "pc-desktop/dist/Casaceram-1.1-Portable.exe").Path
+          $unpackedDir = (Resolve-Path "pc-desktop/dist/win-unpacked").Path
 
-      - name: Publish Windows 10 .exe downloads in GitHub Releases
+          foreach ($exe in @($setupExe, $portableExe)) {
+            $item = Get-Item $exe
+            if ($item.Length -lt 40MB) {
+              throw "Executable too small ($($item.Length) bytes): $exe"
+            }
+            $header = [System.IO.File]::ReadAllBytes($exe)[0..1]
+            if ($header[0] -ne 0x4D -or $header[1] -ne 0x5A) {
+              throw "Invalid Windows PE header (expected MZ): $exe"
+            }
+          }
+
+          # Execute REAL NSIS silent installation WITHOUT /NCRC so NSIS runs its full CRC integrity check!
+          $testInstallDir = Join-Path $env:TEMP "Casaceram11_CI_Verify"
+          if (Test-Path $testInstallDir) { Remove-Item -Recurse -Force $testInstallDir }
+          Write-Host "Running real NSIS CRC + silent install verification into $testInstallDir ..."
+          $proc = Start-Process -FilePath $setupExe -ArgumentList "/S", "/D=$testInstallDir" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "NSIS installer verification FAILED with exit code $($proc.ExitCode)!"
+          }
+          $installedApp = Join-Path $testInstallDir "Casaceram 1.1.exe"
+          $installedAsar = Join-Path $testInstallDir "resources\app.asar"
+          if (!(Test-Path $installedApp)) {
+            throw "NSIS install did not produce Casaceram 1.1.exe at $installedApp"
+          }
+          if (!(Test-Path $installedAsar)) {
+            throw "NSIS install did not produce resources\app.asar at $installedAsar"
+          }
+          Write-Host "NSIS CRC & installation verified! Installed app: $((Get-Item $installedApp).Length) bytes, app.asar: $((Get-Item $installedAsar).Length) bytes"
+
+          # Clean up test install
+          $uninstaller = Join-Path $testInstallDir "Uninstall Casaceram 1.1.exe"
+          if (Test-Path $uninstaller) {
+            Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait | Out-Null
+          }
+          Start-Sleep -Seconds 2
+          if (Test-Path $testInstallDir) { Remove-Item -Recurse -Force $testInstallDir -ErrorAction SilentlyContinue }
+
+          # Generate SHA-256 verification file + ZIP-protected downloads (immune to mobile/browser truncation)
+          $setupHash = (Get-FileHash -Algorithm SHA256 $setupExe).Hash
+          $portableHash = (Get-FileHash -Algorithm SHA256 $portableExe).Hash
+          $hashFile = "pc-desktop/dist/Casaceram-1.1-SHA256.txt"
+          @(
+            "Casaceram 1.1 — Empreintes SHA-256 officielles"
+            "Casaceram-1.1-Setup.exe    : $setupHash"
+            "Casaceram-1.1-Portable.exe : $portableHash"
+          ) | Set-Content -Path $hashFile -Encoding UTF8
+
+          $setupZip = "pc-desktop/dist/Casaceram-1.1-Setup.zip"
+          $unpackedZip = "pc-desktop/dist/Casaceram-1.1-Windows-Sans-Install.zip"
+          if (Test-Path $setupZip) { Remove-Item -Force $setupZip }
+          if (Test-Path $unpackedZip) { Remove-Item -Force $unpackedZip }
+          Compress-Archive -Path $setupExe, $hashFile -DestinationPath $setupZip -CompressionLevel Optimal
+          Compress-Archive -Path "$unpackedDir\*" -DestinationPath $unpackedZip -CompressionLevel Optimal
+
+          Get-Item "pc-desktop/dist/Casaceram-1.1-*" | Format-Table Name, Length
+
+      - name: Publish Windows 10 .exe & .zip downloads in GitHub Releases
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $setupExe = "pc-desktop/dist/Casaceram-1.1-Setup.exe"
-          $portableExe = "pc-desktop/dist/Casaceram-1.1-Portable.exe"
+          $assets = @(
+            "pc-desktop/dist/Casaceram-1.1-Setup.exe",
+            "pc-desktop/dist/Casaceram-1.1-Setup.zip",
+            "pc-desktop/dist/Casaceram-1.1-Portable.exe",
+            "pc-desktop/dist/Casaceram-1.1-Windows-Sans-Install.zip",
+            "pc-desktop/dist/Casaceram-1.1-SHA256.txt"
+          )
           $releaseExists = $false
           gh release view latest 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) { $releaseExists = $true }
           if ($releaseExists) {
-            gh release upload latest $setupExe $portableExe --clobber
+            gh release upload latest @assets --clobber
           } else {
-            gh release create latest $setupExe $portableExe `
+            gh release create latest @assets `
               --title "Casaceram 1.1 (Android APK + Windows 10 PC)" `
-              --notes "Download Casaceram-1.1-Setup.exe (installer) or Casaceram-1.1-Portable.exe (no-install standalone app) for Windows 10, or Casaceram.apk for Android."
+              --notes "Téléchargez Casaceram-1.1-Setup.zip (recommandé — protège contre les téléchargements incomplets), Casaceram-1.1-Setup.exe (installateur direct), Casaceram-1.1-Portable.exe (sans installation), ou Casaceram-1.1-Windows-Sans-Install.zip (dossier prêt à lancer)."
           }
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Casaceram 1.1 Windows 10 PC Executables Ready"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Casaceram 1.1 Windows 10 PC — Vérifié (NSIS CRC OK)"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ""
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Windows 10 Installer:** [Download Casaceram-1.1-Setup.exe](https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/Casaceram-1.1-Setup.exe)"
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Windows 10 Portable (Single .exe):** [Download Casaceram-1.1-Portable.exe](https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/Casaceram-1.1-Portable.exe)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Installateur ZIP (Recommandé contre téléchargement coupé) :** [Casaceram-1.1-Setup.zip](https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/Casaceram-1.1-Setup.zip)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Installateur Direct (.exe) :** [Casaceram-1.1-Setup.exe](https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/Casaceram-1.1-Setup.exe)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Version Portable 1 clic (.exe) :** [Casaceram-1.1-Portable.exe](https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/Casaceram-1.1-Portable.exe)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Dossier Prêt à Lancer (Sans Installateur .zip) :** [Casaceram-1.1-Windows-Sans-Install.zip](https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/Casaceram-1.1-Windows-Sans-Install.zip)"
 
-      - name: Upload Windows 10 .exe artifacts
+      - name: Upload Windows 10 .exe & .zip artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Casaceram_1.1_Windows10_EXE
           path: |
             pc-desktop/dist/Casaceram-1.1-Setup.exe
+            pc-desktop/dist/Casaceram-1.1-Setup.zip
             pc-desktop/dist/Casaceram-1.1-Portable.exe
+            pc-desktop/dist/Casaceram-1.1-Windows-Sans-Install.zip
+            pc-desktop/dist/Casaceram-1.1-SHA256.txt

@@ -22,7 +22,9 @@ if not exist "node_modules\electron-builder" (
 )
 
 echo.
-echo Verification de l'interface + compilation de Casaceram-PC-Setup.exe et Casaceram-PC-Portable.exe...
+echo Verification de l'interface + compilation de Casaceram-1.1-Setup.exe et Casaceram-1.1-Portable.exe...
+set CSC_IDENTITY_AUTO_DISCOVERY=false
+if exist "dist" rmdir /s /q "dist"
 call npm run build:win
 if not %ERRORLEVEL%==0 (
   echo.
@@ -34,8 +36,8 @@ if not %ERRORLEVEL%==0 (
 echo.
 echo ============================================================
 echo   SUCCES ! Vos logiciels Windows sont prets dans : dist\
-echo   - dist\Casaceram-PC-Setup.exe     (Installateur complet)
-echo   - dist\Casaceram-PC-Portable.exe  (Version portable 1 clic)
+echo   - dist\Casaceram-1.1-Setup.exe     (Installateur complet)
+echo   - dist\Casaceram-1.1-Portable.exe  (Version portable 1 clic)
 echo ============================================================
 start "" "%~dp0dist"
 pause

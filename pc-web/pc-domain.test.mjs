@@ -415,5 +415,26 @@ test("Casaceram 1.1 catalog seed, strict designation order, conditional plinthe/
   assert.equal(bleuDuo.tone2Name, "Bleu Foncé");
 });
 
+test("Windows NSIS packaging disables differentialPackage blockmap tail & builds multi-size ICO", () => {
+  const pkgPath = new URL("../pc-desktop/package.json", import.meta.url);
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  assert.equal(pkg.build.nsis.differentialPackage, false, "NSIS must disable differentialPackage to prevent CRC tail mismatches");
+  assert.equal(pkg.build.compression, "normal", "Compression must be normal for reliable Windows extraction");
+  assert.equal(pkg.build.nsis.artifactName, "Casaceram-1.1-Setup.exe");
 
-
+  const icoPath = new URL("../pc-desktop/assets/icon.ico", import.meta.url);
+  assert.ok(fs.existsSync(icoPath), "pc-desktop/assets/icon.ico must exist after prepare-ui");
+  const ico = fs.readFileSync(icoPath);
+  assert.equal(ico.readUInt16LE(0), 0, "ICO reserved header must be 0");
+  assert.equal(ico.readUInt16LE(2), 1, "ICO type must be 1");
+  const count = ico.readUInt16LE(4);
+  assert.equal(count, 5, "ICO must include 5 frames (16, 32, 48, 64 DIB + 256 PNG)");
+  const expectedSizes = [16, 32, 48, 64, 0];
+  for (let i = 0; i < count; i++) {
+    const off = 6 + i * 16;
+    assert.equal(ico[off], expectedSizes[i], `ICO frame ${i} width mismatch`);
+    const frameBytes = ico.readUInt32LE(off + 8);
+    const frameOffset = ico.readUInt32LE(off + 12);
+    assert.ok(frameBytes > 0 && frameOffset + frameBytes <= ico.length, `ICO frame ${i} out of bounds`);
+  }
+});

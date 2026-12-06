@@ -20,6 +20,7 @@
     "appId": "com.casaceram.pos.desktop",
     "productName": "Casaceram 1.1",
     "copyright": "Copyright © CASACERAM DDS FAI DECO",
+    "compression": "normal",
     "directories": {
       "output": "dist",
       "buildResources": "assets"
@@ -55,6 +56,12 @@
       "perMachine": false,
       "allowElevation": true,
       "allowToChangeInstallationDirectory": true,
+      "differentialPackage": false,
+      "unicode": true,
+      "warningsAsErrors": false,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "menuCategory": "Casaceram",
