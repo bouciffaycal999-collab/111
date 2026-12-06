@@ -56,87 +56,94 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Build Debug APK
+      - name: Build Debug APKs (Casaceram + Fournisseurs)
         env:
           GRADLE_OPTS: "-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true"
         run: |
           set +e
-          gradle assembleDebug --no-daemon --console=plain 2>&1 | awk '
+          gradle :app:assembleDebug :fournisseurs:assembleDebug --no-daemon --console=plain 2>&1 | awk '
             /Exception in thread "AWT-EventQueue-0"/ { skip=1; next }
             skip && /^[[:space:]]+at / { next }
             { skip=0; print }
           ' | tee build_debug.log
           BUILD_STATUS=${PIPESTATUS[0]}
           if [ "$BUILD_STATUS" -ne 0 ]; then
-            echo "## Build Debug APK Failed" >> "$GITHUB_STEP_SUMMARY"
+            echo "## Build Debug APKs Failed" >> "$GITHUB_STEP_SUMMARY"
             echo '```text' >> "$GITHUB_STEP_SUMMARY"
             grep -E '^e: |FAILURE:|What went wrong:' build_debug.log | head -n 30 >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             exit "$BUILD_STATUS"
           fi
 
-      - name: Prepare and verify Casaceram.apk
+      - name: Prepare and verify Casaceram.apk and Casaceram-Fournisseurs.apk
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Casaceram.apk
+          cp fournisseurs/build/outputs/apk/debug/fournisseurs-debug.apk Casaceram-Fournisseurs.apk
           BUILD_TOOLS_DIR=$(find "${ANDROID_HOME}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n1)
           ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
           APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
           AAPT2="${BUILD_TOOLS_DIR}/aapt2"
           echo "Using build-tools: ${BUILD_TOOLS_DIR}"
 
-          # Verify uncompressed .so page alignment (required for android:extractNativeLibs="false")
-          "$ZIPALIGN" -c -p 4 Casaceram.apk
-          if "$ZIPALIGN" -c -P 16 4 Casaceram.apk 2>/dev/null; then
-            echo "16KB page alignment verified OK."
-          else
-            echo "4KB page alignment verified OK (runner zipalign without -P 16)."
-          fi
+          for APK in Casaceram.apk Casaceram-Fournisseurs.apk; do
+            echo "=== Verifying ${APK} ==="
+            # Verify uncompressed .so page alignment (required for android:extractNativeLibs="false")
+            "$ZIPALIGN" -c -p 4 "$APK"
+            if "$ZIPALIGN" -c -P 16 4 "$APK" 2>/dev/null; then
+              echo "${APK}: 16KB page alignment verified OK."
+            else
+              echo "${APK}: 4KB page alignment verified OK (runner zipalign without -P 16)."
+            fi
 
-          # Verify clean AGP v2+ signature without corrupting META-INF or stripping signing block
-          "$APKSIGNER" verify --verbose --print-certs Casaceram.apk
+            # Verify clean AGP v2+ signature without corrupting META-INF or stripping signing block
+            "$APKSIGNER" verify --verbose --print-certs "$APK"
 
-          # Verify manifest metadata & ensure APK is never flagged testOnly
-          BADGING=$("$AAPT2" dump badging Casaceram.apk)
-          echo "$BADGING" | head -n 10
-          if echo "$BADGING" | grep -qi "testOnly"; then
-            echo "::error::APK is flagged testOnly and cannot be sideloaded on Android!"
-            exit 1
-          fi
+            # Verify manifest metadata & ensure APK is never flagged testOnly
+            BADGING=$("$AAPT2" dump badging "$APK")
+            echo "$BADGING" | head -n 6
+            if echo "$BADGING" | grep -qi "testOnly"; then
+              echo "::error::${APK} is flagged testOnly and cannot be sideloaded on Android!"
+              exit 1
+            fi
+          done
 
-      - name: Publish direct APK download in GitHub Releases
+      - name: Publish direct APK downloads in GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
           HAS_FIREBASE: ${{ steps.firebase_cfg.outputs.has_firebase }}
         run: |
           if [ "$HAS_FIREBASE" = "true" ]; then
-            NOTES="Casaceram 1.1 (versionCode 2). Appuyez sur Casaceram.apk ci-dessous pour installer directement sur Android. Si une ancienne version avec une signature différente est installée, désinstallez-la d'abord puis installez Casaceram.apk. Synchronisation Internet Firebase Cloud : ACTIVE."
+            NOTES="Casaceram 1.1 (Casaceram.apk) + Application autonome privée Fournisseurs (Casaceram-Fournisseurs.apk). Les deux applications s'installent séparément sur Android. Synchronisation Internet Firebase Cloud (Casaceram) : ACTIVE."
           else
-            NOTES="Casaceram 1.1 (versionCode 2). Appuyez sur Casaceram.apk ci-dessous pour installer directement sur Android. Si une ancienne version avec une signature différente est installée, désinstallez-la d'abord puis installez Casaceram.apk. Mode local + Hotspot LAN actif."
+            NOTES="Casaceram 1.1 (Casaceram.apk) + Application autonome privée Fournisseurs (Casaceram-Fournisseurs.apk). Les deux applications s'installent séparément sur Android. Mode local + Hotspot LAN actif."
           fi
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest Casaceram.apk --clobber
-            gh release edit latest --title "Casaceram 1.1 POS (APK)" --notes "$NOTES"
+            gh release upload latest Casaceram.apk Casaceram-Fournisseurs.apk --clobber
+            gh release edit latest --title "Casaceram 1.1 + Fournisseurs (APKs)" --notes "$NOTES"
           else
-            gh release create latest Casaceram.apk \
-              --title "Casaceram 1.1 POS (APK)" \
+            gh release create latest Casaceram.apk Casaceram-Fournisseurs.apk \
+              --title "Casaceram 1.1 + Fournisseurs (APKs)" \
               --notes "$NOTES"
           fi
           {
-            echo "## Casaceram 1.1 APK Ready"
+            echo "## Android APKs Ready"
             echo ""
-            echo "**Direct Android Download:** [Download Casaceram.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram.apk)"
+            echo "- **Casaceram 1.1 (Vente / Caisse):** [Download Casaceram.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram.apk)"
+            echo "- **Fournisseurs (App Privée Autonome):** [Download Casaceram-Fournisseurs.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram-Fournisseurs.apk)"
             echo ""
             if [ "$HAS_FIREBASE" = "true" ]; then
-              echo "**Firebase Cloud Internet Sync:** ACTIVE"
+              echo "**Firebase Cloud Internet Sync (Casaceram):** ACTIVE"
             else
-              echo "**Firebase Cloud Internet Sync:** Inactive (ajoutez le secret \`GOOGLE_SERVICES_JSON\` dans GitHub Settings → Secrets → Actions puis relancez le workflow pour activer la synchro Internet)."
+              echo "**Firebase Cloud Internet Sync (Casaceram):** Inactive (ajoutez le secret \`GOOGLE_SERVICES_JSON\` dans GitHub Settings → Secrets → Actions puis relancez le workflow pour activer la synchro Internet)."
             fi
             echo ""
-            echo "Or open **Releases → latest → Assets → Casaceram.apk** in your GitHub repository."
+            echo "Or open **Releases → latest → Assets** in your GitHub repository."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload APK artifact backup
+      - name: Upload APK artifact backups
         uses: actions/upload-artifact@v4
         with:
-          name: Casaceram_APK
-          path: Casaceram.apk
+          name: Casaceram_Android_APKs
+          path: |
+            Casaceram.apk
+            Casaceram-Fournisseurs.apk
