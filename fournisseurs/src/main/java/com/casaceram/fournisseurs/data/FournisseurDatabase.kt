@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "suppliers")
@@ -18,6 +20,10 @@ data class SupplierEntity(
     val nom: String,
     val contact: String,
     val tel: String,
+    val contact2: String = "",
+    val tel2: String = "",
+    val contact3: String = "",
+    val tel3: String = "",
     val adresse: String,
     val usineRepresentee: String,
     val soldeDette: Double,
@@ -33,6 +39,7 @@ data class SupplierMovementEntity(
     val montant: Double,
     val motif: String,
     val pieceJointeRef: String?,
+    val photoPath: String? = null,
     val auteur: String
 )
 
@@ -41,6 +48,10 @@ fun Supplier.toEntity() = SupplierEntity(
     nom = nom,
     contact = contact,
     tel = tel,
+    contact2 = contact2,
+    tel2 = tel2,
+    contact3 = contact3,
+    tel3 = tel3,
     adresse = adresse,
     usineRepresentee = usineRepresentee,
     soldeDette = soldeDette,
@@ -52,6 +63,10 @@ fun SupplierEntity.toModel() = Supplier(
     nom = nom,
     contact = contact,
     tel = tel,
+    contact2 = contact2,
+    tel2 = tel2,
+    contact3 = contact3,
+    tel3 = tel3,
     adresse = adresse,
     usineRepresentee = usineRepresentee,
     soldeDette = soldeDette,
@@ -66,6 +81,7 @@ fun SupplierMovement.toEntity() = SupplierMovementEntity(
     montant = montant,
     motif = motif,
     pieceJointeRef = pieceJointeRef,
+    photoPath = photoPath,
     auteur = auteur
 )
 
@@ -77,6 +93,7 @@ fun SupplierMovementEntity.toModel() = SupplierMovement(
     montant = montant,
     motif = motif,
     pieceJointeRef = pieceJointeRef,
+    photoPath = photoPath,
     auteur = auteur
 )
 
@@ -130,7 +147,7 @@ interface FournisseurDao {
 
 @Database(
     entities = [SupplierEntity::class, SupplierMovementEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class FournisseurDatabase : RoomDatabase() {
@@ -140,13 +157,27 @@ abstract class FournisseurDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: FournisseurDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE suppliers ADD COLUMN contact2 TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE suppliers ADD COLUMN tel2 TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE suppliers ADD COLUMN contact3 TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE suppliers ADD COLUMN tel3 TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE supplier_movements ADD COLUMN photoPath TEXT")
+            }
+        }
+
         fun getInstance(context: Context): FournisseurDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     FournisseurDatabase::class.java,
                     "fournisseurs_private.db"
-                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

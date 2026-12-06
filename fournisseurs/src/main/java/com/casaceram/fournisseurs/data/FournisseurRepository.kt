@@ -1,6 +1,7 @@
 package com.casaceram.fournisseurs.data
 
 import android.content.Context
+import android.net.Uri
 import androidx.room.withTransaction
 import com.casaceram.fournisseurs.util.SupplierDocuments
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +78,10 @@ object FournisseurLedgerEngine {
                 put("nom", s.nom)
                 put("contact", s.contact)
                 put("tel", s.tel)
+                put("contact2", s.contact2)
+                put("tel2", s.tel2)
+                put("contact3", s.contact3)
+                put("tel3", s.tel3)
                 put("adresse", s.adresse)
                 put("usineRepresentee", s.usineRepresentee)
                 put("soldeDette", s.soldeDette)
@@ -95,6 +100,7 @@ object FournisseurLedgerEngine {
                 put("montant", m.montant)
                 put("motif", m.motif)
                 put("pieceJointeRef", m.pieceJointeRef ?: "")
+                put("photoPath", m.photoPath ?: "")
                 put("auteur", m.auteur)
             })
         }
@@ -116,15 +122,20 @@ object FournisseurLedgerEngine {
         for (i in 0 until supArr.length()) {
             val o = supArr.optJSONObject(i) ?: continue
             val id = o.optString("id").trim().ifBlank { "f_${UUID.randomUUID().toString().take(8)}" }
-            val nom = o.optString("nom").trim()
+            val factory = o.optString("usineRepresentee", "").trim()
+            val nom = o.optString("nom").trim().ifBlank { factory }
             if (nom.isBlank()) continue
             suppliers += Supplier(
                 id = id,
                 nom = nom,
                 contact = o.optString("contact", "").trim(),
                 tel = o.optString("tel", "").trim(),
+                contact2 = o.optString("contact2", "").trim(),
+                tel2 = o.optString("tel2", "").trim(),
+                contact3 = o.optString("contact3", "").trim(),
+                tel3 = o.optString("tel3", "").trim(),
                 adresse = o.optString("adresse", "").trim(),
-                usineRepresentee = o.optString("usineRepresentee", "").trim(),
+                usineRepresentee = factory.ifBlank { nom },
                 soldeDette = round2(o.optDouble("soldeDette", 0.0)),
                 totalAchats = round2(o.optDouble("totalAchats", 0.0))
             )
@@ -150,6 +161,7 @@ object FournisseurLedgerEngine {
                 montant = amount,
                 motif = o.optString("motif", if (normType == "versement") "Versement" else "Chargement").trim(),
                 pieceJointeRef = o.optString("pieceJointeRef", "").trim().takeIf { it.isNotBlank() },
+                photoPath = o.optString("photoPath", "").trim().takeIf { it.isNotBlank() },
                 auteur = o.optString("auteur", "Gérant").trim().ifBlank { "Gérant" }
             )
         }
@@ -265,11 +277,13 @@ class FournisseurRepository(private val context: Context) {
         amount: Double,
         motif: String,
         blRef: String?,
-        paidNow: Double = 0.0
+        paidNow: Double = 0.0,
+        photoUri: Uri? = null
     ): SupplierOperationReceipt? = withContext(Dispatchers.IO) {
         if (amount <= 0.0) return@withContext null
         val safePaid = round2(paidNow.coerceAtLeast(0.0))
         val cleanNote = motif.trim().ifBlank { "Chargement marchandise" }
+        val savedPhotoPath = photoUri?.let { SupplierDocuments.persistChargementPhoto(context, it) }
         var updatedSup: Supplier? = null
         var mov: SupplierMovement? = null
         var ancienSolde = 0.0
@@ -289,6 +303,7 @@ class FournisseurRepository(private val context: Context) {
                 montant = round2(amount),
                 motif = cleanNote,
                 pieceJointeRef = blRef?.trim()?.takeIf { it.isNotBlank() },
+                photoPath = savedPhotoPath,
                 auteur = "Gérant"
             )
             dao.upsertMovement(achatMov.toEntity())
@@ -323,13 +338,24 @@ class FournisseurRepository(private val context: Context) {
     }
 
     suspend fun deleteMovement(movementId: String) = withContext(Dispatchers.IO) {
+        var deletedPhotoPath: String? = null
         db.withTransaction {
             val mv = dao.getMovementById(movementId)?.toModel() ?: return@withTransaction
+            deletedPhotoPath = mv.photoPath
             val sup = dao.getSupplierById(mv.supplierId)?.toModel()
             dao.deleteMovementById(movementId)
             if (sup != null) {
                 val recalculated = FournisseurLedgerEngine.applyMovementRemoval(sup, mv)
                 dao.upsertSupplier(recalculated.toEntity())
+            }
+        }
+        deletedPhotoPath?.let { path ->
+            runCatching {
+                val f = File(path)
+                val photosDir = SupplierDocuments.chargementPhotosDir(context)
+                if (f.exists() && f.canonicalPath.startsWith(photosDir.canonicalPath)) {
+                    f.delete()
+                }
             }
         }
     }
@@ -354,15 +380,17 @@ class FournisseurRepository(private val context: Context) {
         val base = SupplierOperationReceipt(
             id = movement.id,
             supplierId = supplier.id,
-            supplierName = supplier.nom,
+            supplierName = supplier.displayTitle(),
             usine = supplier.usineRepresentee,
-            supplierTel = supplier.tel,
+            supplierTel = supplier.primaryPhone(),
+            supplierPhones = supplier.allPhones(),
             date = movement.date,
             type = if (isVers) "versement" else "chargement",
             montant = movement.montant,
             paidNow = 0.0,
             note = movement.motif,
             blRef = movement.pieceJointeRef,
+            facturePhotoPath = movement.photoPath,
             ancienSolde = ancien,
             nouveauSolde = balanceAfter,
             auteur = movement.auteur
@@ -419,15 +447,17 @@ class FournisseurRepository(private val context: Context) {
         val base = SupplierOperationReceipt(
             id = movement.id,
             supplierId = supplier.id,
-            supplierName = supplier.nom,
+            supplierName = supplier.displayTitle(),
             usine = supplier.usineRepresentee,
-            supplierTel = supplier.tel,
+            supplierTel = supplier.primaryPhone(),
+            supplierPhones = supplier.allPhones(),
             date = movement.date,
             type = type,
             montant = montant,
             paidNow = paidNow,
             note = movement.motif,
             blRef = movement.pieceJointeRef,
+            facturePhotoPath = movement.photoPath,
             ancienSolde = ancienSolde,
             nouveauSolde = supplier.soldeDette,
             auteur = movement.auteur,

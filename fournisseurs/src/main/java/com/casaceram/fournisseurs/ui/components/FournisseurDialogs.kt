@@ -1,5 +1,6 @@
 package com.casaceram.fournisseurs.ui.components
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -22,9 +23,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -39,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -100,7 +104,7 @@ fun SupplierMoveDialog(
     isChargement: Boolean,
     accentColor: Color,
     onDismiss: () -> Unit,
-    onConfirm: (amount: Double, motif: String, blRef: String?, paidNow: Double) -> Unit
+    onConfirm: (amount: Double, motif: String, blRef: String?, paidNow: Double, photoUri: Uri?) -> Unit
 ) {
     BackHandler { onDismiss() }
     var amtStr by remember { mutableStateOf("0") }
@@ -108,6 +112,7 @@ fun SupplierMoveDialog(
     var editingPaid by remember { mutableStateOf(false) }
     var motif by remember { mutableStateOf(defaultMotif) }
     var blRef by remember { mutableStateOf("") }
+    var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var showKeypad by remember { mutableStateOf(true) }
     var isPristine by remember { mutableStateOf(true) }
 
@@ -200,10 +205,18 @@ fun SupplierMoveDialog(
                 ClearableTextField(
                     value = blRef,
                     onValueChange = { blRef = it },
-                    label = { Text("N° BL / Bon (optionnel)") },
+                    label = { Text("N° Facture / Bon de livraison (optionnel)") },
                     onFocusGained = { showKeypad = false },
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (isChargement) {
+                    FacturePhotoAttachCard(
+                        selectedUri = selectedPhotoUri,
+                        onPhotoSelected = { selectedPhotoUri = it },
+                        onInteractStart = { showKeypad = false }
+                    )
+                }
 
                 AnimatedVisibility(visible = showKeypad, enter = expandVertically(), exit = shrinkVertically()) {
                     AmountNumericKeypad(
@@ -224,7 +237,13 @@ fun SupplierMoveDialog(
                 Button(
                     onClick = {
                         if (amtVal > 0.0) {
-                            onConfirm(amtVal, motif.ifBlank { defaultMotif }, blRef.trim().takeIf { it.isNotBlank() }, paidVal)
+                            onConfirm(
+                                amtVal,
+                                motif.ifBlank { defaultMotif },
+                                blRef.trim().takeIf { it.isNotBlank() },
+                                paidVal,
+                                if (isChargement) selectedPhotoUri else null
+                            )
                         }
                     },
                     enabled = amtVal > 0.0,
@@ -250,16 +269,38 @@ fun SupplierEditorDialog(
     onSave: (Supplier) -> Unit
 ) {
     BackHandler { onDismiss() }
-    var nom by remember(editTarget?.id) { mutableStateOf(editTarget?.nom ?: "") }
-    var usine by remember(editTarget?.id) { mutableStateOf(editTarget?.usineRepresentee ?: "") }
-    var contact by remember(editTarget?.id) { mutableStateOf(editTarget?.contact ?: "") }
-    var tel by remember(editTarget?.id) { mutableStateOf(editTarget?.tel ?: "") }
+    var usine by remember(editTarget?.id) {
+        mutableStateOf(editTarget?.usineRepresentee?.ifBlank { editTarget.nom } ?: "")
+    }
+    var nom by remember(editTarget?.id) {
+        val sub = editTarget?.displaySubtitle() ?: ""
+        mutableStateOf(sub)
+    }
+    var contact1 by remember(editTarget?.id) { mutableStateOf(editTarget?.contact ?: "") }
+    var tel1 by remember(editTarget?.id) { mutableStateOf(editTarget?.tel ?: "") }
+    var contact2 by remember(editTarget?.id) { mutableStateOf(editTarget?.contact2 ?: "") }
+    var tel2 by remember(editTarget?.id) { mutableStateOf(editTarget?.tel2 ?: "") }
+    var contact3 by remember(editTarget?.id) { mutableStateOf(editTarget?.contact3 ?: "") }
+    var tel3 by remember(editTarget?.id) { mutableStateOf(editTarget?.tel3 ?: "") }
+
+    val initialVisiblePhones = remember(editTarget?.id) {
+        when {
+            editTarget == null -> 1
+            editTarget.tel3.isNotBlank() || editTarget.contact3.isNotBlank() -> 3
+            editTarget.tel2.isNotBlank() || editTarget.contact2.isNotBlank() -> 2
+            else -> 1
+        }
+    }
+    var visiblePhoneSlots by remember(editTarget?.id) { mutableIntStateOf(initialVisiblePhones) }
+
     var soldeInitStr by remember(editTarget?.id) { mutableStateOf("0") }
     var isAvanceInit by remember(editTarget?.id) { mutableStateOf(false) }
 
+    val canSave = usine.isNotBlank() || nom.isNotBlank()
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth().widthIn(max = 500.dp).padding(14.dp),
+            modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp).padding(14.dp),
             shape = RoundedCornerShape(22.dp),
             color = Slate900,
             border = BorderStroke(1.5.dp, Slate700)
@@ -289,16 +330,86 @@ fun SupplierEditorDialog(
                         ) { Text("FERMER", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black) }
                     }
                 }
-                ClearableTextField(value = nom, onValueChange = { nom = it }, label = { Text("Nom / Raison sociale *") }, modifier = Modifier.fillMaxWidth())
-                ClearableTextField(value = usine, onValueChange = { usine = it }, label = { Text("Usine / Marque représentée") }, modifier = Modifier.fillMaxWidth())
-                ClearableTextField(value = contact, onValueChange = { contact = it }, label = { Text("Contact (optionnel)") }, modifier = Modifier.fillMaxWidth())
+
                 ClearableTextField(
-                    value = tel,
-                    onValueChange = { tel = it },
-                    label = { Text("Téléphone / WhatsApp") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    value = usine,
+                    onValueChange = { usine = it },
+                    label = { Text("Nom de l'usine * (ex: BATI, NOVA, BCRAM)") },
+                    modifier = Modifier.fillMaxWidth().testTag("supplier_factory_input")
+                )
+                ClearableTextField(
+                    value = nom,
+                    onValueChange = { nom = it },
+                    label = { Text("Société / Dépôt (optionnel)") },
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // Up to 3 phone numbers section
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Slate950,
+                    border = BorderStroke(1.dp, Slate800)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Contacts & Téléphones ($visiblePhoneSlots / 3)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Cyan300,
+                                fontWeight = FontWeight.Black
+                            )
+                            if (visiblePhoneSlots < 3) {
+                                OutlinedButton(
+                                    onClick = { visiblePhoneSlots = (visiblePhoneSlots + 1).coerceAtMost(3) },
+                                    modifier = Modifier.height(34.dp).testTag("add_phone_slot_btn"),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, BannerGold),
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, tint = BannerGold, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text("N° ${visiblePhoneSlots + 1}", color = BannerGold, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black)
+                                }
+                            }
+                        }
+
+                        PhoneSlotInputs(
+                            slotNumber = 1,
+                            personLabel = contact1,
+                            onPersonLabelChange = { contact1 = it },
+                            phoneValue = tel1,
+                            onPhoneValueChange = { tel1 = it }
+                        )
+
+                        if (visiblePhoneSlots >= 2) {
+                            PhoneSlotInputs(
+                                slotNumber = 2,
+                                personLabel = contact2,
+                                onPersonLabelChange = { contact2 = it },
+                                phoneValue = tel2,
+                                onPhoneValueChange = { tel2 = it }
+                            )
+                        }
+
+                        if (visiblePhoneSlots >= 3) {
+                            PhoneSlotInputs(
+                                slotNumber = 3,
+                                personLabel = contact3,
+                                onPersonLabelChange = { contact3 = it },
+                                phoneValue = tel3,
+                                onPhoneValueChange = { tel3 = it }
+                            )
+                        }
+                    }
+                }
+
                 if (editTarget == null) {
                     ClearableTextField(
                         value = soldeInitStr,
@@ -330,26 +441,37 @@ fun SupplierEditorDialog(
                         ) { Text("Avance (Pour moi)", fontWeight = FontWeight.Black) }
                     }
                 }
+
                 Button(
                     onClick = {
-                        if (nom.isNotBlank()) {
+                        if (canSave) {
+                            val cleanFactory = usine.trim().ifBlank { nom.trim() }
+                            val cleanNom = nom.trim().ifBlank { cleanFactory }
                             val initAmt = soldeInitStr.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
                             val signedInit = if (isAvanceInit) -initAmt else initAmt
                             val result = if (editTarget != null) {
                                 editTarget.copy(
-                                    nom = nom.trim(),
-                                    usineRepresentee = usine.trim().ifBlank { "USINE" },
-                                    contact = contact.trim(),
-                                    tel = tel.trim()
+                                    nom = cleanNom,
+                                    usineRepresentee = cleanFactory,
+                                    contact = contact1.trim(),
+                                    tel = tel1.trim(),
+                                    contact2 = contact2.trim(),
+                                    tel2 = tel2.trim(),
+                                    contact3 = contact3.trim(),
+                                    tel3 = tel3.trim()
                                 )
                             } else {
                                 Supplier(
                                     id = "f_${UUID.randomUUID().toString().take(8)}",
-                                    nom = nom.trim(),
-                                    contact = contact.trim(),
-                                    tel = tel.trim(),
+                                    nom = cleanNom,
+                                    contact = contact1.trim(),
+                                    tel = tel1.trim(),
+                                    contact2 = contact2.trim(),
+                                    tel2 = tel2.trim(),
+                                    contact3 = contact3.trim(),
+                                    tel3 = tel3.trim(),
                                     adresse = "",
-                                    usineRepresentee = usine.trim().ifBlank { "USINE" },
+                                    usineRepresentee = cleanFactory,
                                     soldeDette = round2(signedInit),
                                     totalAchats = if (!isAvanceInit) round2(initAmt) else 0.0
                                 )
@@ -357,12 +479,40 @@ fun SupplierEditorDialog(
                             onSave(result)
                         }
                     },
-                    enabled = nom.isNotBlank(),
+                    enabled = canSave,
                     modifier = Modifier.fillMaxWidth().height(50.dp).testTag("save_supplier_btn"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = OnDark)
                 ) { Text(if (editTarget != null) "Enregistrer Modifications" else "Créer Fournisseur", fontWeight = FontWeight.Black) }
             }
+        }
+    }
+}
+
+@Composable
+private fun PhoneSlotInputs(
+    slotNumber: Int,
+    personLabel: String,
+    onPersonLabelChange: (String) -> Unit,
+    phoneValue: String,
+    onPhoneValueChange: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ClearableTextField(
+                value = phoneValue,
+                onValueChange = onPhoneValueChange,
+                label = { Text("Téléphone $slotNumber") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                modifier = Modifier.weight(1.15f).testTag("supplier_phone_${slotNumber}_input")
+            )
+            ClearableTextField(
+                value = personLabel,
+                onValueChange = onPersonLabelChange,
+                label = { Text("Personne $slotNumber") },
+                placeholder = { Text("Ex: Commercial") },
+                modifier = Modifier.weight(0.95f)
+            )
         }
     }
 }
@@ -377,11 +527,15 @@ fun SupplierHistoryDialog(
     onDeleteSupplier: () -> Unit,
     onDeleteMovement: (String) -> Unit,
     onDownloadPdf: () -> Unit,
-    onShareMovementPng: (SupplierMovement, Double, Boolean) -> Unit
+    onShareMovementPng: (SupplierMovement, Double, String?) -> Unit
 ) {
     BackHandler { onDismiss() }
     val context = LocalContext.current
     var pendingDeleteMov by remember { mutableStateOf<SupplierMovement?>(null) }
+    var viewingPhotoMov by remember { mutableStateOf<SupplierMovement?>(null) }
+    var pendingShareMov by remember { mutableStateOf<Pair<SupplierMovement, Double>?>(null) }
+
+    val phones = remember(supplier) { supplier.allPhones() }
     val ledger = remember(supplier, movements) { computeRunningLedger(supplier, movements).reversed() }
     val totalCharg = remember(ledger, supplier) {
         ledger.filter { it.movement.type != "versement" }.sumOf { it.movement.montant }.coerceAtLeast(supplier.totalAchats)
@@ -403,8 +557,22 @@ fun SupplierHistoryDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(supplier.nom, style = MaterialTheme.typography.titleMedium, color = OnDark, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(supplier.usineRepresentee.ifBlank { "Fournisseur" }, style = MaterialTheme.typography.labelSmall, color = Purple300)
+                            Text(
+                                text = supplier.displayTitle(),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = BannerGold,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val sub = supplier.displaySubtitle()
+                            Text(
+                                text = if (sub.isNotBlank()) "Usine • $sub" else "Usine / Fournisseur",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Purple300,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = onEdit, modifier = Modifier.size(38.dp)) {
@@ -424,6 +592,7 @@ fun SupplierHistoryDialog(
                     }
                 }
 
+                // Balance summary
                 Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -439,96 +608,137 @@ fun SupplierHistoryDialog(
                     }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(
-                        onClick = onDownloadPdf,
-                        modifier = Modifier.weight(1f).height(42.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
-                        contentPadding = PaddingValues(horizontal = 8.dp)
-                    ) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("PDF Relevé", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black)
-                    }
-                    if (supplier.tel.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = { SupplierDocuments.dialPhone(context, supplier.tel) },
-                            modifier = Modifier.height(42.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.2.dp, Cyan400),
-                            contentPadding = PaddingValues(horizontal = 10.dp)
-                        ) {
-                            Icon(Icons.Default.Call, contentDescription = "Appeler", tint = Cyan400, modifier = Modifier.size(16.dp))
+                // Contacts & Phones Card (1 to 3 contacts with Call + WhatsApp per person)
+                if (phones.isNotEmpty()) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            phones.forEach { entry ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(entry.label, style = MaterialTheme.typography.labelSmall, color = Cyan300, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(entry.number, style = MaterialTheme.typography.bodySmall, color = Slate100, fontWeight = FontWeight.Black)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        OutlinedButton(
+                                            onClick = { SupplierDocuments.dialPhone(context, entry.number) },
+                                            modifier = Modifier.height(34.dp),
+                                            shape = RoundedCornerShape(9.dp),
+                                            border = BorderStroke(1.dp, Cyan400),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Icon(Icons.Default.Call, contentDescription = "Appeler ${entry.label}", tint = Cyan400, modifier = Modifier.size(15.dp))
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                SupplierDocuments.openWhatsAppText(
+                                                    context,
+                                                    entry.number,
+                                                    "Salam ${entry.label} (${supplier.displayTitle()}), ${settings.companyName}. Solde actuel : ${formatSignedBalance(supplier.soldeDette)}."
+                                                )
+                                            },
+                                            modifier = Modifier.height(34.dp),
+                                            shape = RoundedCornerShape(9.dp),
+                                            border = BorderStroke(1.dp, Emerald500),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Text("WhatsApp", color = Emerald300, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black)
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        OutlinedButton(
-                            onClick = {
-                                SupplierDocuments.openWhatsAppText(
-                                    context,
-                                    supplier.tel,
-                                    "Salam ${supplier.nom}, ${settings.companyName}. Solde actuel : ${formatSignedBalance(supplier.soldeDette)}."
-                                )
-                            },
-                            modifier = Modifier.weight(0.9f).height(42.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.2.dp, Emerald500),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Text("WhatsApp", color = Emerald300, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black)
-                        }
                     }
+                }
+
+                Button(
+                    onClick = onDownloadPdf,
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = OnGold),
+                    contentPadding = PaddingValues(horizontal = 8.dp)
+                ) {
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Télécharger / Partager PDF Relevé", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black)
                 }
 
                 if (ledger.isEmpty()) {
                     Text("Aucun mouvement enregistré pour ce fournisseur.", color = Slate400, style = MaterialTheme.typography.bodyMedium)
                 } else {
                     Column(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp).verticalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ledger.forEach { entry ->
                             val m = entry.movement
                             val isVers = m.type == "versement"
+                            val hasPhoto = !m.photoPath.isNullOrBlank() && File(m.photoPath).exists()
                             val afterLabel = when {
                                 entry.balanceAfter > 0.01 -> "-${formatDa(entry.balanceAfter)}"
                                 entry.balanceAfter < -0.01 -> "+${formatDa(abs(entry.balanceAfter))}"
                                 else -> "0 DA"
                             }
                             Surface(shape = RoundedCornerShape(12.dp), color = Slate950, border = BorderStroke(1.dp, Slate800)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(m.motif, style = MaterialTheme.typography.bodySmall, color = Slate100, fontWeight = FontWeight.SemiBold)
-                                        val refPart = m.pieceJointeRef?.takeIf { it.isNotBlank() }?.let { " • BL: $it" } ?: ""
-                                        Text("${formatShortDate(m.date)}$refPart", style = MaterialTheme.typography.labelSmall, color = Slate400)
-                                    }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = (if (isVers) "+" else "-") + formatDa(m.montant),
-                                            style = NumericTextStyle.copy(fontSize = 13.5.sp),
-                                            color = if (isVers) Emerald400 else Rose400
-                                        )
-                                        Text(
-                                            text = "Solde: $afterLabel",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (entry.balanceAfter > 0.01) Rose400 else Emerald300,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onShareMovementPng(m, entry.balanceAfter, supplier.tel.isNotBlank()) },
-                                        modifier = Modifier.size(34.dp)
+                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Default.Share, contentDescription = "Partager reçu PNG", tint = Cyan400, modifier = Modifier.size(16.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(m.motif, style = MaterialTheme.typography.bodySmall, color = Slate100, fontWeight = FontWeight.SemiBold)
+                                            val refPart = m.pieceJointeRef?.takeIf { it.isNotBlank() }?.let { " • BL: $it" } ?: ""
+                                            Text("${formatShortDate(m.date)}$refPart", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = (if (isVers) "+" else "-") + formatDa(m.montant),
+                                                style = NumericTextStyle.copy(fontSize = 13.5.sp),
+                                                color = if (isVers) Emerald400 else Rose400
+                                            )
+                                            Text(
+                                                text = "Solde: $afterLabel",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (entry.balanceAfter > 0.01) Rose400 else Emerald300,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (phones.size > 1) {
+                                                    pendingShareMov = m to entry.balanceAfter
+                                                } else {
+                                                    onShareMovementPng(m, entry.balanceAfter, phones.firstOrNull()?.number)
+                                                }
+                                            },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.Default.Share, contentDescription = "Partager reçu PNG", tint = Cyan400, modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(
+                                            onClick = { pendingDeleteMov = m },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Supprimer mouvement", tint = Rose400, modifier = Modifier.size(16.dp))
+                                        }
                                     }
-                                    IconButton(
-                                        onClick = { pendingDeleteMov = m },
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Supprimer mouvement", tint = Rose400, modifier = Modifier.size(16.dp))
+
+                                    if (hasPhoto) {
+                                        OutlinedButton(
+                                            onClick = { viewingPhotoMov = m },
+                                            modifier = Modifier.fillMaxWidth().height(34.dp),
+                                            shape = RoundedCornerShape(9.dp),
+                                            border = BorderStroke(1.dp, BannerGold.copy(alpha = 0.75f)),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Icon(Icons.Default.Image, contentDescription = null, tint = BannerGold, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text("Voir Photo Facture / BL", color = BannerGold, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black)
+                                        }
                                     }
                                 }
                             }
@@ -539,6 +749,31 @@ fun SupplierHistoryDialog(
         }
     }
 
+    viewingPhotoMov?.let { mv ->
+        mv.photoPath?.let { path ->
+            FacturePhotoFileViewerDialog(
+                title = "Facture / BL — ${supplier.displayTitle()}",
+                subtitle = buildString {
+                    append(formatShortDate(mv.date))
+                    mv.pieceJointeRef?.takeIf { it.isNotBlank() }?.let { append(" • BL: $it") }
+                    append(" • ${formatDa(mv.montant)}")
+                },
+                filePath = path,
+                onDismiss = { viewingPhotoMov = null }
+            )
+        }
+    }
+
+    pendingShareMov?.let { (mv, balAfter) ->
+        PhonePickerSheetDialog(
+            title = "Envoyer Reçu PNG à...",
+            phones = phones,
+            ownerFallbackPhone = settings.ownerWhatsAppPhone,
+            onPickPhone = { picked -> onShareMovementPng(mv, balAfter, picked) },
+            onDismiss = { pendingShareMov = null }
+        )
+    }
+
     pendingDeleteMov?.let { mv ->
         AlertDialog(
             onDismissRequest = { pendingDeleteMov = null },
@@ -546,7 +781,7 @@ fun SupplierHistoryDialog(
             titleContentColor = OnDark,
             textContentColor = Slate200,
             title = { Text("Supprimer ce mouvement ?", fontWeight = FontWeight.Black) },
-            text = { Text("Le solde de ${supplier.nom} sera automatiquement recalculé après suppression de ${formatDa(mv.montant)}.") },
+            text = { Text("Le solde de ${supplier.displayTitle()} sera automatiquement recalculé après suppression de ${formatDa(mv.montant)}.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -573,6 +808,9 @@ fun SupplierReceiptDialog(
     BackHandler { onDismiss() }
     val context = LocalContext.current
     val isVers = receipt.type == "versement"
+    var showPhotoViewer by remember { mutableStateOf(false) }
+    var showPhonePicker by remember { mutableStateOf(false) }
+    val hasFacturePhoto = !receipt.facturePhotoPath.isNullOrBlank() && File(receipt.facturePhotoPath).exists()
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -633,13 +871,30 @@ fun SupplierReceiptDialog(
                     }
                 }
 
+                if (hasFacturePhoto) {
+                    OutlinedButton(
+                        onClick = { showPhotoViewer = true },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.3.dp, Cyan400)
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = null, tint = Cyan300, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Voir / Partager Photo Facture / BL", color = Cyan300, fontWeight = FontWeight.Black)
+                    }
+                }
+
                 if (!receipt.receiptPngPath.isNullOrBlank()) {
                     val pngFile = remember(receipt.receiptPngPath) { File(receipt.receiptPngPath) }
                     Button(
                         onClick = {
                             if (pngFile.exists()) {
-                                val targetPhone = receipt.supplierTel.ifBlank { settings.ownerWhatsAppPhone }
-                                SupplierDocuments.shareReceiptPngToWhatsApp(context, pngFile, targetPhone, receipt)
+                                if (receipt.supplierPhones.size > 1) {
+                                    showPhonePicker = true
+                                } else {
+                                    val targetPhone = receipt.supplierTel.ifBlank { settings.ownerWhatsAppPhone }
+                                    SupplierDocuments.shareReceiptPngToWhatsApp(context, pngFile, targetPhone, receipt)
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -649,7 +904,11 @@ fun SupplierReceiptDialog(
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (receipt.supplierTel.isNotBlank()) "Envoyer Reçu PNG au Fournisseur" else "Envoyer Reçu PNG WhatsApp",
+                            text = when {
+                                receipt.supplierPhones.size > 1 -> "Envoyer Reçu PNG (Choisir Contact)"
+                                receipt.supplierTel.isNotBlank() -> "Envoyer Reçu PNG au Fournisseur"
+                                else -> "Envoyer Reçu PNG WhatsApp"
+                            },
                             fontWeight = FontWeight.Black
                         )
                     }
@@ -674,5 +933,29 @@ fun SupplierReceiptDialog(
                 }
             }
         }
+    }
+
+    if (showPhotoViewer && !receipt.facturePhotoPath.isNullOrBlank()) {
+        FacturePhotoFileViewerDialog(
+            title = "Facture / BL — ${receipt.supplierName}",
+            subtitle = "${formatShortDate(receipt.date)} • ${formatDa(receipt.montant)}",
+            filePath = receipt.facturePhotoPath,
+            onDismiss = { showPhotoViewer = false }
+        )
+    }
+
+    if (showPhonePicker && !receipt.receiptPngPath.isNullOrBlank()) {
+        val pngFile = File(receipt.receiptPngPath)
+        PhonePickerSheetDialog(
+            title = "Envoyer Reçu PNG à...",
+            phones = receipt.supplierPhones,
+            ownerFallbackPhone = settings.ownerWhatsAppPhone,
+            onPickPhone = { picked ->
+                if (pngFile.exists()) {
+                    SupplierDocuments.shareReceiptPngToWhatsApp(context, pngFile, picked, receipt)
+                }
+            },
+            onDismiss = { showPhonePicker = false }
+        )
     }
 }

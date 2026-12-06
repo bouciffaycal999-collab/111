@@ -107,9 +107,16 @@ class FournisseursViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun recordChargement(supplierId: String, amount: Double, motif: String, blRef: String?, paidNow: Double) {
+    fun recordChargement(
+        supplierId: String,
+        amount: Double,
+        motif: String,
+        blRef: String?,
+        paidNow: Double,
+        photoUri: Uri? = null
+    ) {
         viewModelScope.launch {
-            val receipt = repository.recordChargement(supplierId, amount, motif, blRef, paidNow)
+            val receipt = repository.recordChargement(supplierId, amount, motif, blRef, paidNow, photoUri)
             if (receipt != null) {
                 _lastReceipt.value = receipt
             } else {
@@ -133,7 +140,7 @@ class FournisseursViewModel(application: Application) : AndroidViewModel(applica
         supplier: Supplier,
         movement: SupplierMovement,
         balanceAfter: Double,
-        sendToSupplierPhone: Boolean
+        targetPhone: String? = null
     ) {
         viewModelScope.launch {
             val receipt = repository.regenerateReceiptPngForMovement(supplier, movement, balanceAfter)
@@ -141,11 +148,8 @@ class FournisseursViewModel(application: Application) : AndroidViewModel(applica
             if (!path.isNullOrBlank()) {
                 val f = File(path)
                 if (f.exists()) {
-                    val phone = if (sendToSupplierPhone && supplier.tel.isNotBlank()) {
-                        supplier.tel
-                    } else {
-                        settings.value.ownerWhatsAppPhone
-                    }
+                    val phone = targetPhone?.takeIf { it.isNotBlank() }
+                        ?: supplier.primaryPhone().ifBlank { settings.value.ownerWhatsAppPhone }
                     SupplierDocuments.shareReceiptPngToWhatsApp(getApplication(), f, phone, receipt)
                 }
             }

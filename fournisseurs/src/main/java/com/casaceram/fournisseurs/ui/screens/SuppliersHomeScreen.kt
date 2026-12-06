@@ -1,5 +1,6 @@
 package com.casaceram.fournisseurs.ui.screens
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -107,11 +108,11 @@ fun SuppliersHomeScreen(
     onSaveSupplier: (Supplier) -> Unit,
     onDeleteSupplier: (String) -> Unit,
     onRecordVersement: (String, Double, String, String?) -> Unit,
-    onRecordChargement: (String, Double, String, String?, Double) -> Unit,
+    onRecordChargement: (String, Double, String, String?, Double, Uri?) -> Unit,
     onDeleteMovement: (String) -> Unit,
     onDismissReceipt: () -> Unit,
     onDownloadPdf: (String?) -> Unit,
-    onShareExistingMovementPng: (Supplier, SupplierMovement, Double, Boolean) -> Unit
+    onShareExistingMovementPng: (Supplier, SupplierMovement, Double, String?) -> Unit
 ) {
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
@@ -155,7 +156,12 @@ fun SuppliersHomeScreen(
             val matchQ = q.isEmpty() ||
                 s.nom.lowercase().contains(q) ||
                 s.usineRepresentee.lowercase().contains(q) ||
-                s.tel.contains(q)
+                s.contact.lowercase().contains(q) ||
+                s.contact2.lowercase().contains(q) ||
+                s.contact3.lowercase().contains(q) ||
+                s.tel.contains(q) ||
+                s.tel2.contains(q) ||
+                s.tel3.contains(q)
             val matchF = when (filter) {
                 SupplierFilter.ALL -> true
                 SupplierFilter.DEBT -> s.soldeDette > 0.01
@@ -340,6 +346,7 @@ fun SuppliersHomeScreen(
                             )
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val phoneCount = s.allPhones().size
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -347,7 +354,7 @@ fun SuppliersHomeScreen(
                                 ) {
                                     Surface(shape = RoundedCornerShape(6.dp), color = Purple950) {
                                         Text(
-                                            text = s.usineRepresentee.ifBlank { "USINE" },
+                                            text = if (phoneCount > 0) "USINE • $phoneCount tél." else "USINE",
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                             color = Purple300,
                                             fontWeight = FontWeight.Black,
@@ -362,13 +369,23 @@ fun SuppliersHomeScreen(
                                 }
 
                                 Text(
-                                    text = s.nom,
+                                    text = s.displayTitle(),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = Slate100,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val subtitle = s.displaySubtitle()
+                                if (subtitle.isNotBlank()) {
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        color = Cyan300,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
 
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
@@ -425,13 +442,13 @@ fun SuppliersHomeScreen(
 
     versementTarget?.let { sup ->
         SupplierMoveDialog(
-            title = "Versement à ${sup.nom}",
+            title = "Versement à ${sup.displayTitle()}",
             defaultMotif = "Versement fournisseur",
             currentBalance = sup.soldeDette,
             isChargement = false,
             accentColor = Emerald500,
             onDismiss = { versementTarget = null },
-            onConfirm = { amt, motif, blRef, _ ->
+            onConfirm = { amt, motif, blRef, _, _ ->
                 onRecordVersement(sup.id, amt, motif, blRef)
                 versementTarget = null
             }
@@ -440,14 +457,14 @@ fun SuppliersHomeScreen(
 
     chargementTarget?.let { sup ->
         SupplierMoveDialog(
-            title = "Chargement — ${sup.nom}",
+            title = "Chargement — ${sup.displayTitle()}",
             defaultMotif = "Arrivée chargement marchandise",
             currentBalance = sup.soldeDette,
             isChargement = true,
             accentColor = Rose500,
             onDismiss = { chargementTarget = null },
-            onConfirm = { amt, motif, blRef, paidNow ->
-                onRecordChargement(sup.id, amt, motif, blRef, paidNow)
+            onConfirm = { amt, motif, blRef, paidNow, photoUri ->
+                onRecordChargement(sup.id, amt, motif, blRef, paidNow, photoUri)
                 chargementTarget = null
             }
         )
@@ -472,8 +489,8 @@ fun SuppliersHomeScreen(
             },
             onDeleteMovement = onDeleteMovement,
             onDownloadPdf = { onDownloadPdf(sup.id) },
-            onShareMovementPng = { mv, balAfter, toSup ->
-                onShareExistingMovementPng(sup, mv, balAfter, toSup)
+            onShareMovementPng = { mv, balAfter, pickedPhone ->
+                onShareExistingMovementPng(sup, mv, balAfter, pickedPhone)
             }
         )
     }

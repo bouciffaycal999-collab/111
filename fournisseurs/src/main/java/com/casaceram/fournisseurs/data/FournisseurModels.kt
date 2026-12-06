@@ -9,16 +9,44 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.round
 
+data class SupplierPhoneEntry(
+    val label: String,
+    val number: String
+)
+
 data class Supplier(
     val id: String,
     val nom: String,
     val contact: String = "",
     val tel: String = "",
+    val contact2: String = "",
+    val tel2: String = "",
+    val contact3: String = "",
+    val tel3: String = "",
     val adresse: String = "",
     val usineRepresentee: String = "",
     val soldeDette: Double = 0.0, // > 0 = Dû au fournisseur | < 0 = Avance (pour vous)
     val totalAchats: Double = 0.0
-)
+) {
+    fun allPhones(): List<SupplierPhoneEntry> = buildList {
+        if (tel.isNotBlank()) add(SupplierPhoneEntry(contact.trim().ifBlank { "Contact 1" }, tel.trim()))
+        if (tel2.isNotBlank()) add(SupplierPhoneEntry(contact2.trim().ifBlank { "Contact 2" }, tel2.trim()))
+        if (tel3.isNotBlank()) add(SupplierPhoneEntry(contact3.trim().ifBlank { "Contact 3" }, tel3.trim()))
+    }
+
+    fun primaryPhone(): String = allPhones().firstOrNull()?.number ?: ""
+
+    fun displayTitle(): String = usineRepresentee.trim().ifBlank { nom.trim() }
+
+    fun displaySubtitle(): String {
+        val factory = usineRepresentee.trim()
+        val name = nom.trim()
+        return when {
+            factory.isNotBlank() && name.isNotBlank() && !factory.equals(name, ignoreCase = true) -> name
+            else -> ""
+        }
+    }
+}
 
 data class SupplierMovement(
     val id: String,
@@ -28,6 +56,7 @@ data class SupplierMovement(
     val montant: Double,
     val motif: String,
     val pieceJointeRef: String? = null,
+    val photoPath: String? = null,
     val auteur: String = "Gérant"
 )
 
@@ -37,12 +66,14 @@ data class SupplierOperationReceipt(
     val supplierName: String,
     val usine: String,
     val supplierTel: String,
+    val supplierPhones: List<SupplierPhoneEntry> = emptyList(),
     val date: String,
     val type: String, // "versement" | "chargement"
     val montant: Double,
     val paidNow: Double = 0.0,
     val note: String,
     val blRef: String? = null,
+    val facturePhotoPath: String? = null,
     val ancienSolde: Double,
     val nouveauSolde: Double,
     val auteur: String,

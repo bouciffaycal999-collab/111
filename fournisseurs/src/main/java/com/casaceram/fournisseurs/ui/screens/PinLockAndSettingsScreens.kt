@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -68,6 +69,8 @@ import com.casaceram.fournisseurs.data.SupplierMovement
 import com.casaceram.fournisseurs.data.formatDa
 import com.casaceram.fournisseurs.data.formatShortDate
 import com.casaceram.fournisseurs.ui.components.ClearableTextField
+import com.casaceram.fournisseurs.ui.components.FacturePhotoFileViewerDialog
+import java.io.File
 import com.casaceram.fournisseurs.ui.theme.Amber500
 import com.casaceram.fournisseurs.ui.theme.Amber950
 import com.casaceram.fournisseurs.ui.theme.BannerGold
@@ -197,6 +200,7 @@ fun JournalScreen(
 ) {
     var search by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf("all") } // "all" | "versement" | "achat"
+    var viewingPhotoMov by remember { mutableStateOf<SupplierMovement?>(null) }
     val supplierById = remember(suppliers) { suppliers.associateBy { it.id } }
 
     val filtered = remember(movements, search, typeFilter, supplierById) {
@@ -281,39 +285,71 @@ fun JournalScreen(
                 items(filtered, key = { it.id }) { m ->
                     val isVers = m.type == "versement"
                     val sup = supplierById[m.supplierId]
+                    val hasPhoto = !m.photoPath.isNullOrBlank() && File(m.photoPath).exists()
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Slate900,
                         border = BorderStroke(1.dp, if (isVers) Emerald500.copy(alpha = 0.5f) else Rose500.copy(alpha = 0.5f))
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(sup?.nom ?: "Fournisseur", style = MaterialTheme.typography.titleSmall, color = BannerGold, fontWeight = FontWeight.Black)
-                                Text(m.motif, style = MaterialTheme.typography.bodySmall, color = Slate100, fontWeight = FontWeight.SemiBold)
-                                val refPart = m.pieceJointeRef?.takeIf { it.isNotBlank() }?.let { " • BL: $it" } ?: ""
-                                Text("${formatShortDate(m.date)}$refPart", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(sup?.displayTitle() ?: "Fournisseur", style = MaterialTheme.typography.titleSmall, color = BannerGold, fontWeight = FontWeight.Black)
+                                    Text(m.motif, style = MaterialTheme.typography.bodySmall, color = Slate100, fontWeight = FontWeight.SemiBold)
+                                    val refPart = m.pieceJointeRef?.takeIf { it.isNotBlank() }?.let { " • BL: $it" } ?: ""
+                                    Text("${formatShortDate(m.date)}$refPart", style = MaterialTheme.typography.labelSmall, color = Slate400)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = (if (isVers) "+" else "-") + formatDa(m.montant),
+                                        style = NumericTextStyle.copy(fontSize = 14.5.sp),
+                                        color = if (isVers) Emerald400 else Rose400
+                                    )
+                                    Text(
+                                        text = if (isVers) "VERSEMENT" else "CHARGEMENT",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                        color = if (isVers) Emerald300 else Rose400,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = (if (isVers) "+" else "-") + formatDa(m.montant),
-                                    style = NumericTextStyle.copy(fontSize = 14.5.sp),
-                                    color = if (isVers) Emerald400 else Rose400
-                                )
-                                Text(
-                                    text = if (isVers) "VERSEMENT" else "CHARGEMENT",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                    color = if (isVers) Emerald300 else Rose400,
-                                    fontWeight = FontWeight.Black
-                                )
+                            if (hasPhoto) {
+                                OutlinedButton(
+                                    onClick = { viewingPhotoMov = m },
+                                    modifier = Modifier.fillMaxWidth().height(34.dp),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, BannerGold.copy(alpha = 0.75f)),
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    Icon(Icons.Default.Image, contentDescription = null, tint = BannerGold, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Voir Photo Facture / BL", color = BannerGold, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black)
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    viewingPhotoMov?.let { mv ->
+        mv.photoPath?.let { path ->
+            val supTitle = supplierById[mv.supplierId]?.displayTitle() ?: "Fournisseur"
+            FacturePhotoFileViewerDialog(
+                title = "Facture / BL — $supTitle",
+                subtitle = buildString {
+                    append(formatShortDate(mv.date))
+                    mv.pieceJointeRef?.takeIf { it.isNotBlank() }?.let { append(" • BL: $it") }
+                    append(" • ${formatDa(mv.montant)}")
+                },
+                filePath = path,
+                onDismiss = { viewingPhotoMov = null }
+            )
         }
     }
 }

@@ -63,10 +63,27 @@ class FournisseursLedgerUnitTest {
     @Test
     fun backupExportAndCasaceramImport_preservesAllSuppliersAndMovements() {
         val suppliers = listOf(
-            Supplier("f_1", "BCRAM Usine", "Karim", "0550112233", "", "BCRAM", 240_000.0, 500_000.0)
+            Supplier(
+                id = "f_1",
+                nom = "BCRAM Usine",
+                contact = "Karim",
+                tel = "0550112233",
+                usineRepresentee = "BCRAM",
+                soldeDette = 240_000.0,
+                totalAchats = 500_000.0
+            )
         )
         val moves = listOf(
-            SupplierMovement("sm_1", "f_1", "2026-12-06T08:30:00", "versement", 60_000.0, "Virement", "BL-99", "Gérant")
+            SupplierMovement(
+                id = "sm_1",
+                supplierId = "f_1",
+                date = "2026-12-06T08:30:00",
+                type = "versement",
+                montant = 60_000.0,
+                motif = "Virement",
+                pieceJointeRef = "BL-99",
+                auteur = "Gérant"
+            )
         )
         val json = FournisseurLedgerEngine.serializeBackupJson(suppliers, moves, "CASACERAM")
         val (parsedSups, parsedMoves) = FournisseurLedgerEngine.parseBackupJson(json)
@@ -105,5 +122,47 @@ class FournisseursLedgerUnitTest {
         assertEquals(h1, h2)
         assertNotEquals(h1, h3)
         assertEquals(64, h1.length)
+    }
+
+    @Test
+    fun multiPhoneAndPhotoBackup_preservesThreeContactsAndFacturePhotoPath() {
+        val sup = Supplier(
+            id = "f_multi",
+            nom = "BATI CERAM",
+            usineRepresentee = "BATI CERAM",
+            contact = "Directeur",
+            tel = "0550111111",
+            contact2 = "Commercial",
+            tel2 = "0661222222",
+            contact3 = "Chauffeur",
+            tel3 = "0770333333",
+            soldeDette = 120_000.0,
+            totalAchats = 200_000.0
+        )
+        assertEquals(3, sup.allPhones().size)
+        assertEquals("0550111111", sup.primaryPhone())
+        assertEquals("BATI CERAM", sup.displayTitle())
+        assertEquals("", sup.displaySubtitle())
+
+        val mov = SupplierMovement(
+            id = "m_photo",
+            supplierId = "f_multi",
+            date = "2026-12-06T11:20:00",
+            type = "achat",
+            montant = 120_000.0,
+            motif = "Chargement 60/60",
+            pieceJointeRef = "BL-402",
+            photoPath = "/data/user/0/com.aistudio.fournisseurs.qxzpkm/files/chargement_photos/Facture_BL_402.jpg"
+        )
+        val json = FournisseurLedgerEngine.serializeBackupJson(listOf(sup), listOf(mov), "CASACERAM")
+        val (parsedSups, parsedMoves) = FournisseurLedgerEngine.parseBackupJson(json)
+        assertEquals(1, parsedSups.size)
+        assertEquals(3, parsedSups[0].allPhones().size)
+        assertEquals("Commercial", parsedSups[0].contact2)
+        assertEquals("0661222222", parsedSups[0].tel2)
+        assertEquals("Chauffeur", parsedSups[0].contact3)
+        assertEquals("0770333333", parsedSups[0].tel3)
+        assertEquals(1, parsedMoves.size)
+        assertEquals(mov.photoPath, parsedMoves[0].photoPath)
     }
 }

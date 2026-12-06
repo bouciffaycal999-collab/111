@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -46,6 +47,84 @@ object SupplierDocuments {
         val dir = File(context.filesDir, "fournisseurs_backups")
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    fun chargementPhotosDir(context: Context): File {
+        val dir = File(context.filesDir, "chargement_photos")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun createTempCameraPhoto(context: Context): Pair<File, Uri> {
+        val dir = File(context.cacheDir, "camera_captures").apply { if (!exists()) mkdirs() }
+        val file = File(dir, "bl_cam_${System.currentTimeMillis()}.jpg")
+        return file to toContentUri(context, file)
+    }
+
+    /**
+     * Copies and downscales a captured or picked Facture/BL image into private app storage
+     * so it remains accessible offline even if removed from the phone gallery.
+     */
+    fun persistChargementPhoto(context: Context, sourceUri: Uri): String? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, bounds)
+            }
+            val maxDim = 1600
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, decodeOpts)
+            } ?: return null
+
+            val scale = minOf(1f, maxDim.toFloat() / maxOf(decoded.width, decoded.height).coerceAtLeast(1))
+            val finalBmp = if (scale < 0.99f) {
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * scale).toInt().coerceAtLeast(1),
+                    (decoded.height * scale).toInt().coerceAtLeast(1),
+                    true
+                ).also { if (it !== decoded) decoded.recycle() }
+            } else {
+                decoded
+            }
+
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val outFile = File(chargementPhotosDir(context), "Facture_BL_${stamp}_${System.currentTimeMillis() % 10000}.jpg")
+            FileOutputStream(outFile).use { out ->
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, 86, out)
+            }
+            finalBmp.recycle()
+            outFile.absolutePath
+        } catch (e: Exception) {
+            Log.e("SupplierDocuments", "Failed to persist chargement photo", e)
+            null
+        }
+    }
+
+    fun loadScaledBitmap(filePath: String, maxSizePx: Int = 1280): Bitmap? {
+        return try {
+            val f = File(filePath)
+            if (!f.exists()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(filePath, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > maxSizePx || bounds.outHeight / sample > maxSizePx) {
+                sample *= 2
+            }
+            BitmapFactory.decodeFile(filePath, BitmapFactory.Options().apply { inSampleSize = sample })
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun shareFacturePhoto(context: Context, photoFile: File, title: String) {
+        if (!photoFile.exists()) return
+        shareOrOpenFile(context, photoFile, "image/jpeg", title)
     }
 
     private fun toContentUri(context: Context, file: File): Uri =
@@ -277,10 +356,11 @@ object SupplierDocuments {
 
                 if (idx % 2 == 1) canvas.drawRect(margin, y, pageW - margin, y + 20f, zebraPaint)
                 canvas.drawLine(margin, y + 20f, pageW - margin, y + 20f, borderPaint)
-                canvas.drawText(sup.nom.take(24), margin + 6f, y + 13f, boldPaint)
-                val usineTxt = listOf(sup.usineRepresentee.trim(), sup.tel.trim())
+                canvas.drawText(sup.displayTitle().take(24), margin + 6f, y + 13f, boldPaint)
+                val phonesJoined = sup.allPhones().joinToString(" / ") { it.number }
+                val usineTxt = listOf(sup.displaySubtitle(), phonesJoined)
                     .filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "-" }
-                canvas.drawText(usineTxt.take(22), margin + 150f, y + 13f, bodyPaint)
+                canvas.drawText(usineTxt.take(24), margin + 150f, y + 13f, bodyPaint)
                 canvas.drawText(formatDa(supCharg), margin + 275f, y + 13f, bodyPaint)
                 canvas.drawText(formatDa(supVers), margin + 365f, y + 13f, greenText)
                 val soldePaint = when {
@@ -339,6 +419,7 @@ object SupplierDocuments {
 
                     val noteBase = buildString {
                         if (!mv.pieceJointeRef.isNullOrBlank()) append("BL:${mv.pieceJointeRef} • ")
+                        if (!mv.photoPath.isNullOrBlank()) append("[Photo] ")
                         append(mv.motif.ifBlank { if (isVers) "Versement" else "Chargement" })
                     }
                     val maxChars = 32

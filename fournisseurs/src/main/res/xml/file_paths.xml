@@ -2,5 +2,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="supplier_statements" path="supplier_statements/" />
     <files-path name="fournisseurs_backups" path="fournisseurs_backups/" />
+    <files-path name="chargement_photos" path="chargement_photos/" />
     <cache-path name="cache" path="." />
 </paths>
