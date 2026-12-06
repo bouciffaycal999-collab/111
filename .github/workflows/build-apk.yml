@@ -56,12 +56,12 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Build Debug APKs (Casaceram + Fournisseurs)
+      - name: Build Debug APKs (Casaceram + Fournisseurs + Clients)
         env:
           GRADLE_OPTS: "-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true"
         run: |
           set +e
-          gradle :app:assembleDebug :fournisseurs:assembleDebug --no-daemon --console=plain 2>&1 | awk '
+          gradle :app:assembleDebug :fournisseurs:assembleDebug :clients:assembleDebug --no-daemon --console=plain 2>&1 | awk '
             /Exception in thread "AWT-EventQueue-0"/ { skip=1; next }
             skip && /^[[:space:]]+at / { next }
             { skip=0; print }
@@ -75,17 +75,18 @@ jobs:
             exit "$BUILD_STATUS"
           fi
 
-      - name: Prepare and verify Casaceram.apk and Casaceram-Fournisseurs.apk
+      - name: Prepare and verify all 3 Android APKs
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Casaceram.apk
           cp fournisseurs/build/outputs/apk/debug/fournisseurs-debug.apk Casaceram-Fournisseurs.apk
+          cp clients/build/outputs/apk/debug/clients-debug.apk Casaceram-Clients.apk
           BUILD_TOOLS_DIR=$(find "${ANDROID_HOME}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n1)
           ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
           APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
           AAPT2="${BUILD_TOOLS_DIR}/aapt2"
           echo "Using build-tools: ${BUILD_TOOLS_DIR}"
 
-          for APK in Casaceram.apk Casaceram-Fournisseurs.apk; do
+          for APK in Casaceram.apk Casaceram-Fournisseurs.apk Casaceram-Clients.apk; do
             echo "=== Verifying ${APK} ==="
             # Verify uncompressed .so page alignment (required for android:extractNativeLibs="false")
             "$ZIPALIGN" -c -p 4 "$APK"
@@ -113,23 +114,24 @@ jobs:
           HAS_FIREBASE: ${{ steps.firebase_cfg.outputs.has_firebase }}
         run: |
           if [ "$HAS_FIREBASE" = "true" ]; then
-            NOTES="Casaceram 1.1 (Casaceram.apk) + Application autonome privée Fournisseurs (Casaceram-Fournisseurs.apk). Les deux applications s'installent séparément sur Android. Synchronisation Internet Firebase Cloud (Casaceram) : ACTIVE."
+            NOTES="Suite Android Casaceram : 1) Casaceram.apk (Caisse & Stock) • 2) Casaceram-Fournisseurs.apk (App Privée Fournisseurs) • 3) Casaceram-Clients.apk (App Privée Clients Crédit & Avances). Les 3 applications s'installent séparément sur Android. Synchronisation Internet Firebase Cloud (Casaceram) : ACTIVE."
           else
-            NOTES="Casaceram 1.1 (Casaceram.apk) + Application autonome privée Fournisseurs (Casaceram-Fournisseurs.apk). Les deux applications s'installent séparément sur Android. Mode local + Hotspot LAN actif."
+            NOTES="Suite Android Casaceram : 1) Casaceram.apk (Caisse & Stock) • 2) Casaceram-Fournisseurs.apk (App Privée Fournisseurs) • 3) Casaceram-Clients.apk (App Privée Clients Crédit & Avances). Les 3 applications s'installent séparément sur Android."
           fi
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest Casaceram.apk Casaceram-Fournisseurs.apk --clobber
-            gh release edit latest --title "Casaceram 1.1 + Fournisseurs (APKs)" --notes "$NOTES"
+            gh release upload latest Casaceram.apk Casaceram-Fournisseurs.apk Casaceram-Clients.apk --clobber
+            gh release edit latest --title "Casaceram 1.1 + Fournisseurs + Clients Crédit (APKs)" --notes "$NOTES"
           else
-            gh release create latest Casaceram.apk Casaceram-Fournisseurs.apk \
-              --title "Casaceram 1.1 + Fournisseurs (APKs)" \
+            gh release create latest Casaceram.apk Casaceram-Fournisseurs.apk Casaceram-Clients.apk \
+              --title "Casaceram 1.1 + Fournisseurs + Clients Crédit (APKs)" \
               --notes "$NOTES"
           fi
           {
             echo "## Android APKs Ready"
             echo ""
             echo "- **Casaceram 1.1 (Vente / Caisse):** [Download Casaceram.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram.apk)"
-            echo "- **Fournisseurs (App Privée Autonome):** [Download Casaceram-Fournisseurs.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram-Fournisseurs.apk)"
+            echo "- **Fournisseurs (App Privée Usines):** [Download Casaceram-Fournisseurs.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram-Fournisseurs.apk)"
+            echo "- **Clients Crédit & Avances (App Privée Clients):** [Download Casaceram-Clients.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram-Clients.apk)"
             echo ""
             if [ "$HAS_FIREBASE" = "true" ]; then
               echo "**Firebase Cloud Internet Sync (Casaceram):** ACTIVE"
@@ -147,3 +149,4 @@ jobs:
           path: |
             Casaceram.apk
             Casaceram-Fournisseurs.apk
+            Casaceram-Clients.apk

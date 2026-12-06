@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="bon_photos" path="bon_photos/" />
+    <files-path name="clients_backups" path="clients_backups/" />
+    <files-path name="client_receipts" path="client_receipts/" />
+    <cache-path name="cache" path="." />
+</paths>

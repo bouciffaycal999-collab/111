@@ -24,4 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Casaceram 1.1"
 
-include(":app", ":fournisseurs")
+include(":app", ":fournisseurs", ":clients")
