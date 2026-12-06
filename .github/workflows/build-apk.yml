@@ -88,7 +88,8 @@ jobs:
 
           for APK in Casaceram.apk Casaceram-Fournisseurs.apk Casaceram-Clients.apk; do
             echo "=== Verifying ${APK} ==="
-            # Verify uncompressed .so page alignment (required for android:extractNativeLibs="false")
+            unzip -tq "$APK"
+            # Verify alignment (resources.arsc 4-byte + uncompressed .so page alignment when applicable)
             "$ZIPALIGN" -c -p 4 "$APK"
             if "$ZIPALIGN" -c -P 16 4 "$APK" 2>/dev/null; then
               echo "${APK}: 16KB page alignment verified OK."
@@ -96,8 +97,8 @@ jobs:
               echo "${APK}: 4KB page alignment verified OK (runner zipalign without -P 16)."
             fi
 
-            # Verify clean AGP v2+ signature without corrupting META-INF or stripping signing block
-            "$APKSIGNER" verify --verbose --print-certs "$APK"
+            # Verify clean AGP v1/v2/v3 signature without corrupting META-INF or stripping signing block
+            "$APKSIGNER" verify --min-sdk-version 24 --verbose --print-certs "$APK"
 
             # Verify manifest metadata & ensure APK is never flagged testOnly
             BADGING=$("$AAPT2" dump badging "$APK")
