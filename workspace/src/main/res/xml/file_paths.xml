@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="bon_achat_photos" path="bon_achat_photos/" />
+    <files-path name="client_bon_photos" path="client_bon_photos/" />
+    <files-path name="chargement_photos" path="chargement_photos/" />
+    <files-path name="supplier_statements" path="supplier_statements/" />
+    <files-path name="workspace_backups" path="workspace_backups/" />
+    <cache-path name="cache" path="." />
+</paths>

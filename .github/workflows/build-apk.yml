@@ -1,4 +1,4 @@
-name: Build Casaceram APK
+name: Build Casaceram & Workspace APKs
 
 on:
   push:
@@ -56,12 +56,17 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Build Android APKs (Casaceram + Fournisseurs + Clients + Dépôt Caisse)
+      - name: Run Workspace unit tests
+        env:
+          GRADLE_OPTS: "-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true"
+        run: gradle :workspace:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Build Android APKs (Casaceram + Workspace)
         env:
           GRADLE_OPTS: "-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true"
         run: |
           set +e
-          gradle :app:assembleDebug :fournisseurs:assembleRelease :clients:assembleRelease :depot:assembleRelease --no-daemon --console=plain 2>&1 | awk '
+          gradle :app:assembleDebug :workspace:assembleRelease --no-daemon --console=plain 2>&1 | awk '
             /Exception in thread "AWT-EventQueue-0"/ { skip=1; next }
             skip && /^[[:space:]]+at / { next }
             { skip=0; print }
@@ -75,22 +80,19 @@ jobs:
             exit "$BUILD_STATUS"
           fi
 
-      - name: Prepare and verify all 4 Android APKs
+      - name: Prepare and verify Android APKs
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Casaceram.apk
-          cp fournisseurs/build/outputs/apk/release/fournisseurs-release.apk Casaceram-Fournisseurs.apk
-          cp clients/build/outputs/apk/release/clients-release.apk Casaceram-Clients.apk
-          cp depot/build/outputs/apk/release/depot-release.apk Casaceram-Caisse.apk
+          cp workspace/build/outputs/apk/release/workspace-release.apk Workspace.apk
           BUILD_TOOLS_DIR=$(find "${ANDROID_HOME}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n1)
           ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
           APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
           AAPT2="${BUILD_TOOLS_DIR}/aapt2"
           echo "Using build-tools: ${BUILD_TOOLS_DIR}"
 
-          for APK in Casaceram.apk Casaceram-Fournisseurs.apk Casaceram-Clients.apk Casaceram-Caisse.apk; do
+          for APK in Casaceram.apk Workspace.apk; do
             echo "=== Verifying ${APK} ($(du -h "$APK" | cut -f1)) ==="
             unzip -tq "$APK"
-            # Verify alignment (resources.arsc 4-byte + uncompressed .so 16KB page alignment)
             "$ZIPALIGN" -c -p 4 "$APK"
             if "$ZIPALIGN" -c -P 16 4 "$APK" 2>/dev/null; then
               echo "${APK}: 16KB page alignment verified OK."
@@ -98,10 +100,8 @@ jobs:
               echo "${APK}: 4KB page alignment verified OK."
             fi
 
-            # Verify clean AGP v2/v3 signature
             "$APKSIGNER" verify --min-sdk-version 24 --verbose --print-certs "$APK"
 
-            # Verify manifest metadata & ensure APK is never flagged testOnly
             BADGING=$("$AAPT2" dump badging "$APK")
             echo "$BADGING" | head -n 6
             if echo "$BADGING" | grep -qi "testOnly"; then
@@ -116,31 +116,23 @@ jobs:
           HAS_FIREBASE: ${{ steps.firebase_cfg.outputs.has_firebase }}
         run: |
           if [ "$HAS_FIREBASE" = "true" ]; then
-            NOTES="Suite Android Casaceram : 1) Casaceram.apk (Caisse & Stock) • 2) Casaceram-Fournisseurs.apk (App Privée Usines) • 3) Casaceram-Clients.apk (App Privée Clients Crédit) • 4) Casaceram-Caisse.apk (Dépôt Caisse & Bons Showrooms Ihab/Zohir). Les 4 applications s'installent séparément sur Android. Synchronisation Internet Firebase Cloud (Casaceram) : ACTIVE."
+            NOTES="Applications Android : 1) Workspace.apk (App Privée Unifiée : Caisse Showrooms Ihab/Zohir + Clients Crédit & Avances + Fournisseurs Usines) • 2) Casaceram.apk (Caisse & Stock POS). Synchronisation Internet Firebase Cloud (Casaceram) : ACTIVE."
           else
-            NOTES="Suite Android Casaceram : 1) Casaceram.apk (Caisse & Stock) • 2) Casaceram-Fournisseurs.apk (App Privée Usines) • 3) Casaceram-Clients.apk (App Privée Clients Crédit) • 4) Casaceram-Caisse.apk (Dépôt Caisse & Bons Showrooms Ihab/Zohir). Les 4 applications s'installent séparément sur Android."
+            NOTES="Applications Android : 1) Workspace.apk (App Privée Unifiée : Caisse Showrooms Ihab/Zohir + Clients Crédit & Avances + Fournisseurs Usines) • 2) Casaceram.apk (Caisse & Stock POS)."
           fi
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest Casaceram.apk Casaceram-Fournisseurs.apk Casaceram-Clients.apk Casaceram-Caisse.apk --clobber
-            gh release edit latest --title "Suite Casaceram Android (4 APKs)" --notes "$NOTES"
+            gh release upload latest Workspace.apk Casaceram.apk --clobber
+            gh release edit latest --title "Workspace & Casaceram Android APKs" --notes "$NOTES"
           else
-            gh release create latest Casaceram.apk Casaceram-Fournisseurs.apk Casaceram-Clients.apk Casaceram-Caisse.apk \
-              --title "Suite Casaceram Android (4 APKs)" \
+            gh release create latest Workspace.apk Casaceram.apk \
+              --title "Workspace & Casaceram Android APKs" \
               --notes "$NOTES"
           fi
           {
             echo "## Android APKs Ready"
             echo ""
-            echo "- **Casaceram 1.1 (Vente / Caisse):** [Download Casaceram.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram.apk)"
-            echo "- **Fournisseurs (App Privée Usines):** [Download Casaceram-Fournisseurs.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram-Fournisseurs.apk)"
-            echo "- **Clients Crédit & Avances (App Privée Clients):** [Download Casaceram-Clients.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram-Clients.apk)"
-            echo "- **Dépôt Caisse Showrooms (Ihab / Zohir & Bons d'Achat):** [Download Casaceram-Caisse.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram-Caisse.apk)"
-            echo ""
-            if [ "$HAS_FIREBASE" = "true" ]; then
-              echo "**Firebase Cloud Internet Sync (Casaceram):** ACTIVE"
-            else
-              echo "**Firebase Cloud Internet Sync (Casaceram):** Inactive (ajoutez le secret \`GOOGLE_SERVICES_JSON\` dans GitHub Settings → Secrets → Actions puis relancez le workflow pour activer la synchro Internet)."
-            fi
+            echo "- **Workspace (Caisse Showrooms + Clients Crédit + Fournisseurs):** [Download Workspace.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Workspace.apk)"
+            echo "- **Casaceram 1.1 (Vente / Caisse POS):** [Download Casaceram.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Casaceram.apk)"
             echo ""
             echo "Or open **Releases → latest → Assets** in your GitHub repository."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -148,9 +140,7 @@ jobs:
       - name: Upload APK artifact backups
         uses: actions/upload-artifact@v4
         with:
-          name: Casaceram_Android_APKs
+          name: Workspace_and_Casaceram_APKs
           path: |
+            Workspace.apk
             Casaceram.apk
-            Casaceram-Fournisseurs.apk
-            Casaceram-Clients.apk
-            Casaceram-Caisse.apk

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="workspace_chrome">#2E4A52</color>
+    <color name="workspace_canvas">#DFDBD2</color>
+    <color name="workspace_icon_bg">#2E4A52</color>
+</resources>

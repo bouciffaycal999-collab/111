@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Workspace" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/workspace_canvas</item>
+        <item name="android:statusBarColor">@color/workspace_chrome</item>
+        <item name="android:navigationBarColor">@color/workspace_chrome</item>
+    </style>
+</resources>
