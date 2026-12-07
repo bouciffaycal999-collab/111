@@ -220,7 +220,8 @@ data class ParsedWorkspaceBackup(
   val clients: List<CreditClient>,
   val clientMovements: List<ClientMovement>,
   val suppliers: List<Supplier>,
-  val supplierMovements: List<SupplierMovement>
+  val supplierMovements: List<SupplierMovement>,
+  val deliveryNotes: List<DeliveryNote> = emptyList()
 )
 
 object WorkspaceBackupEngine {
@@ -232,11 +233,12 @@ object WorkspaceBackupEngine {
     clients: List<CreditClient>,
     clientMovements: List<ClientMovement>,
     suppliers: List<Supplier>,
-    supplierMovements: List<SupplierMovement>
+    supplierMovements: List<SupplierMovement>,
+    deliveryNotes: List<DeliveryNote> = emptyList()
   ): String {
     val root = JSONObject()
     root.put("app", "Workspace")
-    root.put("schemaVersion", 1)
+    root.put("schemaVersion", 2)
     root.put("exportedAt", nowIso())
 
     val profile = JSONObject()
@@ -369,6 +371,22 @@ object WorkspaceBackupEngine {
       }
     })
 
+    root.put("deliveryNotes", JSONArray().apply {
+      deliveryNotes.forEach { n ->
+        put(JSONObject().apply {
+          put("id", n.id)
+          put("clientName", n.clientName)
+          put("phone", n.phone)
+          put("address", n.address)
+          put("remainingItems", n.remainingItems)
+          put("note", n.note)
+          put("isDelivered", n.isDelivered)
+          put("createdAt", n.createdAt)
+          put("deliveredAt", n.deliveredAt)
+        })
+      }
+    })
+
     return root.toString(2)
   }
 
@@ -495,18 +513,19 @@ object WorkspaceBackupEngine {
       }
     }
 
-    // 3. Suppliers & Supplier Movements (also supports legacy Fournisseurs & Casaceram 1.1 export)
+    // 3. Suppliers & Supplier Movements (supports single-name nom OR usineRepresentee)
     val suppliers = mutableListOf<Supplier>()
     val suppliersArr = root.optJSONArray("suppliers") ?: root.optJSONArray("fournisseurs")
     if (suppliersArr != null) {
       for (i in 0 until suppliersArr.length()) {
         val o = suppliersArr.optJSONObject(i) ?: continue
         val nom = o.optString("nom").trim()
-        if (nom.isBlank()) continue
+        val usine = o.optString("usineRepresentee").trim()
+        if (nom.isBlank() && usine.isBlank()) continue
         suppliers += Supplier(
           id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
-          nom = nom,
-          usineRepresentee = o.optString("usineRepresentee"),
+          nom = nom.ifBlank { usine },
+          usineRepresentee = usine,
           telephone = o.optString("telephone"),
           telephoneLabel = o.optString("telephoneLabel"),
           telephone2 = o.optString("telephone2"),
@@ -547,6 +566,29 @@ object WorkspaceBackupEngine {
       }
     }
 
+    // 4. Delivery Notes (Reste à Livrer)
+    val deliveryNotes = mutableListOf<DeliveryNote>()
+    val dnArr = root.optJSONArray("deliveryNotes")
+    if (dnArr != null) {
+      for (i in 0 until dnArr.length()) {
+        val o = dnArr.optJSONObject(i) ?: continue
+        val cname = o.optString("clientName").trim()
+        val items = o.optString("remainingItems").trim()
+        if (cname.isBlank() && items.isBlank()) continue
+        deliveryNotes += DeliveryNote(
+          id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+          clientName = cname.ifBlank { "Client" },
+          phone = o.optString("phone"),
+          address = o.optString("address"),
+          remainingItems = items,
+          note = o.optString("note"),
+          isDelivered = o.optBoolean("isDelivered", false),
+          createdAt = o.optString("createdAt").ifBlank { nowIso() },
+          deliveredAt = o.optString("deliveredAt")
+        )
+      }
+    }
+
     return ParsedWorkspaceBackup(
       stores = stores,
       bons = bons,
@@ -554,7 +596,8 @@ object WorkspaceBackupEngine {
       clients = clients,
       clientMovements = clientMovements,
       suppliers = suppliers,
-      supplierMovements = supplierMovements
+      supplierMovements = supplierMovements,
+      deliveryNotes = deliveryNotes
     )
   }
 }

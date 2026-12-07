@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.casaceram.workspace.data.*
 import com.casaceram.workspace.ui.*
 import com.casaceram.workspace.ui.components.*
+import com.casaceram.workspace.ui.theme.LocalSectionPalette
 import com.casaceram.workspace.ui.theme.WorkspaceColors
 import com.casaceram.workspace.ui.theme.workspaceFieldColors
 import com.casaceram.workspace.util.ClientPrintManager
@@ -154,6 +155,7 @@ private fun ClientListView(
   onAddClient: () -> Unit,
   onSelectClient: (CreditClient) -> Unit
 ) {
+  val palette = LocalSectionPalette.current
   val totalCredit = remember(ui.clients) { round2(ui.clients.filter { it.soldeCredit > 0.005 }.sumOf { it.soldeCredit }) }
   val totalAdvances = remember(ui.clients) { round2(ui.clients.filter { it.soldeCredit < -0.005 }.sumOf { abs(it.soldeCredit) }) }
 
@@ -184,28 +186,34 @@ private fun ClientListView(
     verticalArrangement = Arrangement.spacedBy(10.dp),
     modifier = Modifier.fillMaxSize()
   ) {
-    // KPI Hero Row
+    // KPI Hero Row with Red / Green LED Voyants
     item {
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = WorkspaceColors.NegativeBg,
-          border = BorderStroke(1.dp, WorkspaceColors.Negative.copy(alpha = 0.35f)),
+          border = BorderStroke(1.2.dp, WorkspaceColors.Negative.copy(alpha = 0.45f)),
           modifier = Modifier.weight(1f)
         ) {
-          Column(modifier = Modifier.padding(14.dp)) {
-            Text("CRÉDITS DUS", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Negative)
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              VoyantDot(isRed = true)
+              Text("CRÉDITS DUS", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Negative, fontWeight = FontWeight.Bold)
+            }
             Text(formatDa(totalCredit), style = MaterialTheme.typography.titleLarge, color = WorkspaceColors.Negative)
           }
         }
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = WorkspaceColors.PositiveBg,
-          border = BorderStroke(1.dp, WorkspaceColors.Positive.copy(alpha = 0.35f)),
+          border = BorderStroke(1.2.dp, WorkspaceColors.Positive.copy(alpha = 0.45f)),
           modifier = Modifier.weight(1f)
         ) {
-          Column(modifier = Modifier.padding(14.dp)) {
-            Text("AVANCES CLIENTS", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Positive)
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              VoyantDot(isRed = false)
+              Text("AVANCES CLIENTS", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Positive, fontWeight = FontWeight.Bold)
+            }
             Text(formatDa(totalAdvances), style = MaterialTheme.typography.titleLarge, color = WorkspaceColors.Positive)
           }
         }
@@ -227,7 +235,7 @@ private fun ClientListView(
         Button(
           onClick = onAddClient,
           colors = ButtonDefaults.buttonColors(
-            containerColor = WorkspaceColors.ClientAccent,
+            containerColor = palette.accent,
             contentColor = WorkspaceColors.OnChrome
           ),
           shape = RoundedCornerShape(14.dp),
@@ -250,9 +258,9 @@ private fun ClientListView(
             onClick = { vm.setClientFilter(f) },
             label = { Text(f.label) },
             colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = WorkspaceColors.Chrome,
+              selectedContainerColor = palette.chrome,
               selectedLabelColor = WorkspaceColors.OnChrome,
-              containerColor = WorkspaceColors.Card,
+              containerColor = palette.card,
               labelColor = WorkspaceColors.InkMuted
             )
           )
@@ -264,9 +272,9 @@ private fun ClientListView(
             onClick = { vm.setClientSort(s) },
             label = { Text(s.label) },
             colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = WorkspaceColors.ClientSoft,
-              selectedLabelColor = WorkspaceColors.ClientAccent,
-              containerColor = WorkspaceColors.Card,
+              selectedContainerColor = palette.softBadge,
+              selectedLabelColor = palette.chrome,
+              containerColor = palette.card,
               labelColor = WorkspaceColors.InkMuted
             )
           )
@@ -284,16 +292,22 @@ private fun ClientListView(
       }
     } else {
       items(filtered, key = { it.id }) { client ->
-        val soldeColor = when {
-          client.soldeCredit > 0.005 -> WorkspaceColors.Negative
-          client.soldeCredit < -0.005 -> WorkspaceColors.Positive
-          else -> WorkspaceColors.InkMuted
+        val isRed = client.soldeCredit > 0.005
+        val statusLabel = when {
+          client.soldeCredit > 0.005 -> "Crédit dû"
+          client.soldeCredit < -0.005 -> "Avance"
+          else -> "Soldé ✓"
+        }
+        val amtText = when {
+          client.soldeCredit > 0.005 -> formatDa(client.soldeCredit)
+          client.soldeCredit < -0.005 -> formatDa(abs(client.soldeCredit))
+          else -> "0 DA"
         }
         Surface(
           onClick = { onSelectClient(client) },
           shape = RoundedCornerShape(16.dp),
-          color = WorkspaceColors.Card,
-          border = BorderStroke(1.dp, WorkspaceColors.Border),
+          color = palette.card,
+          border = BorderStroke(1.dp, palette.border),
           modifier = Modifier.fillMaxWidth().testTag("client_card_${client.id}")
         ) {
           Row(
@@ -304,32 +318,21 @@ private fun ClientListView(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
               Text(client.nom, style = MaterialTheme.typography.titleMedium, color = WorkspaceColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
               if (client.chantierOuProjet.isNotBlank()) {
-                Text(client.chantierOuProjet, style = MaterialTheme.typography.bodySmall, color = WorkspaceColors.ClientAccent)
+                Text(client.chantierOuProjet, style = MaterialTheme.typography.bodySmall, color = palette.accent)
               }
               if (client.primaryPhone.isNotBlank()) {
                 Text(client.primaryPhone, style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.InkMuted)
               }
             }
-            Column(horizontalAlignment = Alignment.End) {
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
               Text(
-                when {
-                  client.soldeCredit > 0.005 -> formatDa(client.soldeCredit)
-                  client.soldeCredit < -0.005 -> formatDa(abs(client.soldeCredit))
-                  else -> "0 DA"
-                },
+                amtText,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = soldeColor
+                color = if (isRed) WorkspaceColors.Negative else WorkspaceColors.Positive
               )
-              Text(
-                when {
-                  client.soldeCredit > 0.005 -> "Crédit dû"
-                  client.soldeCredit < -0.005 -> "Avance"
-                  else -> "Soldé"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = soldeColor
-              )
+              SoldeVoyantBadge(isRed = isRed, label = statusLabel)
             }
           }
         }
@@ -354,6 +357,9 @@ private fun ClientDetailView(
   onDeleteMovement: (ClientMovement) -> Unit,
   onPreviewPhoto: (String, String) -> Unit
 ) {
+  val palette = LocalSectionPalette.current
+  val isRed = client.soldeCredit > 0.005
+
   LazyColumn(
     contentPadding = PaddingValues(14.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -371,24 +377,38 @@ private fun ClientDetailView(
         Column(modifier = Modifier.weight(1f)) {
           Text(client.nom, style = MaterialTheme.typography.titleLarge, color = WorkspaceColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
           if (client.chantierOuProjet.isNotBlank()) {
-            Text(client.chantierOuProjet, style = MaterialTheme.typography.labelMedium, color = WorkspaceColors.ClientAccent)
+            Text(client.chantierOuProjet, style = MaterialTheme.typography.labelMedium, color = palette.accent)
           }
         }
-        IconButton(onClick = onCall) { Icon(Icons.Default.Call, contentDescription = "Appeler", tint = WorkspaceColors.PrimaryTeal) }
+        IconButton(onClick = onCall) { Icon(Icons.Default.Call, contentDescription = "Appeler", tint = palette.accent) }
         IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Modifier", tint = WorkspaceColors.Ink) }
         IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, contentDescription = "Supprimer", tint = WorkspaceColors.Negative) }
       }
     }
 
-    // Balance Summary Card
+    // Balance Summary Card with LED Voyant
     item {
       Surface(
         shape = RoundedCornerShape(18.dp),
-        color = WorkspaceColors.Chrome,
+        color = palette.chrome,
         modifier = Modifier.fillMaxWidth()
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("SITUATION CLIENT", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.OnChromeMuted)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text("SITUATION CLIENT", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.OnChromeMuted)
+            SoldeVoyantBadge(
+              isRed = isRed,
+              label = when {
+                client.soldeCredit > 0.005 -> "Crédit dû"
+                client.soldeCredit < -0.005 -> "Avance"
+                else -> "Soldé ✓"
+              }
+            )
+          }
           Text(
             ClientPrintManager.formatClientSoldeLabel(client.soldeCredit),
             style = MaterialTheme.typography.headlineSmall,
@@ -410,7 +430,7 @@ private fun ClientDetailView(
       }
     }
 
-    // Primary Actions (Versement, Bon Marchandise, Print Statement)
+    // Primary Actions
     item {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         Button(
@@ -425,7 +445,7 @@ private fun ClientDetailView(
         Button(
           onClick = onNewBon,
           colors = ButtonDefaults.buttonColors(
-            containerColor = WorkspaceColors.CaisseAccent,
+            containerColor = WorkspaceColors.CaisseCopper,
             contentColor = WorkspaceColors.OnChrome
           ),
           shape = RoundedCornerShape(14.dp),
@@ -438,11 +458,12 @@ private fun ClientDetailView(
       OutlinedButton(
         onClick = onPrintStatement,
         shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, palette.chrome),
         modifier = Modifier.fillMaxWidth().height(46.dp)
       ) {
-        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp), tint = WorkspaceColors.Chrome)
+        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.chrome)
         Spacer(Modifier.width(6.dp))
-        Text("Imprimer Relevé Client (A4)", color = WorkspaceColors.Chrome)
+        Text("Imprimer Relevé Client (A4)", color = palette.chrome)
       }
     }
 
@@ -462,10 +483,11 @@ private fun ClientDetailView(
       items(ledger, key = { it.movement.id }) { row ->
         val mv = row.movement
         val isVers = mv.type == "versement"
+        val rowRed = row.balanceAfter > 0.005
         Surface(
           shape = RoundedCornerShape(15.dp),
-          color = WorkspaceColors.Card,
-          border = BorderStroke(1.dp, WorkspaceColors.Border),
+          color = palette.card,
+          border = BorderStroke(1.dp, palette.border),
           modifier = Modifier.fillMaxWidth()
         ) {
           Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -484,17 +506,21 @@ private fun ClientDetailView(
                 Text(
                   if (isVers) "Versement / Avance" else "Bon Marchandise ${if (mv.bonRef.isNotBlank()) "#${mv.bonRef}" else ""}",
                   style = MaterialTheme.typography.titleSmall,
-                  color = if (isVers) WorkspaceColors.Positive else WorkspaceColors.CaisseAccent
+                  color = if (isVers) WorkspaceColors.Positive else WorkspaceColors.CaisseCopper
                 )
                 Text(formatShortDate(mv.createdAt), style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.InkMuted)
                 if (mv.paidNow > 0) {
                   Text("Payé comptant : ${formatDa(mv.paidNow)}", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Positive)
                 }
-                Text(
-                  "Solde après : ${ClientPrintManager.formatClientSoldeLabel(row.balanceAfter)}",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = WorkspaceColors.Ink
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                  VoyantDot(isRed = rowRed)
+                  Text(
+                    "Solde : ${ClientPrintManager.formatClientSoldeLabel(row.balanceAfter)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (rowRed) WorkspaceColors.Negative else WorkspaceColors.Positive,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                }
               }
               Text(
                 (if (isVers) "- " else "+ ") + formatDa(mv.amount),
@@ -508,9 +534,9 @@ private fun ClientDetailView(
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
               TextButton(onClick = { onPrintRowReceipt(row) }) {
-                Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp), tint = WorkspaceColors.Chrome)
+                Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.chrome)
                 Spacer(Modifier.width(4.dp))
-                Text("Reçu", color = WorkspaceColors.Chrome)
+                Text("Reçu", color = palette.chrome)
               }
               IconButton(onClick = { onDeleteMovement(mv) }) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = "Supprimer", tint = WorkspaceColors.Negative, modifier = Modifier.size(20.dp))

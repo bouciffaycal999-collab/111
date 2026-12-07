@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.casaceram.workspace.data.*
 import com.casaceram.workspace.ui.*
 import com.casaceram.workspace.ui.components.*
+import com.casaceram.workspace.ui.theme.LocalSectionPalette
 import com.casaceram.workspace.ui.theme.WorkspaceColors
 import com.casaceram.workspace.ui.theme.workspaceFieldColors
 import com.casaceram.workspace.util.SupplierExportManager
@@ -51,7 +52,7 @@ fun FournisseursScreen(
 
   val selectedSupplier = ui.selectedSupplier
 
-  fun pickPhoneOrExecute(supplier: Supplier, title: String, actionLabel: String, action: (String?) -> Unit) {
+  fun pickPhoneOrExecute(supplier: Supplier, title: String, action: (String?) -> Unit) {
     val phones = supplier.allPhones
     when {
       phones.isEmpty() -> action(ui.settings.ownerWhatsAppPhone.takeIf { it.isNotBlank() })
@@ -75,7 +76,7 @@ fun FournisseursScreen(
         val phones = selectedSupplier.allPhones
         if (phones.isEmpty()) vm.showToast("Aucun numéro enregistré.")
         else if (phones.size == 1) WorkspaceSystemActions.dialPhone(context, phones.first().number)
-        else phonePickerState = "Appeler ${selectedSupplier.nom}" to (phones to { contact ->
+        else phonePickerState = "Appeler ${selectedSupplier.displayTitle}" to (phones to { contact ->
           phonePickerState = null
           WorkspaceSystemActions.dialPhone(context, contact.number)
         })
@@ -83,7 +84,7 @@ fun FournisseursScreen(
       onNewVersement = { opTypeForSelected = "versement" },
       onNewChargement = { opTypeForSelected = "chargement" },
       onSharePdfStatement = {
-        pickPhoneOrExecute(selectedSupplier, "Envoyer Relevé PDF", "Envoyer") { phone ->
+        pickPhoneOrExecute(selectedSupplier, "Envoyer Relevé PDF") { phone ->
           scope.launch {
             val file = withContext(Dispatchers.IO) {
               SupplierExportManager.generateCumulativePdf(context, selectedSupplier, ui.selectedSupplierLedger, ui.settings)
@@ -93,7 +94,7 @@ fun FournisseursScreen(
                 context,
                 file,
                 "application/pdf",
-                "Relevé Fournisseur ${selectedSupplier.nom} — ${SupplierExportManager.formatSupplierDetteLabel(selectedSupplier.soldeDette)}",
+                "Relevé Fournisseur ${selectedSupplier.displayTitle} — ${SupplierExportManager.formatSupplierDetteLabel(selectedSupplier.soldeDette)}",
                 phone
               )
             } else {
@@ -103,7 +104,7 @@ fun FournisseursScreen(
         }
       },
       onShareRowReceipt = { row ->
-        pickPhoneOrExecute(selectedSupplier, "Partager Reçu", "Envoyer") { phone ->
+        pickPhoneOrExecute(selectedSupplier, "Partager Reçu") { phone ->
           scope.launch {
             val receipt = SupplierOperationReceipt(selectedSupplier, row.movement, row.balanceBefore, row.balanceAfter)
             val file = withContext(Dispatchers.IO) {
@@ -114,7 +115,7 @@ fun FournisseursScreen(
                 context,
                 file,
                 "image/png",
-                "Reçu ${selectedSupplier.nom} (${formatDa(row.movement.amount)})",
+                "Reçu ${selectedSupplier.displayTitle} (${formatDa(row.movement.amount)})",
                 phone
               )
             } else {
@@ -128,7 +129,7 @@ fun FournisseursScreen(
         onPreviewPhoto(path, title) {
           val file = File(path)
           if (file.exists()) {
-            pickPhoneOrExecute(selectedSupplier, "Partager Facture / BL", "Envoyer") { phone ->
+            pickPhoneOrExecute(selectedSupplier, "Partager Facture / BL") { phone ->
               SupplierExportManager.shareFileViaWhatsAppOrChooser(context, file, "image/jpeg", title, phone)
             }
           }
@@ -159,7 +160,7 @@ fun FournisseursScreen(
     SupplierOperationDialog(
       supplier = selectedSupplier,
       operationType = activeOp,
-      onPreviewPhoto = { path -> onPreviewPhoto(path, "Facture / BL ${selectedSupplier.nom}", null) },
+      onPreviewPhoto = { path -> onPreviewPhoto(path, "Facture / BL ${selectedSupplier.displayTitle}", null) },
       onConfirm = { amount, paidNow, ref, note, photo ->
         vm.recordSupplierOperation(selectedSupplier.id, activeOp, amount, paidNow, ref, note, photo)
       },
@@ -171,7 +172,7 @@ fun FournisseursScreen(
     SupplierOperationReceiptDialog(
       receipt = receipt,
       onShareReceipt = {
-        pickPhoneOrExecute(receipt.supplier, "Partager Reçu", "Envoyer") { phone ->
+        pickPhoneOrExecute(receipt.supplier, "Partager Reçu") { phone ->
           scope.launch {
             val file = withContext(Dispatchers.IO) {
               SupplierExportManager.generateReceiptPng(context, receipt, ui.settings)
@@ -181,7 +182,7 @@ fun FournisseursScreen(
                 context,
                 file,
                 "image/png",
-                "Reçu ${receipt.supplier.nom} • Nouveau solde : ${SupplierExportManager.formatSupplierDetteLabel(receipt.newDette)}",
+                "Reçu ${receipt.supplier.displayTitle} • Nouveau solde : ${SupplierExportManager.formatSupplierDetteLabel(receipt.newDette)}",
                 phone
               )
             }
@@ -204,7 +205,7 @@ fun FournisseursScreen(
 
   deletingSupplier?.let { s ->
     ConfirmDeleteDialog(
-      title = "Supprimer ${s.nom} ?",
+      title = "Supprimer ${s.displayTitle} ?",
       message = "Tous les chargements, versements et photos de factures de ce fournisseur seront supprimés.",
       onConfirm = { vm.deleteSupplier(s.id); deletingSupplier = null },
       onDismiss = { deletingSupplier = null }
@@ -228,6 +229,7 @@ private fun SupplierListView(
   onAddSupplier: () -> Unit,
   onSelectSupplier: (Supplier) -> Unit
 ) {
+  val palette = LocalSectionPalette.current
   val totalDebts = remember(ui.suppliers) { round2(ui.suppliers.filter { it.soldeDette > 0.005 }.sumOf { it.soldeDette }) }
   val totalAdvances = remember(ui.suppliers) { round2(ui.suppliers.filter { it.soldeDette < -0.005 }.sumOf { abs(it.soldeDette) }) }
 
@@ -235,7 +237,7 @@ private fun SupplierListView(
     val q = ui.supplierSearch.trim().lowercase()
     val list = ui.suppliers.filter { s ->
       val matchQ = q.isBlank() ||
-        s.nom.lowercase().contains(q) ||
+        s.displayTitle.lowercase().contains(q) ||
         s.usineRepresentee.lowercase().contains(q) ||
         s.primaryPhone.contains(q)
       val matchF = when (ui.supplierFilter) {
@@ -248,7 +250,7 @@ private fun SupplierListView(
     }
     when (ui.supplierSort) {
       SupplierSort.DEBT_DESC -> list.sortedByDescending { it.soldeDette }
-      SupplierSort.NAME_ASC -> list.sortedBy { it.nom.lowercase() }
+      SupplierSort.NAME_ASC -> list.sortedBy { it.displayTitle.lowercase() }
       SupplierSort.RECENT -> list.sortedByDescending { it.lastMovementAt.ifBlank { it.createdAt } }
     }
   }
@@ -258,27 +260,34 @@ private fun SupplierListView(
     verticalArrangement = Arrangement.spacedBy(10.dp),
     modifier = Modifier.fillMaxSize()
   ) {
+    // KPI Hero Cards with Red / Green LED Voyants
     item {
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = WorkspaceColors.NegativeBg,
-          border = BorderStroke(1.dp, WorkspaceColors.Negative.copy(alpha = 0.35f)),
+          border = BorderStroke(1.2.dp, WorkspaceColors.Negative.copy(alpha = 0.45f)),
           modifier = Modifier.weight(1f)
         ) {
-          Column(modifier = Modifier.padding(14.dp)) {
-            Text("DETTES USINES", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Negative)
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              VoyantDot(isRed = true)
+              Text("DETTES USINES", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Negative, fontWeight = FontWeight.Bold)
+            }
             Text(formatDa(totalDebts), style = MaterialTheme.typography.titleLarge, color = WorkspaceColors.Negative)
           }
         }
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = WorkspaceColors.PositiveBg,
-          border = BorderStroke(1.dp, WorkspaceColors.Positive.copy(alpha = 0.35f)),
+          border = BorderStroke(1.2.dp, WorkspaceColors.Positive.copy(alpha = 0.45f)),
           modifier = Modifier.weight(1f)
         ) {
-          Column(modifier = Modifier.padding(14.dp)) {
-            Text("NOS AVANCES", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Positive)
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              VoyantDot(isRed = false)
+              Text("NOS AVANCES", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Positive, fontWeight = FontWeight.Bold)
+            }
             Text(formatDa(totalAdvances), style = MaterialTheme.typography.titleLarge, color = WorkspaceColors.Positive)
           }
         }
@@ -299,7 +308,7 @@ private fun SupplierListView(
         Button(
           onClick = onAddSupplier,
           colors = ButtonDefaults.buttonColors(
-            containerColor = WorkspaceColors.SupplierAccent,
+            containerColor = palette.accent,
             contentColor = WorkspaceColors.OnChrome
           ),
           shape = RoundedCornerShape(14.dp),
@@ -321,9 +330,9 @@ private fun SupplierListView(
             onClick = { vm.setSupplierFilter(f) },
             label = { Text(f.label) },
             colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = WorkspaceColors.Chrome,
+              selectedContainerColor = palette.chrome,
               selectedLabelColor = WorkspaceColors.OnChrome,
-              containerColor = WorkspaceColors.Card,
+              containerColor = palette.card,
               labelColor = WorkspaceColors.InkMuted
             )
           )
@@ -335,9 +344,9 @@ private fun SupplierListView(
             onClick = { vm.setSupplierSort(s) },
             label = { Text(s.label) },
             colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = WorkspaceColors.SupplierSoft,
-              selectedLabelColor = WorkspaceColors.SupplierAccent,
-              containerColor = WorkspaceColors.Card,
+              selectedContainerColor = palette.softBadge,
+              selectedLabelColor = palette.chrome,
+              containerColor = palette.card,
               labelColor = WorkspaceColors.InkMuted
             )
           )
@@ -350,21 +359,28 @@ private fun SupplierListView(
         WorkspaceEmptyCard(
           icon = Icons.Default.Factory,
           title = "Aucun fournisseur enregistré",
-          subtitle = "Ajoutez vos usines et contacts (jusqu'à 3 numéros) pour suivre chargements et versements."
+          subtitle = "Ajoutez le nom d'une usine ou d'un fournisseur (un seul suffit) avec jusqu'à 3 numéros."
         )
       }
     } else {
       items(filtered, key = { it.id }) { supplier ->
-        val soldeColor = when {
-          supplier.soldeDette > 0.005 -> WorkspaceColors.Negative
-          supplier.soldeDette < -0.005 -> WorkspaceColors.Positive
-          else -> WorkspaceColors.InkMuted
+        val isRed = supplier.soldeDette > 0.005
+        val statusLabel = when {
+          supplier.soldeDette > 0.005 -> "Dette"
+          supplier.soldeDette < -0.005 -> "Avance"
+          else -> "Soldé ✓"
         }
+        val amtText = when {
+          supplier.soldeDette > 0.005 -> formatDa(supplier.soldeDette)
+          supplier.soldeDette < -0.005 -> formatDa(abs(supplier.soldeDette))
+          else -> "0 DA"
+        }
+
         Surface(
           onClick = { onSelectSupplier(supplier) },
           shape = RoundedCornerShape(16.dp),
-          color = WorkspaceColors.Card,
-          border = BorderStroke(1.dp, WorkspaceColors.Border),
+          color = palette.card,
+          border = BorderStroke(1.dp, palette.border),
           modifier = Modifier.fillMaxWidth().testTag("supplier_card_${supplier.id}")
         ) {
           Row(
@@ -372,18 +388,18 @@ private fun SupplierListView(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
           ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              if (supplier.usineRepresentee.isNotBlank()) {
-                Surface(shape = RoundedCornerShape(6.dp), color = WorkspaceColors.SupplierSoft) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+              if (supplier.displaySubtitle.isNotBlank()) {
+                Surface(shape = RoundedCornerShape(6.dp), color = palette.softBadge) {
                   Text(
-                    supplier.usineRepresentee,
+                    supplier.displaySubtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = WorkspaceColors.SupplierAccent,
+                    color = palette.chrome,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                   )
                 }
               }
-              Text(supplier.nom, style = MaterialTheme.typography.titleMedium, color = WorkspaceColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(supplier.displayTitle, style = MaterialTheme.typography.titleMedium, color = WorkspaceColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
               if (supplier.allPhones.isNotEmpty()) {
                 Text(
                   "${supplier.primaryPhone}" + if (supplier.allPhones.size > 1) " (+${supplier.allPhones.size - 1})" else "",
@@ -392,26 +408,15 @@ private fun SupplierListView(
                 )
               }
             }
-            Column(horizontalAlignment = Alignment.End) {
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
               Text(
-                when {
-                  supplier.soldeDette > 0.005 -> formatDa(supplier.soldeDette)
-                  supplier.soldeDette < -0.005 -> formatDa(abs(supplier.soldeDette))
-                  else -> "0 DA"
-                },
+                amtText,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = soldeColor
+                color = if (isRed) WorkspaceColors.Negative else WorkspaceColors.Positive
               )
-              Text(
-                when {
-                  supplier.soldeDette > 0.005 -> "Dette"
-                  supplier.soldeDette < -0.005 -> "Avance"
-                  else -> "Soldé"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = soldeColor
-              )
+              SoldeVoyantBadge(isRed = isRed, label = statusLabel)
             }
           }
         }
@@ -436,6 +441,9 @@ private fun SupplierDetailView(
   onDeleteMovement: (SupplierMovement) -> Unit,
   onPreviewPhoto: (String, String) -> Unit
 ) {
+  val palette = LocalSectionPalette.current
+  val isRed = supplier.soldeDette > 0.005
+
   LazyColumn(
     contentPadding = PaddingValues(14.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -451,12 +459,12 @@ private fun SupplierDetailView(
           Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour", tint = WorkspaceColors.Ink)
         }
         Column(modifier = Modifier.weight(1f)) {
-          Text(supplier.nom, style = MaterialTheme.typography.titleLarge, color = WorkspaceColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          if (supplier.usineRepresentee.isNotBlank()) {
-            Text("Usine : ${supplier.usineRepresentee}", style = MaterialTheme.typography.labelMedium, color = WorkspaceColors.SupplierAccent)
+          Text(supplier.displayTitle, style = MaterialTheme.typography.titleLarge, color = WorkspaceColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          if (supplier.displaySubtitle.isNotBlank()) {
+            Text("Usine : ${supplier.displaySubtitle}", style = MaterialTheme.typography.labelMedium, color = palette.accent)
           }
         }
-        IconButton(onClick = onCall) { Icon(Icons.Default.Call, contentDescription = "Appeler", tint = WorkspaceColors.PrimaryTeal) }
+        IconButton(onClick = onCall) { Icon(Icons.Default.Call, contentDescription = "Appeler", tint = palette.accent) }
         IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Modifier", tint = WorkspaceColors.Ink) }
         IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, contentDescription = "Supprimer", tint = WorkspaceColors.Negative) }
       }
@@ -465,11 +473,25 @@ private fun SupplierDetailView(
     item {
       Surface(
         shape = RoundedCornerShape(18.dp),
-        color = WorkspaceColors.Chrome,
+        color = palette.chrome,
         modifier = Modifier.fillMaxWidth()
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("SITUATION FOURNISSEUR", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.OnChromeMuted)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text("SITUATION FOURNISSEUR", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.OnChromeMuted)
+            SoldeVoyantBadge(
+              isRed = isRed,
+              label = when {
+                supplier.soldeDette > 0.005 -> "Dette"
+                supplier.soldeDette < -0.005 -> "Avance"
+                else -> "Soldé ✓"
+              }
+            )
+          }
           Text(
             SupplierExportManager.formatSupplierDetteLabel(supplier.soldeDette),
             style = MaterialTheme.typography.headlineSmall,
@@ -505,7 +527,7 @@ private fun SupplierDetailView(
         Button(
           onClick = onNewChargement,
           colors = ButtonDefaults.buttonColors(
-            containerColor = WorkspaceColors.SupplierAccent,
+            containerColor = palette.accent,
             contentColor = WorkspaceColors.OnChrome
           ),
           shape = RoundedCornerShape(14.dp),
@@ -518,11 +540,12 @@ private fun SupplierDetailView(
       OutlinedButton(
         onClick = onSharePdfStatement,
         shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, palette.accent),
         modifier = Modifier.fillMaxWidth().height(46.dp)
       ) {
-        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp), tint = WorkspaceColors.SupplierAccent)
+        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.accent)
         Spacer(Modifier.width(6.dp))
-        Text("Exporter / Envoyer Relevé PDF (WhatsApp)", color = WorkspaceColors.SupplierAccent)
+        Text("Exporter / Envoyer Relevé PDF (WhatsApp)", color = palette.accent)
       }
     }
 
@@ -542,10 +565,11 @@ private fun SupplierDetailView(
       items(ledger, key = { it.movement.id }) { row ->
         val mv = row.movement
         val isVers = mv.type == "versement"
+        val rowRed = row.balanceAfter > 0.005
         Surface(
           shape = RoundedCornerShape(15.dp),
-          color = WorkspaceColors.Card,
-          border = BorderStroke(1.dp, WorkspaceColors.Border),
+          color = palette.card,
+          border = BorderStroke(1.dp, palette.border),
           modifier = Modifier.fillMaxWidth()
         ) {
           Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -557,24 +581,28 @@ private fun SupplierDetailView(
               if (mv.photoPath.isNotBlank()) {
                 SmallPhotoThumb(
                   photoPath = mv.photoPath,
-                  onClick = { onPreviewPhoto(mv.photoPath, "Facture/BL ${supplier.nom} ${mv.reference}") }
+                  onClick = { onPreviewPhoto(mv.photoPath, "Facture/BL ${supplier.displayTitle} ${mv.reference}") }
                 )
               }
               Column(modifier = Modifier.weight(1f)) {
                 Text(
                   if (isVers) "Versement" else "Chargement ${if (mv.reference.isNotBlank()) "#${mv.reference}" else ""}",
                   style = MaterialTheme.typography.titleSmall,
-                  color = if (isVers) WorkspaceColors.Positive else WorkspaceColors.SupplierAccent
+                  color = if (isVers) WorkspaceColors.Positive else palette.accent
                 )
                 Text(formatShortDate(mv.createdAt), style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.InkMuted)
                 if (mv.paidNow > 0) {
                   Text("Versé comptant : ${formatDa(mv.paidNow)}", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Positive)
                 }
-                Text(
-                  "Solde après : ${SupplierExportManager.formatSupplierDetteLabel(row.balanceAfter)}",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = WorkspaceColors.Ink
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                  VoyantDot(isRed = rowRed)
+                  Text(
+                    "Solde : ${SupplierExportManager.formatSupplierDetteLabel(row.balanceAfter)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (rowRed) WorkspaceColors.Negative else WorkspaceColors.Positive,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                }
               }
               Text(
                 (if (isVers) "- " else "+ ") + formatDa(mv.amount),
@@ -588,9 +616,9 @@ private fun SupplierDetailView(
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
               TextButton(onClick = { onShareRowReceipt(row) }) {
-                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp), tint = WorkspaceColors.SupplierAccent)
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.accent)
                 Spacer(Modifier.width(4.dp))
-                Text("Reçu", color = WorkspaceColors.SupplierAccent)
+                Text("Reçu", color = palette.accent)
               }
               IconButton(onClick = { onDeleteMovement(mv) }) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = "Supprimer", tint = WorkspaceColors.Negative, modifier = Modifier.size(20.dp))

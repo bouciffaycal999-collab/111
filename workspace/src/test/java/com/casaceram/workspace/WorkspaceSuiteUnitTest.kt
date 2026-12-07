@@ -191,10 +191,35 @@ class WorkspaceSuiteUnitTest {
       repo.deleteClientMovement(op.movement.id)
       assertEquals(0.0, db.dao().getClientById(cli.id)!!.soldeCredit, 0.001)
 
-      // Supplier flow
-      val sup = repo.upsertSupplier(null, "Khaled", "Sidi Bel Abbes Ceram", "0660000001", "Bureau", "", "", "", "", "", "", 0.0)
-      val sop = repo.recordSupplierMovement(sup.id, "chargement", 180000.0, 0.0, "F-77", "Palettes 45x45", "")
+      // Supplier with ONLY factory name (no contact name required!)
+      val factoryOnly = repo.upsertSupplier(null, "", "Ceram Nova", "0660000001", "Usine", "", "", "", "", "", "", 0.0)
+      assertEquals("Ceram Nova", factoryOnly.displayTitle)
+      assertEquals("", factoryOnly.displaySubtitle)
+      val sop = repo.recordSupplierMovement(factoryOnly.id, "chargement", 180000.0, 0.0, "F-77", "Palettes 45x45", "")
       assertEquals(180000.0, sop.newDette, 0.001)
+
+      // Reste à Livrer (DeliveryNote) tile check-off -> archive -> restore -> backup round-trip
+      val dn = repo.upsertDeliveryNote(
+        null, "Rachid Benali", "0551223344", "Cité 5 Juillet, Oran",
+        "4 cartons 60x60 Gris + 10 plinthes", "Vient samedi matin"
+      )
+      assertFalse(dn.isDelivered)
+      assertEquals("", dn.deliveredAt)
+
+      repo.setDeliveryNoteSettled(dn.id, true)
+      val settled = db.dao().getDeliveryNoteById(dn.id)!!
+      assertTrue(settled.isDelivered)
+      assertTrue(settled.deliveredAt.isNotBlank())
+
+      val (backupJson, stats) = repo.exportUnifiedBackupJson()
+      assertEquals(1, stats.deliveryNotesCount)
+      val parsedBackup = WorkspaceBackupEngine.parseJson(backupJson)
+      assertEquals(1, parsedBackup.deliveryNotes.size)
+      assertTrue(parsedBackup.deliveryNotes.first().isDelivered)
+      assertEquals("Rachid Benali", parsedBackup.deliveryNotes.first().clientName)
+
+      repo.setDeliveryNoteSettled(dn.id, false)
+      assertFalse(db.dao().getDeliveryNoteById(dn.id)!!.isDelivered)
     } finally {
       db.close()
     }

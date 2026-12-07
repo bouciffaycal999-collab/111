@@ -15,6 +15,7 @@ enum class WorkspaceTab(val label: String) {
   CAISSE("Caisse"),
   CLIENTS("Clients"),
   FOURNISSEURS("Fournisseurs"),
+  LIVRER("Livrer"),
   REGLAGES("Réglages")
 }
 
@@ -66,6 +67,11 @@ data class WorkspaceUiState(
   val supplierFilter: SupplierFilter = SupplierFilter.ALL,
   val supplierSort: SupplierSort = SupplierSort.DEBT_DESC,
   val pendingSupplierReceipt: SupplierOperationReceipt? = null,
+
+  // Reste à Livrer (Carreaux Notes)
+  val deliveryNotes: List<DeliveryNote> = emptyList(),
+  val deliveryShowArchive: Boolean = false,
+  val deliverySearch: String = "",
 
   val toastMessage: String? = null
 ) {
@@ -135,6 +141,9 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
     viewModelScope.launch {
       repo.supplierMovementsFlow.collect { movs -> _ui.update { it.copy(supplierMovements = movs) } }
+    }
+    viewModelScope.launch {
+      repo.deliveryNotesFlow.collect { notes -> _ui.update { it.copy(deliveryNotes = notes) } }
     }
     viewModelScope.launch {
       repo.settingsFlow.collect { settings -> _ui.update { it.copy(settings = settings) } }
@@ -413,6 +422,42 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  // ── Reste à Livrer (Carreaux Notes) Actions ───────────────────────────────
+
+  fun setDeliveryShowArchive(showArchive: Boolean) = _ui.update { it.copy(deliveryShowArchive = showArchive) }
+  fun setDeliverySearch(q: String) = _ui.update { it.copy(deliverySearch = q) }
+
+  fun saveDeliveryNote(
+    existingId: String?,
+    clientName: String,
+    phone: String,
+    address: String,
+    remainingItems: String,
+    note: String
+  ) {
+    viewModelScope.launch {
+      runCatching {
+        repo.upsertDeliveryNote(existingId, clientName, phone, address, remainingItems, note)
+      }.onSuccess {
+        showToast(if (existingId == null) "Carreau ajouté pour ${it.clientName}." else "Carreau mis à jour.")
+      }.onFailure { showToast(it.message ?: "Erreur d'enregistrement.") }
+    }
+  }
+
+  fun setDeliveryNoteSettled(noteId: String, delivered: Boolean) {
+    viewModelScope.launch {
+      repo.setDeliveryNoteSettled(noteId, delivered)
+      showToast(if (delivered) "Réglé et déplacé vers les archives ✓" else "Remis dans « À livrer ».")
+    }
+  }
+
+  fun deleteDeliveryNote(noteId: String) {
+    viewModelScope.launch {
+      repo.deleteDeliveryNote(noteId)
+      showToast("Note supprimée.")
+    }
+  }
+
   // ── Settings & Backup ─────────────────────────────────────────────────────
 
   fun saveSettings(
@@ -438,7 +483,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         file to stats
       }.onSuccess { (file, stats) ->
         showToast(
-          "Sauvegarde exportée (${file.name}) : ${stats.bonsCount} bons, ${stats.clientsCount} clients, ${stats.suppliersCount} fournisseurs."
+          "Sauvegarde exportée (${file.name}) : ${stats.bonsCount} bons, ${stats.clientsCount} clients, ${stats.suppliersCount} fournisseurs, ${stats.deliveryNotesCount} notes."
         )
       }.onFailure {
         showToast("Erreur export sauvegarde : ${it.message}")
@@ -457,7 +502,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         repo.importBackupJson(raw)
       }.onSuccess { stats ->
         showToast(
-          "Import réussi : ${stats.bonsCount} bons, ${stats.clientsCount} clients, ${stats.suppliersCount} fournisseurs."
+          "Import réussi : ${stats.bonsCount} bons, ${stats.clientsCount} clients, ${stats.suppliersCount} fournisseurs, ${stats.deliveryNotesCount} notes."
         )
       }.onFailure {
         showToast("Fichier JSON invalide : ${it.message}")

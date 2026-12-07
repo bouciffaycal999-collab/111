@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.casaceram.workspace.data.*
+import com.casaceram.workspace.ui.theme.LocalSectionPalette
 import com.casaceram.workspace.ui.theme.WorkspaceColors
 import com.casaceram.workspace.ui.theme.workspaceFieldColors
 import com.casaceram.workspace.util.PhotoFolder
@@ -96,10 +97,15 @@ fun SupplierFormDialog(
           OutlinedTextField(
             value = nom,
             onValueChange = { nom = it },
-            label = { Text("Nom du Fournisseur / Contact *") },
+            label = { Text("Nom du Fournisseur / Contact") },
             singleLine = true,
             colors = workspaceFieldColors(),
             modifier = Modifier.fillMaxWidth()
+          )
+          Text(
+            "Un seul des deux suffit (nom de l'usine ou nom du fournisseur).",
+            style = MaterialTheme.typography.labelSmall,
+            color = LocalSectionPalette.current.accent
           )
 
           Text("Contacts téléphoniques (jusqu'à 3 numéros)", style = MaterialTheme.typography.labelLarge, color = WorkspaceColors.InkMuted)
@@ -173,7 +179,7 @@ fun SupplierFormDialog(
               onSave(editing?.id, nom, usine, phone1, label1, phone2, label2, phone3, label3, adresse, notes, signedInit)
               onDismiss()
             },
-            enabled = nom.trim().isNotBlank(),
+            enabled = nom.trim().isNotBlank() || usine.trim().isNotBlank(),
             colors = ButtonDefaults.buttonColors(
               containerColor = WorkspaceColors.SupplierAccent,
               contentColor = WorkspaceColors.OnChrome

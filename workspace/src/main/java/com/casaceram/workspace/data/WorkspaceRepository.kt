@@ -36,6 +36,7 @@ class WorkspaceRepository(
   val clientMovementsFlow: Flow<List<ClientMovement>> = dao.observeAllClientMovements().map { list -> list.map { it.toModel() } }
   val suppliersFlow: Flow<List<Supplier>> = dao.observeSuppliers().map { list -> list.map { it.toModel() } }
   val supplierMovementsFlow: Flow<List<SupplierMovement>> = dao.observeAllSupplierMovements().map { list -> list.map { it.toModel() } }
+  val deliveryNotesFlow: Flow<List<DeliveryNote>> = dao.observeDeliveryNotes().map { list -> list.map { it.toModel() } }
 
   val settingsFlow: Flow<WorkspaceSettings> = dao.observeAllMeta().map { rows ->
     val map = rows.associate { it.key to it.value }
@@ -355,12 +356,13 @@ class WorkspaceRepository(
     initialDette: Double? = null
   ): Supplier = withContext(Dispatchers.IO) {
     val cleanNom = nom.trim()
-    require(cleanNom.isNotBlank()) { "Nom du fournisseur requis." }
+    val cleanUsine = usineRepresentee.trim()
+    require(cleanNom.isNotBlank() || cleanUsine.isNotBlank()) { "Indiquez le nom du fournisseur ou de l'usine." }
     val existing = existingId?.let { dao.getSupplierById(it) }
     val entity = SupplierEntity(
       id = existing?.id ?: "sup_${UUID.randomUUID().toString().take(10)}",
-      nom = cleanNom,
-      usineRepresentee = usineRepresentee.trim(),
+      nom = cleanNom.ifBlank { cleanUsine },
+      usineRepresentee = if (cleanNom.isBlank()) "" else cleanUsine,
       telephone = telephone.trim(),
       telephoneLabel = telephoneLabel.trim(),
       telephone2 = telephone2.trim(),
@@ -452,6 +454,50 @@ class WorkspaceRepository(
     if (deletedPhoto.isNotBlank()) WorkspacePhotoStore.deleteOwnedPhoto(context, deletedPhoto)
   }
 
+  // ── Domain 4: Reste à Livrer (Carreaux Clients) ───────────────────────────
+
+  suspend fun upsertDeliveryNote(
+    existingId: String?,
+    clientName: String,
+    phone: String,
+    address: String,
+    remainingItems: String,
+    note: String
+  ): DeliveryNote = withContext(Dispatchers.IO) {
+    val cleanName = clientName.trim()
+    val cleanItems = remainingItems.trim()
+    require(cleanName.isNotBlank()) { "Nom du client requis." }
+    require(cleanItems.isNotBlank()) { "Indiquez les articles restant à livrer." }
+    val existing = existingId?.let { dao.getDeliveryNoteById(it) }
+    val entity = DeliveryNoteEntity(
+      id = existing?.id ?: "dn_${UUID.randomUUID().toString().take(10)}",
+      clientName = cleanName,
+      phone = phone.trim(),
+      address = address.trim(),
+      remainingItems = cleanItems,
+      note = note.trim(),
+      isDelivered = existing?.isDelivered ?: false,
+      createdAt = existing?.createdAt ?: nowIso(),
+      deliveredAt = existing?.deliveredAt ?: ""
+    )
+    dao.upsertDeliveryNote(entity)
+    entity.toModel()
+  }
+
+  suspend fun setDeliveryNoteSettled(noteId: String, delivered: Boolean) = withContext(Dispatchers.IO) {
+    val existing = dao.getDeliveryNoteById(noteId) ?: return@withContext
+    dao.upsertDeliveryNote(
+      existing.copy(
+        isDelivered = delivered,
+        deliveredAt = if (delivered) nowIso() else ""
+      )
+    )
+  }
+
+  suspend fun deleteDeliveryNote(noteId: String) = withContext(Dispatchers.IO) {
+    dao.deleteDeliveryNoteById(noteId)
+  }
+
   // ── Unified Backup Export & Smart Import ──────────────────────────────────
 
   suspend fun exportUnifiedBackupJson(): Pair<String, BackupStats> = withContext(Dispatchers.IO) {
@@ -462,6 +508,7 @@ class WorkspaceRepository(
     val clientMovs = dao.getAllClientMovements().map { it.toModel() }
     val suppliers = dao.getAllSuppliers().map { it.toModel() }
     val supplierMovs = dao.getAllSupplierMovements().map { it.toModel() }
+    val deliveryNotes = dao.getAllDeliveryNotes().map { it.toModel() }
 
     val settings = WorkspaceSettings(
       companyName = dao.getMeta(META_COMPANY_NAME) ?: "Casaceram Dépôt",
@@ -474,7 +521,7 @@ class WorkspaceRepository(
     )
 
     val json = WorkspaceBackupEngine.exportJson(
-      settings, stores, bons, adjustments, clients, clientMovs, suppliers, supplierMovs
+      settings, stores, bons, adjustments, clients, clientMovs, suppliers, supplierMovs, deliveryNotes
     )
     dao.putMeta(WorkspaceMetaEntity(META_LAST_BACKUP, settings.lastBackupAt))
     val stats = BackupStats(
@@ -484,7 +531,8 @@ class WorkspaceRepository(
       clientsCount = clients.size,
       clientMovementsCount = clientMovs.size,
       suppliersCount = suppliers.size,
-      supplierMovementsCount = supplierMovs.size
+      supplierMovementsCount = supplierMovs.size,
+      deliveryNotesCount = deliveryNotes.size
     )
     json to stats
   }
@@ -521,6 +569,10 @@ class WorkspaceRepository(
       parsed.supplierMovements.forEach { m ->
         if (m.supplierId in supplierIds) dao.upsertSupplierMovement(m.toEntity())
       }
+
+      parsed.deliveryNotes.forEach { dn ->
+        dao.upsertDeliveryNote(dn.toEntity())
+      }
     }
     BackupStats(
       storesCount = parsed.stores.size,
@@ -529,7 +581,8 @@ class WorkspaceRepository(
       clientsCount = parsed.clients.size,
       clientMovementsCount = parsed.clientMovements.size,
       suppliersCount = parsed.suppliers.size,
-      supplierMovementsCount = parsed.supplierMovements.size
+      supplierMovementsCount = parsed.supplierMovements.size,
+      deliveryNotesCount = parsed.deliveryNotes.size
     )
   }
 }

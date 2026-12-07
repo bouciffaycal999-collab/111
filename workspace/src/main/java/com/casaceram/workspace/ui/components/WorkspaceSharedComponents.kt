@@ -685,3 +685,63 @@ fun ConfirmDeleteDialog(
     }
   )
 }
+
+// ── Glowing Red / Green LED Voyants for Balances & Delivery Status ──────────
+
+@Composable
+fun VoyantDot(
+  isRed: Boolean,
+  modifier: Modifier = Modifier
+) {
+  val halo = if (isRed) WorkspaceColors.VoyantRedHalo else WorkspaceColors.VoyantGreenHalo
+  val core = if (isRed) WorkspaceColors.VoyantRedCore else WorkspaceColors.VoyantGreenCore
+  Box(
+    modifier = modifier
+      .size(18.dp)
+      .clip(CircleShape)
+      .background(halo)
+      .border(1.dp, core.copy(alpha = 0.55f), CircleShape),
+    contentAlignment = Alignment.Center
+  ) {
+    Box(
+      modifier = Modifier
+        .size(9.dp)
+        .clip(CircleShape)
+        .background(core)
+    )
+  }
+}
+
+@Composable
+fun SoldeVoyantBadge(
+  isRed: Boolean,
+  label: String,
+  amountText: String? = null,
+  modifier: Modifier = Modifier
+) {
+  val bg = if (isRed) WorkspaceColors.NegativeBg else WorkspaceColors.PositiveBg
+  val fg = if (isRed) WorkspaceColors.Negative else WorkspaceColors.Positive
+  Surface(
+    shape = RoundedCornerShape(999.dp),
+    color = bg,
+    border = BorderStroke(1.dp, fg.copy(alpha = 0.45f)),
+    modifier = modifier
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      VoyantDot(isRed = isRed)
+      Text(
+        text = if (amountText != null) "$label • $amountText" else label,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = fg,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+    }
+  }
+}
+

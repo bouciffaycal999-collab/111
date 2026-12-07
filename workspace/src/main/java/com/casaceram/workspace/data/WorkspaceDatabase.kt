@@ -11,6 +11,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "stores")
@@ -158,6 +160,19 @@ data class SupplierMovementEntity(
   val createdAt: String = ""
 )
 
+@Entity(tableName = "delivery_notes", indices = [Index("isDelivered"), Index("createdAt")])
+data class DeliveryNoteEntity(
+  @PrimaryKey val id: String,
+  val clientName: String,
+  val phone: String = "",
+  val address: String = "",
+  val remainingItems: String,
+  val note: String = "",
+  val isDelivered: Boolean = false,
+  val createdAt: String = "",
+  val deliveredAt: String = ""
+)
+
 @Entity(tableName = "workspace_meta")
 data class WorkspaceMetaEntity(
   @PrimaryKey val key: String,
@@ -277,6 +292,22 @@ interface WorkspaceDao {
   @Query("DELETE FROM supplier_movements WHERE id = :id")
   suspend fun deleteSupplierMovementById(id: String)
 
+  // Reste à Livrer (Delivery Notes)
+  @Query("SELECT * FROM delivery_notes ORDER BY isDelivered ASC, createdAt DESC")
+  fun observeDeliveryNotes(): Flow<List<DeliveryNoteEntity>>
+
+  @Query("SELECT * FROM delivery_notes ORDER BY createdAt DESC")
+  suspend fun getAllDeliveryNotes(): List<DeliveryNoteEntity>
+
+  @Query("SELECT * FROM delivery_notes WHERE id = :id LIMIT 1")
+  suspend fun getDeliveryNoteById(id: String): DeliveryNoteEntity?
+
+  @Upsert
+  suspend fun upsertDeliveryNote(note: DeliveryNoteEntity)
+
+  @Query("DELETE FROM delivery_notes WHERE id = :id")
+  suspend fun deleteDeliveryNoteById(id: String)
+
   // Meta / Settings
   @Query("SELECT * FROM workspace_meta")
   fun observeAllMeta(): Flow<List<WorkspaceMetaEntity>>
@@ -300,9 +331,10 @@ interface WorkspaceDao {
     ClientMovementEntity::class,
     SupplierEntity::class,
     SupplierMovementEntity::class,
+    DeliveryNoteEntity::class,
     WorkspaceMetaEntity::class
   ],
-  version = 1,
+  version = 2,
   exportSchema = false
 )
 abstract class WorkspaceDatabase : RoomDatabase() {
@@ -311,13 +343,36 @@ abstract class WorkspaceDatabase : RoomDatabase() {
   companion object {
     @Volatile private var instance: WorkspaceDatabase? = null
 
+    val MIGRATION_1_2 = object : Migration(1, 2) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `delivery_notes` (
+            `id` TEXT NOT NULL,
+            `clientName` TEXT NOT NULL,
+            `phone` TEXT NOT NULL DEFAULT '',
+            `address` TEXT NOT NULL DEFAULT '',
+            `remainingItems` TEXT NOT NULL,
+            `note` TEXT NOT NULL DEFAULT '',
+            `isDelivered` INTEGER NOT NULL DEFAULT 0,
+            `createdAt` TEXT NOT NULL DEFAULT '',
+            `deliveredAt` TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY(`id`)
+          )
+          """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_delivery_notes_isDelivered` ON `delivery_notes` (`isDelivered`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_delivery_notes_createdAt` ON `delivery_notes` (`createdAt`)")
+      }
+    }
+
     fun get(context: Context): WorkspaceDatabase =
       instance ?: synchronized(this) {
         instance ?: Room.databaseBuilder(
           context.applicationContext,
           WorkspaceDatabase::class.java,
           "workspace_private.db"
-        ).build().also { instance = it }
+        ).addMigrations(MIGRATION_1_2).build().also { instance = it }
       }
   }
 }
@@ -378,3 +433,9 @@ fun SupplierMovementEntity.toModel() =
 
 fun SupplierMovement.toEntity() =
   SupplierMovementEntity(id, supplierId, type, amount, paidNow, reference, note, photoPath, createdAt)
+
+fun DeliveryNoteEntity.toModel() =
+  DeliveryNote(id, clientName, phone, address, remainingItems, note, isDelivered, createdAt, deliveredAt)
+
+fun DeliveryNote.toEntity() =
+  DeliveryNoteEntity(id, clientName, phone, address, remainingItems, note, isDelivered, createdAt, deliveredAt)

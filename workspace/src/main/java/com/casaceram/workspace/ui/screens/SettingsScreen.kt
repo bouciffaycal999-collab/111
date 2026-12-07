@@ -58,7 +58,7 @@ fun SettingsScreen(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text("WORKSPACE • COFFRE PRIVÉ", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.GoldAccent)
           Text(
-            "${ui.stores.size} Showrooms • ${ui.bons.size} Bons • ${ui.clients.size} Clients • ${ui.suppliers.size} Fournisseurs",
+            "${ui.stores.size} Showrooms • ${ui.bons.size} Bons • ${ui.clients.size} Clients • ${ui.suppliers.size} Fournisseurs • ${ui.deliveryNotes.count { !it.isDelivered }} À livrer",
             style = MaterialTheme.typography.titleMedium,
             color = WorkspaceColors.OnChrome
           )

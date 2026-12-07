@@ -26,6 +26,7 @@ import com.casaceram.workspace.ui.CaisseSubView
 import com.casaceram.workspace.ui.WorkspaceUiState
 import com.casaceram.workspace.ui.WorkspaceViewModel
 import com.casaceram.workspace.ui.components.*
+import com.casaceram.workspace.ui.theme.LocalSectionPalette
 import com.casaceram.workspace.ui.theme.WorkspaceColors
 import com.casaceram.workspace.ui.theme.workspaceFieldColors
 import com.casaceram.workspace.util.CaissePrintManager
@@ -47,6 +48,7 @@ fun CaisseScreen(
 
   Column(modifier = Modifier.fillMaxSize()) {
     // Sub-View Segmented Selector (Caisse Jour | Archives | Rapports)
+    val palette = LocalSectionPalette.current
     Row(
       modifier = Modifier
         .fillMaxWidth()
@@ -58,8 +60,8 @@ fun CaisseScreen(
         Surface(
           onClick = { vm.setCaisseSubView(tab) },
           shape = RoundedCornerShape(12.dp),
-          color = if (selected) WorkspaceColors.Chrome else WorkspaceColors.Card,
-          border = BorderStroke(1.dp, if (selected) WorkspaceColors.Chrome else WorkspaceColors.Border),
+          color = if (selected) palette.chrome else palette.card,
+          border = BorderStroke(1.dp, if (selected) palette.chrome else palette.border),
           modifier = Modifier
             .weight(1f)
             .height(42.dp)
@@ -261,11 +263,12 @@ private fun CaisseDayView(
       }
     }
 
-    // Caisse Net KPI Hero
+    // Caisse Net KPI Hero with Red/Green LED Status Voyant
     item {
+      val palette = LocalSectionPalette.current
       Surface(
         shape = RoundedCornerShape(18.dp),
-        color = WorkspaceColors.Chrome,
+        color = palette.chrome,
         modifier = Modifier.fillMaxWidth()
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -282,19 +285,10 @@ private fun CaisseDayView(
                 color = WorkspaceColors.OnChrome
               )
             }
-            if (summary.incompleteCount > 0) {
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = WorkspaceColors.WarningBg
-              ) {
-                Text(
-                  "${summary.incompleteCount} incomplet(s)",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = WorkspaceColors.Warning,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-              }
-            }
+            SoldeVoyantBadge(
+              isRed = summary.incompleteCount > 0 || summary.netCaisse < 0,
+              label = if (summary.incompleteCount > 0) "${summary.incompleteCount} incomplet(s)" else "Tout livré ✓"
+            )
           }
 
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -311,7 +305,7 @@ private fun CaisseDayView(
                 Surface(
                   onClick = { vm.setSelectedStore(st.id) },
                   shape = RoundedCornerShape(10.dp),
-                  color = WorkspaceColors.ChromeSoft,
+                  color = palette.chromeSoft,
                   modifier = Modifier.weight(1f)
                 ) {
                   Column(modifier = Modifier.padding(8.dp)) {
@@ -521,22 +515,17 @@ private fun BonAchatRowCard(
           }
         }
 
-        Column(horizontalAlignment = Alignment.End) {
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text(
             formatDa(bon.amount),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = if (isDeferredReminderContext) WorkspaceColors.Warning else WorkspaceColors.CaisseAccent
           )
-          if (bon.hasDeliveryIssue) {
-            Text(
-              DeliveryStatus.label(bon.deliveryStatus),
-              style = MaterialTheme.typography.labelSmall,
-              color = WorkspaceColors.Negative
-            )
-          } else {
-            Text("Livré ✓", style = MaterialTheme.typography.labelSmall, color = WorkspaceColors.Positive)
-          }
+          SoldeVoyantBadge(
+            isRed = bon.hasDeliveryIssue,
+            label = if (bon.hasDeliveryIssue) DeliveryStatus.label(bon.deliveryStatus) else "Livré ✓"
+          )
         }
       }
 

@@ -345,6 +345,12 @@ data class Supplier(
   val lastMovementAt: String = "",
   val createdAt: String = nowIso()
 ) {
+  val displayTitle: String
+    get() = nom.trim().ifBlank { usineRepresentee.trim().ifBlank { "Fournisseur" } }
+
+  val displaySubtitle: String
+    get() = if (nom.isNotBlank() && usineRepresentee.isNotBlank()) usineRepresentee.trim() else ""
+
   val allPhones: List<PhoneContact>
     get() = listOf(
       PhoneContact(telephoneLabel.ifBlank { "Principal" }, telephone.trim()),
@@ -384,6 +390,20 @@ data class SupplierOperationReceipt(
   val newDette: Double
 )
 
+// ── Domain 4: Reste à Livrer (Carreaux / Notes Clients) ─────────────────────
+
+data class DeliveryNote(
+  val id: String,
+  val clientName: String,
+  val phone: String = "",
+  val address: String = "",
+  val remainingItems: String,
+  val note: String = "",
+  val isDelivered: Boolean = false,
+  val createdAt: String = nowIso(),
+  val deliveredAt: String = ""
+)
+
 // ── Unified Workspace Settings ──────────────────────────────────────────────
 
 data class WorkspaceSettings(
@@ -403,5 +423,6 @@ data class BackupStats(
   val clientsCount: Int,
   val clientMovementsCount: Int,
   val suppliersCount: Int,
-  val supplierMovementsCount: Int
+  val supplierMovementsCount: Int,
+  val deliveryNotesCount: Int = 0
 )
